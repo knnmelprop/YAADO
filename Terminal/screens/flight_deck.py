@@ -29,6 +29,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Collapsible, LoadingIndicator, OptionList, Static
 from textual.widgets.option_list import Option
 
+from Terminal.formatting import link_markup
 from Terminal.solvers import (
     REPAIRED_SOLVERS,
     PipelineStage,
@@ -793,7 +794,7 @@ class FlightDeckView(Container):
             "[bold #ef4444]RUN FAILED[/bold #ef4444]",
             f"[bold]{escape(descriptor.name)}[/bold]",
             "",
-            escape(error),
+            link_markup(error),
             "",
             "[dim]Press [bold]b[/bold] to return to solver inspector[/dim]",
         ]
@@ -1147,7 +1148,7 @@ class FlightDeckView(Container):
         if run is None:
             error = outcome.error or "unknown error"
             self._render_run_failure(outcome.descriptor, error)
-            self._notify(f"Execution error: {error}", severity="error")
+            self._notify(f"Execution error: {link_markup(error)}", severity="error")
             return
 
         self._selected_flightlog_path = None

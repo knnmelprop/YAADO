@@ -110,8 +110,9 @@ def test_status_reports_version_old_builds_and_illegal_instructions(
     for body, version, problem in (
         ('echo \'SU2 v8.5.0 "Harrier", The Open-Source CFD Code\'', "8.5.0", None),
         ("echo 'SU2 v7.5.1'", "7.5.1", "too old"),
+        ("exit 0", "", su2_euler.INSTALL_URL),
         ("kill -ILL $$", "", "instructions this processor lacks"),
-        ("echo hello", "", "does not report"),
+        ("echo hello", "", "does not report an SU2 version. Installing SU2: https://"),
     ):
         _script(executable, body)
         os.utime(executable, (1.0, float(len(body))))

@@ -20,6 +20,7 @@ from types import ModuleType
 from typing import Generic, TypeVar
 
 from YAADO_Core.Foundation.cancellation import CancelToken
+from YAADO_Core.Foundation.docs import readme_url
 from YAADO_Core.Foundation.processes import run_process
 
 TArgument = TypeVar("TArgument")
@@ -28,6 +29,10 @@ TResult = TypeVar("TResult")
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CHILD_COMMAND = "from YAADO_Core.modules.airframe.gmsh_process import _child; _child()"
 _LOG_TAIL_LINES = 8
+
+
+#: Installation instructions on GitHub, given in every message about a missing Gmsh.
+INSTALL_URL = readme_url(Path(__file__).parent / "slicer_methods", "Installing Gmsh")
 
 
 class GmshError(RuntimeError):
@@ -53,10 +58,11 @@ def gmsh_problem() -> str | None:
     try:
         import gmsh  # noqa: F401
     except ImportError:
-        return "The gmsh Python package is not installed (run 'uv sync')."
+        return f"The gmsh Python package is not installed: run 'uv sync'. Installing Gmsh: {INSTALL_URL}"
     except OSError as exc:
         return (
-            f"Gmsh does not load: {exc}. On Ubuntu and Debian run 'sudo apt install libglu1-mesa'."
+            f"Gmsh does not load: {exc}. On Ubuntu and Debian run 'sudo apt install "
+            f"libglu1-mesa'. Installing Gmsh: {INSTALL_URL}"
         )
     return None
 
