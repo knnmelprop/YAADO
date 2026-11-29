@@ -21,6 +21,7 @@ from Terminal.solvers import (
     check_solver_compatibility,
     execute_solver,
     mesh_domain_choices,
+    mesh_file_choices,
     mesh_surface_choices,
     step_file_choices,
 )
@@ -48,6 +49,7 @@ from YAADO_Core.modules.wind_tunnel.containers import (
     SU2ConfigResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
 HARPOON_PATH = Path("Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml")
@@ -734,3 +736,72 @@ def test_a_cancelled_mesher_run_leaves_nothing(
     with pytest.raises(RunCancelledError):
         execute_solver(_mesher_descriptor(), vehicle, cancel_token=token)
     assert list(tmp_path.glob("FlightLogs/*/*")) == []
+
+
+def _su2_run_descriptor() -> SolverDescriptor:
+    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "su2_euler")
+
+
+def test_su2_run_compatibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    harpoon = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("", "SU2_CFD not found"))
+    assert check_solver_compatibility(_su2_run_descriptor(), harpoon) == (False, "SU2_CFD not found")
+
+    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
+    monkeypatch.setattr(solvers, "gmsh_problem", lambda: None)
+    assert check_solver_compatibility(_su2_run_descriptor(), harpoon) == (
+        True, "Ready (SU2 v8.5.0; 0 saved meshes)",
+    )
+
+    monkeypatch.setattr(solvers, "gmsh_problem", lambda: "Gmsh does not load")
+    assert check_solver_compatibility(_su2_run_descriptor(), harpoon) == (
+        True, "Ready (SU2 v8.5.0) with a saved mesh only: Gmsh does not load",
+    )
+    mesh = tmp_path / "FlightLogs" / harpoon.name / "gmsh_euler_mesh_1" / "artifacts" / "airframe.su2"
+    mesh.parent.mkdir(parents=True)
+    mesh.write_text("MARKER_TAG= airframe\nMARKER_TAG= farfield\n", encoding="utf-8")
+    is_ready, msg = check_solver_compatibility(_su2_run_descriptor(), harpoon)
+    assert is_ready and "saved mesh only" in msg
+    assert [c.label for c in mesh_file_choices(harpoon)] == [str(Path("gmsh_euler_mesh_1/artifacts/airframe.su2"))]
+
+
+def test_execute_su2_run_saves_coefficients_and_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harpoon = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+    mesh = tmp_path / "airframe.su2"
+    mesh.write_text("MARKER_TAG= airframe\nMARKER_TAG= farfield\nMARKER_TAG= symmetry\n", encoding="utf-8")
+    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
+    monkeypatch.setattr(su2_euler, "su2_executable", lambda: "SU2_CFD")
+
+    def fake(args: list[str], *, cwd: Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        deck = (Path(cwd) / args[-1]).read_text(encoding="utf-8")
+        mesh_name = deck.split("MESH_FILENAME= ", 1)[1].splitlines()[0]
+        assert (Path(cwd) / mesh_name).is_file(), "SU2 runs in the run folder and must find the mesh"
+        stem = args[-1].rsplit(".", 1)[0]
+        header = '"Inner_Iter","rms[Rho]","CD","CL","CMy","CFx","CFz","CD(airframe)","CD(base)"\n'
+        (Path(cwd) / f"history_{stem}.csv").write_text(
+            header + "0, -2, 0.4, 0.1, 0.0, 0.4, 0.1, 0.3, 0.1\n9, -9, 0.4, 0.1, 0.0, 0.4, 0.1, 0.3, 0.1\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(su2_euler, "run_process", fake)
+    run = execute_solver(_su2_run_descriptor(), harpoon, {"mesh_file": str(mesh), "threads": 1})
+    if gmsh_problem() is None:
+        meshed = execute_solver(
+            _su2_run_descriptor(), harpoon, {"cells_per_diameter": 6, "threads": 1, "alpha_list_deg": (0.0,)}
+        )
+        assert meshed.output_dir is not None
+        assert (tmp_path / meshed.output_dir / "artifacts" / "airframe.su2").is_file()
+        assert meshed.results.scalars()["n_tetrahedra"] > 0
+
+    assert run.results.scalars()["cd0"] == pytest.approx(0.4)
+    assert any("Inviscid" in warning for warning in run.warnings)
+    assert run.output_dir is not None
+    for name in ("figures/coefficients.png", "figures/convergence.png", "artifacts/coefficients.csv",
+                 "artifacts/su2_mach2p00_aoa4p00.cfg", "artifacts/su2_su2_mach2p00_aoa4p00.log",
+                 "results.json"):
+        assert (tmp_path / run.output_dir / name).is_file(), name

@@ -15,6 +15,7 @@ Reference:
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from YAADO_Core.ComponentStore import AERO_COMPONENTS, BODY_COMPONENTS
@@ -46,11 +47,15 @@ SOLVER_SETTINGS: tuple[tuple[str, str], ...] = (
     ("NUM_METHOD_GRAD", "WEIGHTED_LEAST_SQUARES"),
     ("CFL_NUMBER", "5.0"),
     ("CONV_FIELD", "RMS_DENSITY"),
-    ("CONV_RESIDUAL_MINVAL", "-8"),
-    ("ITER", "5000"),
-    ("OUTPUT_FILES", "(RESTART, PARAVIEW, SURFACE_CSV)"),
     ("HISTORY_OUTPUT", "(ITER, RMS_RES, AERO_COEFF, AERO_COEFF_SURF)"),
 )
+#: Largest number of iterations of a deck.
+DEFAULT_ITERATIONS = 5000
+#: A case has converged when the density residual is this many orders below the
+#: freestream density.
+RESIDUAL_ORDERS = 8.0
+#: Files a deck writes: a restart, the volume and surface solutions, and surface values.
+DECK_OUTPUT_FILES = "(RESTART, PARAVIEW, SURFACE_PARAVIEW, SURFACE_CSV)"
 
 
 def su2_config_filename(mach: float, alpha_deg: float) -> str:
@@ -73,6 +78,9 @@ def build_su2_config(
     filename: str,
     geometry_notes: tuple[str, ...] = (),
     half_model: bool = False,
+    iterations: int = DEFAULT_ITERATIONS,
+    output_files: str = DECK_OUTPUT_FILES,
+    mesh_filename: str = MESH_FILENAME,
 ) -> str:
     """Render the SU2 deck of one Euler case.
 
@@ -90,19 +98,26 @@ def build_su2_config(
         half_model: Whether the mesh holds half of the vehicle. SU2 then integrates half of
             the forces, so half of the reference area keeps the coefficients of the whole
             vehicle.
+        iterations: Largest number of iterations.
+        output_files: SU2 ``OUTPUT_FILES`` list.
+        mesh_filename: Mesh the deck reads, relative to the deck or absolute.
 
     Returns:
         The deck text.
     """
     stem = filename.rsplit(".", 1)[0]
+    residual = math.log10(freestream.density) - RESIDUAL_ORDERS
     lines = [
         f"% YAADO SU2 Euler case for vehicle {vehicle_name!r}",
         f"% Mach {mach:g}, angle of attack {alpha_deg:g} deg, ISA {altitude_m:g} m",
-        f"% To run: SU2_CFD {filename} (needs the mesh {MESH_FILENAME})",
+        f"% To run: SU2_CFD {filename} (needs the mesh {mesh_filename})",
         *(f"% {note}" for note in geometry_notes),
         "%",
         *(f"{key}= {value}" for key, value in SOLVER_SETTINGS),
         *([f"MARKER_SYM= ( {SYMMETRY} )"] if half_model else []),
+        f"CONV_RESIDUAL_MINVAL= {residual:.2f}",
+        f"ITER= {iterations}",
+        f"OUTPUT_FILES= {output_files}",
         "%",
         f"MACH_NUMBER= {mach:g}",
         f"AOA= {alpha_deg:g}",
@@ -115,13 +130,94 @@ def build_su2_config(
         f"REF_AREA= {ref_area / 2.0 if half_model else ref_area:.6g}",
         f"REF_LENGTH= {ref_length:.6g}",
         "%",
-        f"MESH_FILENAME= {MESH_FILENAME}",
+        f"MESH_FILENAME= {mesh_filename}",
         "MESH_FORMAT= SU2",
         f"SOLUTION_FILENAME= restart_{stem}.dat",
         f"RESTART_FILENAME= restart_{stem}.dat",
+        f"VOLUME_FILENAME= flow_{stem}",
+        f"SURFACE_FILENAME= surface_{stem}",
         f"CONV_FILENAME= history_{stem}",
     ]
     return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class References:
+    """Reference quantities of the force and moment coefficients.
+
+    Attributes:
+        area: Force reference area [m^2].
+        length: Moment reference length [m].
+        moment_origin_x: Moment reference point from the nose tip [m].
+        notes: Lines describing the vehicle.
+        assumptions: Choices made where the vehicle gives no value.
+    """
+
+    area: float
+    length: float
+    moment_origin_x: float
+    notes: tuple[str, ...]
+    assumptions: tuple[str, ...]
+
+
+def resolve_references(
+    vehicle: BaseVehicleConfig,
+    *,
+    ref_area: float | None = None,
+    ref_length: float | None = None,
+    cg_from_nose: float | None = None,
+    body_name: str | None = None,
+) -> References:
+    """Reference area, length and moment point: the body's frontal area and diameter about
+    the vehicle CG, unless set.
+
+    Args:
+        vehicle: Vehicle with one axisymmetric body, unless both references are set.
+        ref_area: Force reference area [m^2].
+        ref_length: Moment reference length [m].
+        cg_from_nose: Moment reference point [m].
+        body_name: Body to use if the vehicle has more than one.
+
+    Returns:
+        The references.
+
+    Raises:
+        ValueError: If no reference can be found or one is not positive.
+    """
+    notes: list[str] = []
+    assumptions: list[str] = []
+    if ref_area is None or ref_length is None:
+        body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
+        ref_area = math.pi / 4.0 * body.diameter**2 if ref_area is None else ref_area
+        ref_length = body.diameter if ref_length is None else ref_length
+        notes.append(f"body: length {body.length:g} m, diameter {body.diameter:g} m")
+    if ref_area <= 0.0 or ref_length <= 0.0:
+        raise ValueError("ref_area and ref_length must be positive")
+    for surface_name, surface in vehicle.get_components_by_type(AERO_COMPONENTS).items():
+        notes.append(f"surface {surface_name}: span {surface.span:g} m")
+    if cg_from_nose is None:
+        if vehicle.mass_properties is not None:
+            cg_from_nose = vehicle.mass_properties.cg_from_nose
+        else:
+            cg_from_nose = 0.0
+            assumptions.append("No vehicle CG: moments are taken about the nose tip.")
+    return References(ref_area, ref_length, cg_from_nose, tuple(notes), tuple(assumptions))
+
+
+def case_grid(mach_list: tuple[float, ...], alpha_list_deg: tuple[float, ...]) -> tuple[SU2Case, ...]:
+    """Every Mach number with every angle of attack, Mach-major.
+
+    Raises:
+        ValueError: If two cases would share a deck name.
+    """
+    cases = tuple(
+        SU2Case(mach=mach, alpha=alpha, filename=su2_config_filename(mach, alpha))
+        for mach in mach_list
+        for alpha in alpha_list_deg
+    )
+    if len({case.filename for case in cases}) != len(cases):
+        raise ValueError("Mach numbers and angles of attack must differ at two decimals")
+    return cases
 
 
 class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
@@ -197,32 +293,14 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         if len(mach_list) * len(alpha_list_deg) > self.MAX_CASES:
             raise ValueError(f"The grid has more than {self.MAX_CASES} cases")
 
-        notes: list[str] = []
-        assumptions: list[str] = []
-        if ref_area is None or ref_length is None:
-            body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
-            ref_area = math.pi / 4.0 * body.diameter**2 if ref_area is None else ref_area
-            ref_length = body.diameter if ref_length is None else ref_length
-            notes.append(f"body: length {body.length:g} m, diameter {body.diameter:g} m")
-        if ref_area <= 0.0 or ref_length <= 0.0:
-            raise ValueError("ref_area and ref_length must be positive")
-        for surface_name, surface in vehicle.get_components_by_type(AERO_COMPONENTS).items():
-            notes.append(f"surface {surface_name}: span {surface.span:g} m")
-
-        if cg_from_nose is None:
-            if vehicle.mass_properties is not None:
-                cg_from_nose = vehicle.mass_properties.cg_from_nose
-            else:
-                cg_from_nose = 0.0
-                assumptions.append("No vehicle CG: moments are taken about the nose tip.")
-
-        cases = tuple(
-            SU2Case(mach=mach, alpha=alpha, filename=su2_config_filename(mach, alpha))
-            for mach in mach_list
-            for alpha in alpha_list_deg
+        references = resolve_references(
+            vehicle, ref_area=ref_area, ref_length=ref_length, cg_from_nose=cg_from_nose,
+            body_name=body_name,
         )
-        if len({case.filename for case in cases}) != len(cases):
-            raise ValueError("Mach numbers and angles of attack must differ at two decimals")
+        cases = case_grid(mach_list, alpha_list_deg)
+        ref_area, ref_length = references.area, references.length
+        cg_from_nose = references.moment_origin_x
+        notes, assumptions = list(references.notes), list(references.assumptions)
 
         self._vehicle_name = vehicle.name
         self._cases = cases

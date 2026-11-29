@@ -54,6 +54,10 @@ def test_deck_carries_the_case_and_the_isa_freestream() -> None:
     assert float(values["REF_ORIGIN_MOMENT_X"]) == pytest.approx(2.05)
     assert values["RESTART_FILENAME"] == "restart_su2_mach2p00_aoa4p00.dat"
     assert values["CONV_FILENAME"] == "history_su2_mach2p00_aoa4p00"
+    assert values["SURFACE_FILENAME"] == "surface_su2_mach2p00_aoa4p00"
+    # Converged 8 orders below the freestream density of 0.41351 kg/m^3
+    assert float(values["CONV_RESIDUAL_MINVAL"]) == pytest.approx(-8.38, abs=0.01)
+    assert values["ITER"] == "5000"
 
 
 @pytest.mark.skipif(not SU2_CONFIG_SOURCE.is_file(), reason="SU2 submodule not checked out")

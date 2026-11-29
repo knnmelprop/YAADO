@@ -87,8 +87,10 @@ def test_solver_registry_query_methods(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_default_registry_holds_only_verified_external_solvers():
-    """Verified methods register their executables: so far only XFOIL."""
+    """Verified methods register their executables: XFOIL and SU2."""
+    import YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler
     import YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner  # noqa: F401
 
-    assert DEFAULT_REGISTRY.all_solvers() == ["xfoil"]
+    assert DEFAULT_REGISTRY.all_solvers() == ["su2", "xfoil"]
     assert DEFAULT_REGISTRY.get("xfoil").executable == "xfoil"
+    assert DEFAULT_REGISTRY.get("su2").executable == "SU2_CFD"

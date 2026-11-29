@@ -24,7 +24,7 @@ The cockpit has three tabs, and the footer always shows the keys available in th
 - **Hangar**: browse vehicles in `Hangar/`, fork the read-only references in `Hangar/examples/`, and assemble or edit vehicles from the Component Store.
 - **Flight Deck**: tune solver parameters, stage and run pipelines, and review past runs in `FlightLogs/`.
 
-Flight Deck solvers run in the background, so you can keep using the cockpit while a slow solver such as XFOIL runs. The results card shows the solver that is running, and the results replace it when the solver finishes. Only one run at a time is possible: the run buttons are disabled until it finishes. To cancel the run, press `k` or `Esc` on the Flight Deck. XFOIL and Gmsh are stopped at once; the other solvers are quick and stop when their calculation ends. A cancelled solver saves no FlightLogs run, and the later stages of a pipeline do not run. If you quit during a run, YAADO cancels it and exits at once.
+Flight Deck solvers run in the background, so you can keep using the cockpit while a slow solver such as XFOIL runs. The results card shows the solver that is running, and the results replace it when the solver finishes. Only one run at a time is possible: the run buttons are disabled until it finishes. To cancel the run, press `k` or `Esc` on the Flight Deck. XFOIL, Gmsh and SU2 are stopped at once; the other solvers are quick and stop when their calculation ends. A cancelled solver saves no FlightLogs run, and the later stages of a pipeline do not run. If you quit during a run, YAADO cancels it and exits at once.
 
 ## Bare Mode (`-b`)
 
@@ -82,6 +82,10 @@ yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver x
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver su2_euler_decks \
          --set mach_list=0.8,1.5,2.5 --set alpha_list_deg=-2,0,4 --set altitude_m=10000
 
+# SU2 Euler flow: mesh the vehicle, run SU2 at two angles of attack, read the forces back
+yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver su2_euler \
+         --set mach_list=2.5 --set alpha_list_deg=0,4 --set cells_per_diameter=12
+
 # Euler mesh of the vehicle for SU2, and a STEP file of it
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver gmsh_euler_mesh \
          --set cells_per_diameter=12 --set fin_thickness_ratio=0.05
@@ -104,6 +108,8 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md)). `--set` overrides them, and the run warns about each loss that falls back to a placeholder.
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
+
+For the SU2 Euler flow, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Each case takes from seconds to minutes; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
 
 For the Euler mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks for the mesh are for half a vehicle unless you set `half_model=false`.
 
