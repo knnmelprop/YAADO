@@ -29,4 +29,77 @@ A logged run saves `sections.csv`, a figure of the areas and radii, and Gmsh's o
 
 ## Installing Gmsh
 
-The `gmsh` Python package is installed by `uv sync`. On Ubuntu and Debian it also needs `sudo apt install libglu1-mesa`. Gmsh runs in a child process ([`gmsh_process.py`](../gmsh_process.py)), so a run can be cancelled at once and a Gmsh crash does not take YAADO with it.
+The slicer and the [Euler mesher](../mesher_methods/README.md) use [Gmsh](https://gmsh.info/). It is a Python package, so `uv sync` already installed it with YAADO. On Linux it also needs one system library. This takes about 5 minutes.
+
+- [ ] 1. Install the system library (Linux only)
+- [ ] 2. Check
+
+> [!IMPORTANT]
+> Open a terminal in the `YAADO` folder (the one you cloned; see [Installation](../../../../README.md#1-installation)). Type the commands exactly as shown, one line at a time, and press Enter after each one.
+
+### 1. Install the system library
+
+Pick your system.
+
+<details>
+<summary><b>Linux: Ubuntu, Debian, and WSL on Windows</b></summary>
+
+```
+sudo apt update
+sudo apt install libglu1-mesa
+```
+
+Type your password when asked; nothing appears while you type, which is normal.
+
+</details>
+
+<details>
+<summary><b>Linux: Fedora</b></summary>
+
+> **Not tested yet.** Try the steps below. If they work, please open a pull request that replaces this note with the steps you used (see [CONTRIBUTING.md](../../../../CONTRIBUTING.md)). If they don't, open an issue and paste the error message.
+
+```
+sudo dnf install mesa-libGLU
+```
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+> **Not tested yet.** Try the steps below. If they work, please open a pull request that replaces this note with the steps you used (see [CONTRIBUTING.md](../../../../CONTRIBUTING.md)). If they don't, open an issue and paste the error message.
+
+The Gmsh package for Windows should bring everything it needs: skip to the check. If the check fails, install YAADO in WSL (Windows Subsystem for Linux) instead and follow the Ubuntu steps.
+
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+
+> **Not tested yet.** Try the steps below. If they work, please open a pull request that replaces this note with the steps you used (see [CONTRIBUTING.md](../../../../CONTRIBUTING.md)). If they don't, open an issue and paste the error message.
+
+The Gmsh package for macOS should bring everything it needs: skip to the check.
+
+</details>
+
+### 2. Check
+
+Run:
+
+```
+uv run python -c "from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem; print(gmsh_problem() or 'Gmsh OK')"
+```
+
+✅ **Ready:** it prints `Gmsh OK`. The slicer and the mesher now show **[READY]** in the Flight Deck.
+
+### Something went wrong?
+
+| You see | Fix |
+|---|---|
+| `libGLU.so.1: cannot open shared object file` | Do step 1. |
+| `libXcursor.so.1`, `libXft.so.2` or `libXinerama.so.1: cannot open shared object file` (a minimal Linux or WSL) | `sudo apt install libxcursor1 libxft2 libxinerama1` |
+| `The gmsh Python package is not installed` | Run `uv sync` in the `YAADO` folder. |
+| `No module named 'YAADO_Core'` | Open the terminal in the `YAADO` folder, then run the check again. |
+| Something else | Open an issue with the full error message. |
+
+Gmsh runs in a child process ([`gmsh_process.py`](../gmsh_process.py)), so a run can be cancelled at once and a Gmsh crash does not take YAADO with it.
