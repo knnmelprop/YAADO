@@ -40,19 +40,85 @@ A logged run saves:
 
 ## Installing XFOIL
 
-The `xfoil` executable must be on your `PATH`.
+The XFOIL polar (`xfoil_polar`) starts the program `xfoil`, which you install on its own. This takes about 10 minutes.
 
-* **Windows:** download `XFOIL6.99.zip` from the [XFOIL page](https://web.mit.edu/drela/Public/web/xfoil/) and put the folder with `xfoil.exe` on your `PATH`.
-* **Ubuntu and Debian:** `sudo apt install xfoil` installs a build that stops with a floating-point exception (SIGFPE) at its first angle of attack. Its Fortran runtime is set to stop on harmless floating-point exceptions, and YAADO reports this. Put a wrapper earlier on your `PATH` that switches the traps off:
+- [ ] 1. Install XFOIL
+- [ ] 2. Check
 
-  ```bash
-  sudo apt install xfoil gcc
-  mkdir -p ~/.local/lib ~/.local/bin
-  echo 'void _gfortran_set_fpe(int v) { (void)v; }' | gcc -shared -fPIC -x c - -o ~/.local/lib/xfoil_nofpe.so
-  printf '#!/bin/sh\nLD_PRELOAD="$HOME/.local/lib/xfoil_nofpe.so" exec /usr/bin/xfoil "$@"\n' > ~/.local/bin/xfoil
-  chmod +x ~/.local/bin/xfoil
-  ```
+> [!IMPORTANT]
+> Open a terminal in the `YAADO` folder (the one you cloned; see [Installation](../../../../../README.md#1-installation)). Type the commands exactly as shown, one line at a time, and press Enter after each one.
 
-  Check with `which xfoil` that `~/.local/bin/xfoil` comes first. The XFOIL tests in `uv run pytest` skip themselves while no working XFOIL is found; CI installs XFOIL with this wrapper, so they run on every pull request.
+### 1. Install XFOIL
+
+Pick your system.
+
+<details>
+<summary><b>Linux: Ubuntu, Debian, and WSL on Windows</b></summary>
+
+The Ubuntu and Debian package of XFOIL stops on harmless floating-point exceptions (SIGFPE) at its first angle of attack. A small wrapper switches that off, so you install both.
+
+1. Install XFOIL and a C compiler:
+   ```
+   sudo apt update
+   sudo apt install xfoil gcc
+   ```
+2. Build the wrapper's helper and write the wrapper:
+   ```
+   mkdir -p ~/.local/lib ~/.local/bin
+   echo 'void _gfortran_set_fpe(int v) { (void)v; }' | gcc -shared -fPIC -x c - -o ~/.local/lib/xfoil_nofpe.so
+   printf '#!/bin/sh\nLD_PRELOAD="$HOME/.local/lib/xfoil_nofpe.so" exec /usr/bin/xfoil "$@"\n' > ~/.local/bin/xfoil
+   chmod +x ~/.local/bin/xfoil
+   ```
+3. Make your terminal find the wrapper before the packaged XFOIL:
+   ```
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+   ```
+4. Close the terminal and open a new one in the `YAADO` folder. Run:
+   ```
+   which xfoil
+   ```
+   It names the wrapper in your home folder (`/home/<you>/.local/bin/xfoil`), not `/usr/bin/xfoil`.
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+> **Not tested yet.** Try the steps below. If they work, please open a pull request that replaces this note with the steps you used (see [CONTRIBUTING.md](../../../../../CONTRIBUTING.md)). If they don't, open an issue and paste the error message.
+
+1. Download `XFOIL6.99.zip` from the [XFOIL page](https://web.mit.edu/drela/Public/web/xfoil/) and unpack it to `C:\XFOIL`, so that `C:\XFOIL\xfoil.exe` exists.
+2. Open the Start menu, search for **Edit environment variables for your account**, select `Path`, click **Edit**, then **New**, and add `C:\XFOIL`.
+3. Open a new terminal and run `xfoil`; type `QUIT` and press Enter to leave it.
+
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+
+> **Not tested yet.** Try the steps below. If they work, please open a pull request that replaces this note with the steps you used (see [CONTRIBUTING.md](../../../../../CONTRIBUTING.md)). If they don't, open an issue and paste the error message.
+
+There is no official XFOIL build for macOS. Try building it from the source on the [XFOIL page](https://web.mit.edu/drela/Public/web/xfoil/) with `gfortran` (`brew install gcc`), or run YAADO in a Linux virtual machine and follow the Ubuntu steps.
+
+</details>
+
+### 2. Check
+
+Run:
+
+```
+uv run python -c "from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import xfoil_problem; print(xfoil_problem() or 'XFOIL OK')"
+```
+
+✅ **Ready:** it prints `XFOIL OK`. **XFOIL Section Polar** now shows **[READY]** in the Flight Deck. The XFOIL tests in `uv run pytest` skip themselves while no working XFOIL is found; CI installs XFOIL with this wrapper, so they run on every pull request.
+
+### Something went wrong?
+
+| You see | Fix |
+|---|---|
+| `XFOIL executable 'xfoil' not found on PATH` | Do step 1, then close and reopen the terminal. |
+| `XFOIL stopped on a floating-point exception (SIGFPE)` | The packaged XFOIL comes first on `PATH`. Do steps 2 to 4 of the Ubuntu instructions; `which xfoil` must name the wrapper in `~/.local/bin`. |
+| `exits with status 127` or `cannot open shared object file` | The wrapper cannot find its helper. Run step 2 again, without changing the commands. |
+| `gcc: command not found` | `sudo apt install gcc` |
+| Something else | Open an issue with the full error message. |
 
 **Reference:** Drela, M., "XFOIL: An Analysis and Design System for Low Reynolds Number Airfoils", *Low Reynolds Number Aerodynamics*, Lecture Notes in Engineering 54, Springer, 1989.

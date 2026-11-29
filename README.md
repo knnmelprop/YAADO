@@ -23,6 +23,11 @@ uv sync
 uv pip install -e .
 ```
 
+Some solvers start programs that you install on their own. Install only those you need; the Flight Deck marks a solver **[INAPPLICABLE]** and links to its guide while its program is missing:
+* [Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh): the STEP slicer and the Euler mesher (one system library on Linux).
+* [SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2): the SU2 Euler flow.
+* [XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil): the XFOIL section polar.
+
 ### 2. Workspace Layout
 To make everything work, you only need to interact with two main directories:
 ```text
