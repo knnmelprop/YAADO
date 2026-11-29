@@ -1601,3 +1601,43 @@ def test_quitting_during_a_run_stops_the_solver(
         assert stopped.wait(2.0), "the solver was still running after the cockpit closed"
 
     asyncio.run(_test())
+
+
+def test_a_missing_executable_links_to_its_installation_instructions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The form header shows a link in place of the installation URL."""
+    import asyncio
+
+    from textual.app import App, ComposeResult
+    from textual.widgets import Static
+
+    from Terminal.formatting import LINK_LABEL
+    from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
+
+    monkeypatch.setattr(xfoil_runner, "xfoil_problem", lambda: xfoil_runner.MISSING_MESSAGE)
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_TOML)
+    desc = next(d for d in REPAIRED_SOLVERS if d.solver_id == "xfoil_polar")
+
+    class TestApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield FlightDeckView(active_vehicle=vehicle, id="flightdeck")
+
+    async def _test() -> None:
+        app = TestApp()
+        async with app.run_test(size=(120, 36)) as pilot:
+            fd = app.query_one("#flightdeck", FlightDeckView)
+            is_ready, message = check_solver_compatibility(desc, vehicle)
+            assert not is_ready and message.endswith(xfoil_runner.INSTALL_URL)
+            fd._render_solver_inspector(desc, is_ready, message)
+            form = fd.query_one("#flightdeck-params-form", SolverParamsForm)
+
+            def header() -> str:
+                found = form.query("#solver-form-header").results(Static)
+                return next((str(widget.render()) for widget in found), "")
+
+            await _wait_until(pilot, lambda: LINK_LABEL in header())
+            assert "Installing XFOIL:" in header()
+            assert "https://" not in header()
+
+    asyncio.run(_test())

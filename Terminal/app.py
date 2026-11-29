@@ -171,6 +171,15 @@ class YaadoApp(App[None]):
         self._active_tab = event.tabbed_content.active
         self.refresh_bindings()
 
+    def action_open_link(self, url: str) -> None:
+        """Open a documentation link, such as installation instructions, in the browser.
+
+        Args:
+            url: Web address; anything but http(s) is ignored.
+        """
+        if url.startswith(("https://", "http://")):
+            self.open_url(url)
+
     def action_toggle_dark(self) -> None:
         """Toggle between dark and light themes."""
         self.theme = (

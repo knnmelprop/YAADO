@@ -38,6 +38,7 @@ from YAADO_Core.ComponentStore import AERO_COMPONENTS
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.cancellation import CancelToken
+from YAADO_Core.Foundation.docs import readme_url
 from YAADO_Core.Foundation.processes import run_process as _run_process
 from YAADO_Core.Foundation.solver_registry import DEFAULT_REGISTRY, SolverInfo
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -64,12 +65,14 @@ _STAGE_NAMES = {"upward": "upward sweep", "downward": "downward sweep", "retry":
 #: A missed angle is retried from a fresh boundary layer this much nearer zero [deg].
 _RETRY_OFFSET_DEG = 0.1
 
-_INSTALL_HINT = "see 'Installing XFOIL' in YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md"
+#: Installation instructions on GitHub, given in every message about a missing or broken XFOIL.
+INSTALL_URL = readme_url(Path(__file__).parent, "Installing XFOIL")
 FPE_MESSAGE = (
     "XFOIL stopped on a floating-point exception (SIGFPE). The Ubuntu and Debian xfoil "
-    f"package stops on harmless floating-point exceptions: put a wrapper on PATH ({_INSTALL_HINT})."
+    "package stops on harmless floating-point exceptions: put a wrapper on PATH. "
+    f"Installing XFOIL: {INSTALL_URL}"
 )
-MISSING_MESSAGE = f"XFOIL executable 'xfoil' not found on PATH ({_INSTALL_HINT})."
+MISSING_MESSAGE = f"XFOIL executable 'xfoil' not found on PATH. Installing XFOIL: {INSTALL_URL}"
 
 
 class XfoilConvergenceError(RuntimeError):
@@ -128,7 +131,7 @@ def _smoke_test(executable: str, modified: float) -> str | None:
             [executable], input=deck, capture_output=True, text=True, timeout=10.0, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"XFOIL at {executable} does not run: {exc}"
+        return f"XFOIL at {executable} does not run: {exc}. Installing XFOIL: {INSTALL_URL}"
     if completed.returncode == -signal.SIGFPE:
         return FPE_MESSAGE
     return None
@@ -145,7 +148,7 @@ def xfoil_problem() -> str | None:
     try:
         modified = Path(executable).stat().st_mtime
     except OSError as exc:
-        return f"XFOIL at {executable} does not run: {exc}"
+        return f"XFOIL at {executable} does not run: {exc}. Installing XFOIL: {INSTALL_URL}"
     return _smoke_test(executable, modified)
 
 

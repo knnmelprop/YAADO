@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
+from YAADO_Core.Foundation.docs import readme_url
 from YAADO_Core.Foundation.processes import run_process
 from YAADO_Core.Foundation.solver_registry import DEFAULT_REGISTRY, SolverInfo
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -61,8 +62,9 @@ DEFAULT_REGISTRY.register(
     SolverInfo(name="su2", executable="SU2_CFD", description="SU2 compressible flow solver")
 )
 
-_INSTALL_HINT = "see 'Installing SU2' in YAADO_Core/modules/wind_tunnel/methods/su2/README.md"
-MISSING_MESSAGE = f"SU2_CFD not found on PATH or in $SU2_RUN ({_INSTALL_HINT})."
+#: Installation instructions on GitHub, given in every message about a missing or broken SU2.
+INSTALL_URL = readme_url(Path(__file__).parent, "Installing SU2")
+MISSING_MESSAGE = f"SU2_CFD not found on PATH or in $SU2_RUN. Installing SU2: {INSTALL_URL}"
 #: The runner keeps the surface solution only; the volume solution is large.
 RUN_OUTPUT_FILES = "(SURFACE_CSV, SURFACE_PARAVIEW)"
 _VERSION_PATTERN = re.compile(r"SU2 v(\d+)\.(\d+)\.(\d+)")
@@ -104,18 +106,21 @@ def _probe(executable: str, modified: float) -> tuple[str, str | None]:
             [executable, "--help"], capture_output=True, text=True, timeout=30.0, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return "", f"SU2_CFD at {executable} does not run: {exc}"
+        return "", f"SU2_CFD at {executable} does not run: {exc}. Installing SU2: {INSTALL_URL}"
     if done.returncode == -signal.SIGILL:
         return "", (
             f"SU2_CFD at {executable} uses instructions this processor lacks: build SU2 for "
-            f"this machine ({_INSTALL_HINT})."
+            f"this machine. Installing SU2: {INSTALL_URL}"
         )
     match = _VERSION_PATTERN.search(done.stdout + done.stderr)
     if match is None:
-        return "", f"{executable} does not report an SU2 version"
+        return "", f"{executable} does not report an SU2 version. Installing SU2: {INSTALL_URL}"
     version = ".".join(match.groups())
     if int(match.group(1)) < _MIN_MAJOR_VERSION:
-        return version, f"SU2 v{version} is too old: the decks need v{_MIN_MAJOR_VERSION} or newer."
+        return version, (
+            f"SU2 v{version} is too old: the decks need v{_MIN_MAJOR_VERSION} or newer. "
+            f"Installing SU2: {INSTALL_URL}"
+        )
     return version, None
 
 
@@ -130,7 +135,7 @@ def su2_status() -> tuple[str, str | None]:
     try:
         modified = Path(executable).stat().st_mtime
     except OSError as exc:
-        return "", f"SU2_CFD at {executable} does not run: {exc}"
+        return "", f"SU2_CFD at {executable} does not run: {exc}. Installing SU2: {INSTALL_URL}"
     return _probe(executable, modified)
 
 
