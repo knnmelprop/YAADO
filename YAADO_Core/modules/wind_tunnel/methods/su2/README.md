@@ -39,7 +39,7 @@ This module writes one [SU2](https://su2code.github.io/) configuration deck per 
 
 * **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. For an aircraft, set `ref_area` and `ref_length` to the wing area and mean chord. Without a CG the moments are taken about the nose tip, and the run says so.
 * **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. For a half model the decks add the marker `symmetry` and halve `REF_AREA`, so that the coefficients stay those of the whole vehicle. `domain=auto` decides as the mesher does with its defaults: half if the vehicle is symmetric about $`y = 0`$. A half model has no meaningful side force, rolling or yawing moment.
-* **Option names** follow SU2 v8. Where SU2 is installed, a test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option.
+* **Option names** follow SU2 v8. A test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option. CI installs the v8.5.0 release, so this test and the cone check below run on every pull request.
 
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |

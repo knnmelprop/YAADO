@@ -21,14 +21,42 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system libraries for Gmsh
-        run: sudo apt-get update && sudo apt-get install -y libglu1-mesa
+      - name: Install Gmsh's system library and XFOIL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglu1-mesa xfoil
+          # The packaged XFOIL stops on harmless floating-point exceptions; this is the
+          # wrapper from YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md.
+          mkdir -p "$HOME/.local/lib" "$HOME/.local/bin"
+          echo 'void _gfortran_set_fpe(int v) { (void)v; }' | gcc -shared -fPIC -x c - -o "$HOME/.local/lib/xfoil_nofpe.so"
+          printf '#!/bin/sh\nLD_PRELOAD="$HOME/.local/lib/xfoil_nofpe.so" exec /usr/bin/xfoil "$@"\n' > "$HOME/.local/bin/xfoil"
+          chmod +x "$HOME/.local/bin/xfoil"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install SU2 v8.5.0
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/su2.zip" https://github.com/su2code/SU2/releases/download/v8.5.0/SU2-v8.5.0-linux64-omp.zip
+          echo "aadc800cd9df34deff99d4725f5897f620c9f2979f62ab235313311bf501f09b  $RUNNER_TEMP/su2.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/su2.zip" -d "$RUNNER_TEMP/su2-release"
+          unzip -q "$RUNNER_TEMP/su2-release/linux64-omp.zip" -d "$RUNNER_TEMP/su2"
+          chmod +x "$RUNNER_TEMP/su2/bin/SU2_CFD"
+          echo "SU2_RUN=$RUNNER_TEMP/su2/bin" >> "$GITHUB_ENV"
 
       - name: Install core runtime deps
         run: uv sync
 
       - name: Bootstrap submodules and install SUAVE
         run: ./external/bootstrap_submodules.sh
+
+      - name: Check that Gmsh, SU2 and XFOIL load, so that their tests run
+        run: |
+          uv run python -c "
+          from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
+          from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
+          from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import xfoil_problem
+          problems = [p for p in (gmsh_problem(), su2_problem(), xfoil_problem()) if p]
+          assert not problems, problems
+          "
 
       - name: Run fast + cfd_smoke tiers
         run: uv run pytest -q
