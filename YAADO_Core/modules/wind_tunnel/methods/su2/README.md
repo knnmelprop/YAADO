@@ -1,8 +1,39 @@
-# SU2 Euler Configuration Decks
+# SU2 Euler Flow and Configuration Decks
 
-* **Method class**: `SU2ConfigGeneration` in [`su2_config_template.py`](su2_config_template.py)
+* **Method classes**: `SU2EulerAnalysis` in [`su2_euler.py`](su2_euler.py) runs SU2; `SU2ConfigGeneration` in [`su2_config_template.py`](su2_config_template.py) only writes decks
 * **Fidelity**: Level 2 (compressible Euler CFD)
-* **Status**: Repaired and verified as a deck generator. The [Gmsh mesher](../../../airframe/mesher_methods/README.md) makes the mesh. Running SU2 is tracked in #44.
+* **Status**: Repaired and verified
+
+## Running SU2 (`su2_euler`)
+
+`SU2EulerAnalysis` does the whole chain: it meshes the vehicle with the [Gmsh mesher](../../../airframe/mesher_methods/README.md) (or takes a mesh saved by it), writes one deck per case, runs `SU2_CFD` on each, and reads the last row of each history file:
+
+* **Per case:** $`C_D`$, $`C_L`$, $`C_m`$ about the moment point (nose up positive), the axial and normal force coefficients $`C_A`$ and $`C_N`$, and the drag without the base. The residual drop and the iterations show whether the case converged.
+* **Per Mach number:** $`C_D`$ at the angle of attack nearest zero, and, from two or more angles, the slopes $`C_{N_\alpha}`$ and $`C_{m_\alpha}`$ (least-squares lines), which place the aerodynamic center at $`x_{ac} = x_{ref} - L_{ref} \, C_{m_\alpha} / C_{N_\alpha}`$.
+* A case has converged when the density residual is 8 orders of magnitude below the freestream density. Cases that stop at the iteration limit, or whose residual falls fewer than 3 orders, are reported.
+
+| Input | Setting | Default |
+| :--- | :--- | :--- |
+| Mach numbers, 0.3 to 10 | `mach_list` | 2.0 |
+| Angles of attack [deg] | `alpha_list_deg` | 0, 4 |
+| Altitude [m] | `altitude_m` | 0 |
+| Saved mesh | `mesh_file` | Mesh the vehicle now |
+| Resolution of a new mesh | `cells_per_diameter` | 16 |
+| Lifting surfaces of a new mesh | `surfaces` | Every placed one |
+| Thickness of fins without one | `fin_thickness_ratio` | 0.04 |
+| Iteration limit per case | `iterations` | 3000 |
+| SU2 threads | `threads` | Half of the processors |
+| Moment reference point [m] | `cg_from_nose` | `mass_properties.cg_from_nose` |
+
+A logged run saves the mesh, the decks, SU2's log and history of every case, the surface solution (`surface_*.csv` and `.vtu`, for ParaView), `coefficients.csv`, and figures of the coefficients and the convergence.
+
+**Verification:** on a 10° cone-cylinder at Mach 2, the forebody drag (the cone's surface pressure) is 2.3% below the Taylor-Maccoll value $`C_p = 0.1045`$ at 10 cells per diameter. A test repeats this check wherever SU2 and Gmsh are installed.
+
+### Installing SU2
+
+Download the build for your system from the [SU2 releases](https://github.com/su2code/SU2/releases) (YAADO is checked with v8.5.0; on Linux `SU2-v8.5.0-linux64-omp.zip`), unpack it, and put its `bin` folder on `PATH`, or point the `SU2_RUN` environment variable at it. The OpenMP build needs no MPI. A processor without the instructions the release was built for stops it at once (illegal instruction); YAADO reports this, and SU2 then has to be built from source for that machine.
+
+## Decks only (`su2_euler_decks`)
 
 This module writes one [SU2](https://su2code.github.io/) configuration deck per pair of Mach number and angle of attack: every Mach number gets every angle. The decks set up SU2's compressible Euler solver (JST scheme, converged on the density residual) for the freestream of the ISA atmosphere at `altitude_m`.
 

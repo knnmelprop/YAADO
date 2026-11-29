@@ -220,3 +220,132 @@ class SU2ConfigResults(BaseAnalysisResults):
     mesh_filename: str
     is_half: bool
     assumptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SU2EulerPoint:
+    """Converged SU2 Euler solution at one Mach number and angle of attack.
+
+    Coefficients are of the whole vehicle about the moment reference point, in the axes of
+    the mesh: x aft, z up.
+
+    Attributes:
+        mach: Freestream Mach number.
+        alpha: Angle of attack.
+        cd: Drag coefficient, base included.
+        cl: Lift coefficient.
+        cm: Pitching moment coefficient, nose up positive.
+        ca: Axial force coefficient, aft positive.
+        cn: Normal force coefficient, up positive.
+        cd_forebody: Drag coefficient of everything but the base.
+        cd_base: Drag coefficient of the base; inviscid, so not to be trusted.
+        iterations: Iterations SU2 ran.
+        residual_drop: Orders of magnitude the density residual fell.
+        converged: Whether SU2 reached its residual target before the iteration limit.
+    """
+
+    mach: Dimensionless
+    alpha: Degrees
+    cd: Dimensionless
+    cl: Dimensionless
+    cm: Dimensionless
+    ca: Dimensionless
+    cn: Dimensionless
+    cd_forebody: Dimensionless
+    cd_base: Dimensionless
+    iterations: int
+    residual_drop: Dimensionless
+    converged: bool
+
+
+@dataclass(frozen=True)
+class SU2MachSummary:
+    """Design numbers of the solutions at one Mach number.
+
+    Attributes:
+        mach: Freestream Mach number.
+        cd0: Drag coefficient at the angle of attack nearest zero.
+        cd0_forebody: Same, without the base.
+        cn_alpha: Normal-force slope, from two or more angles of attack.
+        cm_alpha: Pitching-moment slope about the moment reference point.
+        x_ac: Aerodynamic center (where the normal-force slope acts) from the nose tip.
+    """
+
+    mach: Dimensionless
+    cd0: Dimensionless
+    cd0_forebody: Dimensionless
+    cn_alpha: PerRadian | None
+    cm_alpha: PerRadian | None
+    x_ac: Meters | None
+
+
+@dataclass(frozen=True)
+class ResidualHistory:
+    """Density residual of one case per iteration.
+
+    Attributes:
+        mach: Freestream Mach number.
+        alpha: Angle of attack.
+        iteration: Iteration numbers.
+        rms_density: log10 of the RMS density residual.
+    """
+
+    mach: Dimensionless
+    alpha: Degrees
+    iteration: tuple[int, ...]
+    rms_density: tuple[Dimensionless, ...]
+
+
+@dataclass(frozen=True)
+class SU2EulerResults(BaseAnalysisResults):
+    """SU2 Euler solutions of a vehicle over a Mach and angle-of-attack grid.
+
+    Attributes:
+        points: One solution per case, Mach-major.
+        summaries: Slopes and zero-lift drag per Mach number.
+        histories: Density residual of every case.
+        n_cases: Cases run.
+        n_converged: Cases that reached the residual target.
+        cd0: Drag coefficient near zero angle of attack at the first Mach number.
+        cd0_forebody: Same, without the base.
+        cn_alpha: Normal-force slope at the first Mach number.
+        x_ac: Aerodynamic center at the first Mach number.
+        altitude: ISA altitude of the freestream.
+        freestream_temperature: Static temperature.
+        freestream_pressure: Static pressure.
+        freestream_density: Density.
+        ref_area: Force reference area.
+        ref_length: Moment reference length.
+        moment_origin_x: Moment reference point from the nose tip.
+        is_half: Whether the mesh holds half of the vehicle.
+        mesh_file: Mesh the cases ran on.
+        n_tetrahedra: Cells of a mesh made for this run, or None for a mesh from elsewhere.
+        su2_version: Version of SU2_CFD.
+        threads: OpenMP threads of SU2_CFD.
+        assumptions: Conditions that limit how far the results can be trusted.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("cd0", "cn_alpha", "x_ac")
+
+    points: tuple[SU2EulerPoint, ...]
+    summaries: tuple[SU2MachSummary, ...]
+    histories: tuple[ResidualHistory, ...]
+    n_cases: int
+    n_converged: int
+    cd0: Dimensionless
+    cd0_forebody: Dimensionless
+    cn_alpha: PerRadian | None
+    x_ac: Meters | None
+    altitude: Meters
+    freestream_temperature: Kelvin
+    freestream_pressure: Pascals
+    freestream_density: KilogramsPerCubicMeter
+    ref_area: SquareMeters
+    ref_length: Meters
+    moment_origin_x: Meters
+    is_half: bool
+    mesh_file: str
+    n_tetrahedra: int | None
+    su2_version: str
+    threads: int
+    assumptions: tuple[str, ...]

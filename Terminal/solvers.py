@@ -93,11 +93,14 @@ from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep impo
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
     SU2ConfigResults,
+    SU2EulerResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
 )
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import SU2EulerAnalysis
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import XFOILAnalysis
 
@@ -305,6 +308,13 @@ def mesh_surface_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """The body alone, or the body with one lifting surface."""
     names = vehicle.get_components_by_type(AERO_COMPONENTS)
     return (Choice("none", "body only"), *(Choice(name, f"body + {name}") for name in names))
+
+
+def mesh_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """SU2 meshes saved by the vehicle's runs, newest run first."""
+    logs = Path("FlightLogs") / vehicle.name
+    meshes = sorted(logs.glob("*/artifacts/*.su2"), reverse=True) if logs.is_dir() else []
+    return tuple(Choice(str(path), str(path.relative_to(logs))) for path in meshes)
 
 
 def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -1228,6 +1238,143 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="su2_euler",
+        name="SU2 Euler Flow",
+        discipline="AERODYNAMICS",
+        fidelity=SU2EulerAnalysis.fidelity,
+        solver_cls=SU2EulerAnalysis,
+        description=(
+            "Meshes the vehicle (or takes a saved mesh), runs SU2's compressible Euler solver "
+            "at every Mach number and angle of attack, and reads back drag, lift and pitching "
+            "moment. Fits the normal-force slope and the aerodynamic center per Mach number."
+        ),
+        required_components_desc=(
+            "SU2_CFD v8 on PATH. One axisymmetric body with nose_length, as for the Gmsh mesher, "
+            "or a saved mesh."
+        ),
+        headline_outputs=(
+            ("cd0", "-", "Drag Coefficient near 0 deg"),
+            ("cd0_forebody", "-", "Drag Coefficient without Base"),
+            ("cn_alpha", "1/rad", "Normal-Force Slope"),
+            ("x_ac", "m", "Aerodynamic Center from Nose"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("n_converged", "-", "Converged Cases"),
+            ("n_tetrahedra", "-", "Mesh Cells"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach_list",
+                label="Mach Numbers",
+                symbol="M",
+                unit="-",
+                param_type=tuple,
+                default=SU2EulerAnalysis.DEFAULT_MACH_LIST,
+                description="Comma-separated freestream Mach numbers, 0.3 to 10",
+                min_value=SU2EulerAnalysis.MIN_MACH,
+                max_value=SU2EulerAnalysis.MAX_MACH,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=SU2EulerAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated; two or more give the normal-force slope",
+                min_value=-30.0,
+                max_value=30.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=SU2EulerAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the freestream",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="mesh_file",
+                label="Mesh",
+                symbol="mesh",
+                unit="",
+                param_type=str,
+                default=None,
+                description="A mesh saved by the Gmsh mesher. Blank meshes the vehicle first",
+                placeholder="mesh now",
+                choices=mesh_file_choices,
+            ),
+            SolverParam(
+                name="cells_per_diameter",
+                label="Cells per Diameter",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=SU2EulerAnalysis.DEFAULT_CELLS_PER_DIAMETER,
+                description="Resolution of a new mesh (12 coarse, 16 medium, 24 fine)",
+                min_value=GmshMeshAnalysis.MIN_CELLS_PER_DIAMETER,
+                max_value=GmshMeshAnalysis.MAX_CELLS_PER_DIAMETER,
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces of a new mesh. Blank takes every placed one",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            SolverParam(
+                name="iterations",
+                label="Iteration Limit",
+                symbol="N_it",
+                unit="-",
+                param_type=int,
+                default=SU2EulerAnalysis.DEFAULT_ITERATIONS,
+                description="Per case; a case stops earlier when its residual has converged",
+                min_value=10,
+                max_value=SU2EulerAnalysis.MAX_ITERATIONS,
+            ),
+            SolverParam(
+                name="threads",
+                label="Threads",
+                symbol="thr",
+                unit="-",
+                param_type=int,
+                default=None,
+                description="Processor threads for SU2. Blank uses half of them",
+                min_value=1,
+                placeholder="half",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip, e.g. the CG. Blank uses mass_properties",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="gmsh_euler_mesh",
         name="Gmsh Euler Mesh",
         discipline="AIRFRAME",
@@ -1742,6 +1889,22 @@ def check_solver_compatibility(
         body_name, body = next(iter(bodies.items()))
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 
+    if descriptor.solver_id == "su2_euler":
+        version, problem = su2_euler.su2_status()
+        if problem is not None:
+            return False, problem
+        saved = len(mesh_file_choices(vehicle))
+        mesh_problem = gmsh_problem()
+        if mesh_problem is None:
+            try:
+                outer_shape_from_vehicle(vehicle)
+            except (KeyError, TypeError, ValueError) as exc:
+                mesh_problem = str(exc)
+        if mesh_problem is not None:
+            # A mesh file can still be given, so the run itself says what is missing.
+            return True, f"Ready (SU2 v{version}) with a saved mesh only: {mesh_problem}"
+        return True, f"Ready (SU2 v{version}; {saved} saved mesh{'es' if saved != 1 else ''})"
+
     if descriptor.solver_id == "gmsh_euler_mesh":
         problem = gmsh_problem()
         if problem is not None:
@@ -1902,6 +2065,10 @@ def _save_run_artifacts(
         _save_extended_artifacts(logger, results, run_sweep)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, SU2EulerResults):
+        logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
+        logger.save_artifact("coefficients.csv", su2_euler.format_points_csv(results))
     elif isinstance(results, GmshSliceResults):
         logger.save_figure(gmsh_slicer.plot_sections(results), "sections.png", show=False)
         logger.save_artifact("sections.csv", gmsh_slicer.format_sections_csv(results))
@@ -1931,7 +2098,8 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             )
         return tuple(warnings)
     if isinstance(
-        results, (XfoilPolarResults, SU2ConfigResults, GmshSliceResults, GmshMeshResults)
+        results,
+        (XfoilPolarResults, SU2ConfigResults, SU2EulerResults, GmshSliceResults, GmshMeshResults),
     ):
         return results.assumptions
     if isinstance(results, AckeretFinResults):

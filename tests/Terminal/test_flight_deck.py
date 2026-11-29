@@ -176,6 +176,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "multi_shock_inlet",
         "xfoil_polar",
         "su2_euler_decks",
+        "su2_euler",
         "gmsh_euler_mesh",
         "gmsh_step_slicer",
         "barrowman_stability",

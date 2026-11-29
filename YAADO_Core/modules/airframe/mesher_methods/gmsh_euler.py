@@ -753,15 +753,27 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
             cells_per_diameter,
         )
 
+    @property
+    def is_half(self) -> bool:
+        """Whether the mesh holds only the half of the vehicle at y > 0."""
+        return self._half
+
     def _compute(self) -> GmshMeshResults:
         """Mesh the vehicle in a child process and save the mesh and the CAD model."""
         if self.logger.enabled:
-            return self._mesh(self.logger.artifacts_dir)
+            return self.mesh_into(self.logger.artifacts_dir)
         with tempfile.TemporaryDirectory(prefix="yaado_mesh_") as folder:
-            return self._mesh(Path(folder))
+            return self.mesh_into(Path(folder))
 
-    def _mesh(self, folder: Path) -> GmshMeshResults:
-        """Mesh into a folder."""
+    def mesh_into(self, folder: Path) -> GmshMeshResults:
+        """Mesh the vehicle set up by :meth:`setup` into a folder.
+
+        Args:
+            folder: Folder that receives the SU2 mesh and the STEP file.
+
+        Returns:
+            Size, quality and boundary of the mesh.
+        """
         shape = self._shape
         if shape is None:
             raise RuntimeError(f"Analysis '{self.name}' has no shape; call setup() first")
