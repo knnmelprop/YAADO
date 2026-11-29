@@ -73,6 +73,11 @@ FPE_MESSAGE = (
     f"Installing XFOIL: {INSTALL_URL}"
 )
 MISSING_MESSAGE = f"XFOIL executable 'xfoil' not found on PATH. Installing XFOIL: {INSTALL_URL}"
+#: What XFOIL can generate itself; other sections need a coordinate file.
+BUILD_HINT = (
+    "XFOIL generates NACA 4-digit sections and the 5-digit 210xx to 250xx; give other "
+    "sections, such as six-series ones, as a coordinate file"
+)
 
 
 class XfoilConvergenceError(RuntimeError):
@@ -132,9 +137,20 @@ def _smoke_test(executable: str, modified: float) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"XFOIL at {executable} does not run: {exc}. Installing XFOIL: {INSTALL_URL}"
-    if completed.returncode == -signal.SIGFPE:
+    if _stopped_on_fpe(completed.returncode):
         return FPE_MESSAGE
+    if completed.returncode != 0:
+        tail = " ".join((completed.stdout + completed.stderr).strip().splitlines()[-2:])
+        return (
+            f"XFOIL at {executable} exits with status {completed.returncode} ({tail}). "
+            f"Installing XFOIL: {INSTALL_URL}"
+        )
     return None
+
+
+def _stopped_on_fpe(returncode: int) -> bool:
+    """Whether XFOIL died of a floating-point exception, directly or under a shell wrapper."""
+    return returncode in (-signal.SIGFPE, 128 + signal.SIGFPE)
 
 
 def xfoil_problem() -> str | None:
@@ -348,9 +364,16 @@ def thickness_to_chord(x: tuple[float, ...], y: tuple[float, ...]) -> float:
 
 
 def parse_geometry(text: str) -> AirfoilGeometry:
-    """Parse a labeled coordinate file written by XFOIL's ``SAVE``."""
-    lines = text.splitlines()
+    """Parse a labeled coordinate file written by XFOIL's ``SAVE``.
+
+    Raises:
+        ValueError: If the file holds too few points for a section, as XFOIL writes when
+            it could not build the airfoil.
+    """
+    lines = text.splitlines() or [""]
     points = [tuple(float(v) for v in line.split()[:2]) for line in lines[1:] if line.split()]
+    if len(points) < _MIN_COORDINATES:
+        raise ValueError(f"the saved section holds {len(points)} points")
     x = tuple(p[0] for p in points)
     y = tuple(p[1] for p in points)
     return AirfoilGeometry(
@@ -387,7 +410,7 @@ def _run_deck(
         partial = exc.stdout or b""
         return (partial.decode(errors="replace") if isinstance(partial, bytes) else partial), True
     output = completed.stdout + completed.stderr
-    if completed.returncode == -signal.SIGFPE:
+    if _stopped_on_fpe(completed.returncode):
         raise RuntimeError(FPE_MESSAGE)
     if completed.returncode != 0:
         tail = "\n".join(output.strip().splitlines()[-5:])
@@ -462,9 +485,13 @@ def run_xfoil(
                 stopped.append(name)
             if geometry is None:
                 geometry_path = workdir / _GEOMETRY_FILE
+                cannot_build = f"XFOIL could not build the airfoil '{source.name}': {BUILD_HINT}"
                 if not geometry_path.is_file():
-                    raise RuntimeError(f"XFOIL could not build the airfoil '{source.name}'")
-                geometry = parse_geometry(geometry_path.read_text(encoding="utf-8"))
+                    raise RuntimeError(cannot_build)
+                try:
+                    geometry = parse_geometry(geometry_path.read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    raise RuntimeError(cannot_build) from exc
             polar_path = workdir / polar_file
             if polar_path.is_file():
                 text = polar_path.read_text(encoding="utf-8")

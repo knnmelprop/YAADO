@@ -38,8 +38,8 @@ Download the build for your system from the [SU2 releases](https://github.com/su
 This module writes one [SU2](https://su2code.github.io/) configuration deck per pair of Mach number and angle of attack: every Mach number gets every angle. The decks set up SU2's compressible Euler solver (JST scheme, converged on the density residual) for the freestream of the ISA atmosphere at `altitude_m`.
 
 * **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. For an aircraft, set `ref_area` and `ref_length` to the wing area and mean chord. Without a CG the moments are taken about the nose tip, and the run says so.
-* **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. `half_model` adds the marker `symmetry` and halves `REF_AREA`, so that the coefficients stay those of the whole vehicle. A half model has no meaningful side force, rolling or yawing moment.
-* **Option names** follow SU2 v8. Where SU2 is installed, a test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option.
+* **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. For a half model the decks add the marker `symmetry` and halve `REF_AREA`, so that the coefficients stay those of the whole vehicle. `domain=auto` decides as the mesher does with its defaults: half if the vehicle is symmetric about $`y = 0`$. A half model has no meaningful side force, rolling or yawing moment.
+* **Option names** follow SU2 v8. A test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option. CI installs the v8.5.0 release, so this test and the cone check below run on every pull request.
 
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |
@@ -49,7 +49,8 @@ This module writes one [SU2](https://su2code.github.io/) configuration deck per 
 | Force reference area [m²] | `ref_area` | Body `diameter` | Body frontal area |
 | Moment reference length [m] | `ref_length` | Body `diameter` | Body diameter |
 | Moment reference point [m] | `cg_from_nose` | `mass_properties.cg_from_nose` | Nose tip |
-| Whether the mesh is half a vehicle | `half_model` | - | `true` |
+| Half or full model mesh | `domain` (`auto`, `half`, `full`) | Fins and wings | `auto` |
+| Body, if the vehicle has several | `body_name` | - | First body |
 
 A logged run saves the decks (for example `su2_mach2p50_aoam2p00.cfg` for Mach 2.5 at -2°) and `run_manifest.json`, which lists every case, in the run's `artifacts/` folder. Run a case with `SU2_CFD su2_mach2p50_aoa0p00.cfg` in a folder that also holds the mesh.
 

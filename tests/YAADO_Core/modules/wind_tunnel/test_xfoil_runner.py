@@ -7,6 +7,7 @@ Tests marked ``real_xfoil`` run the executable and skip when none works on this 
 from __future__ import annotations
 
 import math
+import os
 import signal
 import subprocess
 import sys
@@ -344,6 +345,48 @@ def test_run_xfoil_fails_when_the_airfoil_cannot_be_built(monkeypatch: pytest.Mo
     )
     with pytest.raises(RuntimeError, match="could not build"):
         run_xfoil("xfoil", resolve_airfoil("NACA99999"), 1e6, 0.0, 9.0, (0.0,), 100, 10.0)
+
+
+def test_an_empty_saved_section_is_an_airfoil_xfoil_cannot_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For NACA 63012, real XFOIL writes a section file that holds only a newline."""
+    fake = _fake_xfoil(lambda a, _: True, save_geometry=False)
+
+    def run(args: list[str], *, input: str, cwd: Path, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        (Path(cwd) / "section.dat").write_text("\n", encoding="utf-8")
+        return fake(args, input=input, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr(xfoil_runner, "_run_process", run)
+    with pytest.raises(RuntimeError, match="could not build the airfoil 'NACA 63012': XFOIL generates"):
+        run_xfoil("xfoil", resolve_airfoil("NACA63012"), 1e6, 0.0, 9.0, (0.0,), 100, 10.0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell scripts stand in for XFOIL")
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("cat > /dev/null; exit 0", None),
+        ("cat > /dev/null; kill -FPE $$", "floating-point exception"),
+        ("cat > /dev/null; exit 136", "floating-point exception"),
+        ("cat > /dev/null; echo 'cannot open shared object'; exit 127", "exits with status 127"),
+    ],
+    ids=["works", "fpe", "fpe-under-a-wrapper", "broken-wrapper"],
+)
+def test_the_readiness_check_flags_every_failing_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, expected: str | None
+) -> None:
+    script = tmp_path / "xfoil"
+    script.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setattr(xfoil_runner, "xfoil_executable", lambda: str(script))
+    xfoil_runner._smoke_test.cache_clear()
+    problem = xfoil_runner.xfoil_problem()
+    if expected is None:
+        assert problem is None
+    else:
+        assert problem is not None and expected in problem
+        assert problem.endswith(xfoil_runner.INSTALL_URL)
 
 
 def test_run_xfoil_fails_when_nothing_converges(monkeypatch: pytest.MonkeyPatch) -> None:

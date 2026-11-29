@@ -170,18 +170,34 @@ def test_a_finned_rocket_matches_its_vehicle(tmp_path: Path) -> None:
 
 
 @needs_gmsh
-def test_axis_and_direction_do_not_change_the_sections(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("turn", "axis", "reverse"),
+    [
+        # (axis of the turn, angle): a +90 deg turn about y takes +x to -z, and so on
+        (((0, 1, 0), math.pi / 2), "z", True),
+        (((0, 1, 0), -math.pi / 2), "z", False),
+        (((0, 0, 1), math.pi / 2), "y", False),
+        (((0, 0, 1), -math.pi / 2), "y", True),
+        (((0, 0, 1), math.pi), "x", True),
+    ],
+    ids=["nose-at-plus-z", "nose-at-minus-z", "nose-at-minus-y", "nose-at-plus-y", "nose-at-plus-x"],
+)
+def test_axis_and_direction_do_not_change_the_sections(
+    tmp_path: Path, turn: tuple[tuple[int, int, int], float], axis: str, reverse: bool
+) -> None:
     straight = _run(_write_step(tmp_path / "x.step", _rocket), n_stations=8)
+    (ax, ay, az), angle = turn
 
-    def upright(occ: object) -> None:
+    def turned_rocket(occ: object) -> None:
         _rocket(occ)
         solids = occ.getEntities(3)  # type: ignore[attr-defined]
-        occ.rotate(solids, 0, 0, 0, 0, 1, 0, math.pi / 2)  # type: ignore[attr-defined]
-        occ.translate(solids, 0, 0, 700)  # type: ignore[attr-defined]
+        occ.rotate(solids, 0, 0, 0, ax, ay, az, angle)  # type: ignore[attr-defined]
+        # Move the model along its own axis, so that it stays centred on that axis
+        shift = {"x": (700, 0, 0), "y": (0, 700, 0), "z": (0, 0, 700)}[axis]
+        occ.translate(solids, *shift)  # type: ignore[attr-defined]
 
-    # A +90 deg turn about y takes +x to -z: the nose is at the positive end of z
     turned = _run(
-        _write_step(tmp_path / "z.step", upright), axis="z", reverse=True, n_stations=8
+        _write_step(tmp_path / "turned.step", turned_rocket), axis=axis, reverse=reverse, n_stations=8
     )
     assert turned.length == pytest.approx(straight.length, rel=1e-5)
     for a, b in zip(straight.stations, turned.stations, strict=True):

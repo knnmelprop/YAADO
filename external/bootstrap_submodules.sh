@@ -12,6 +12,12 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# external/su2 was a submodule until #160. Pulling that change leaves its checkout behind.
+if [ -e external/su2 ] && ! git config -f .gitmodules --get submodule.external/su2.path >/dev/null; then
+  echo "NOTE: external/su2 is left over from the old SU2 submodule (about 257 MB) and is no" >&2
+  echo "      longer used. Remove it with: rm -rf external/su2 .git/modules/external/su2" >&2
+fi
+
 echo "YAADO: initializing submodules..."
 git submodule update --init --recursive
 

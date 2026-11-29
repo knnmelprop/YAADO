@@ -274,10 +274,13 @@ def test_missing_su2_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     su2_euler.su2_problem() is not None or gmsh_problem() is not None,
     reason="needs SU2_CFD and Gmsh",
 )
-def test_a_cone_matches_taylor_maccoll() -> None:
-    """A 10 deg cone at Mach 2: the forebody drag is the cone's surface pressure coefficient.
+def test_a_cone_matches_conical_flow_theory() -> None:
+    """A 10 deg cone at Mach 2 with a short afterbody, at 0 and 2 deg.
 
-    The Taylor-Maccoll solution gives Cp = 0.1045 on the cone; a coarse mesh is within 4%.
+    The forebody drag is the cone's surface pressure coefficient, Cp = 0.1045 from the
+    Taylor-Maccoll solution. Slender-body theory gives a normal-force slope of 2 per rad on
+    the base area, acting at 2/3 of the cone length; the short afterbody moves it slightly
+    aft. A moment of the wrong sign would put the aerodynamic center ahead of the nose.
     """
     shock = solve_conical_shock(2.0, math.radians(10.0))
     assert shock is not None
@@ -289,16 +292,20 @@ def test_a_cone_matches_taylor_maccoll() -> None:
     cp = (pressure_ratio - 1.0) / (GAMMA_AIR / 2.0 * 2.0**2)
     nose = 0.1 / math.tan(math.radians(10.0))
     cone = BaseVehicleConfig.model_validate(
-        {"name": "Cone", "bodies": {"cone": {"type": "axisymmetric_body", "length": nose + 0.4,
+        {"name": "Cone", "bodies": {"cone": {"type": "axisymmetric_body", "length": nose + 0.05,
                                              "diameter": 0.2, "nose_type": "conical", "nose_length": nose}}}
     )
     analysis = SU2EulerAnalysis()
     analysis.setup(
-        cone, enable_logging=False, alpha_list_deg=(0.0,), cells_per_diameter=10,
-        iterations=1500, threads=max(1, (os.cpu_count() or 2) // 2),
+        cone, enable_logging=False, alpha_list_deg=(0.0, 2.0), cells_per_diameter=10,
+        iterations=1500, threads=max(1, (os.cpu_count() or 2) // 2), cg_from_nose=0.0,
     )
     results = analysis.execute()
-    point = results.points[0]
-    assert point.converged
-    assert point.cd_forebody == pytest.approx(cp, rel=0.04)
-    assert abs(point.cl) < 0.01
+    level = results.points[0]
+    assert all(point.converged for point in results.points)
+    assert level.cd_forebody == pytest.approx(cp, rel=0.04)
+    assert abs(level.cl) < 0.01
+    assert results.cn_alpha == pytest.approx(2.0, rel=0.05)
+    assert results.summaries[0].cm_alpha is not None and results.summaries[0].cm_alpha < 0.0
+    assert results.x_ac is not None
+    assert 2.0 / 3.0 * nose < results.x_ac < 0.76 * nose

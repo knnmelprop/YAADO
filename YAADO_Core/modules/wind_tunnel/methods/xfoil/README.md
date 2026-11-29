@@ -53,6 +53,6 @@ The `xfoil` executable must be on your `PATH`.
   chmod +x ~/.local/bin/xfoil
   ```
 
-  Check with `which xfoil` that `~/.local/bin/xfoil` comes first. The XFOIL tests in `uv run pytest` skip themselves while no working XFOIL is found.
+  Check with `which xfoil` that `~/.local/bin/xfoil` comes first. The XFOIL tests in `uv run pytest` skip themselves while no working XFOIL is found; CI installs XFOIL with this wrapper, so they run on every pull request.
 
 **Reference:** Drela, M., "XFOIL: An Analysis and Design System for Low Reynolds Number Airfoils", *Low Reynolds Number Aerodynamics*, Lecture Notes in Engineering 54, Springer, 1989.
