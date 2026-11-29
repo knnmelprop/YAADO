@@ -317,6 +317,33 @@ def mesh_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     return tuple(Choice(str(path), str(path.relative_to(logs))) for path in meshes)
 
 
+def body_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The vehicle's bodies, with their diameters."""
+    bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
+    return tuple(Choice(name, f"{name}: {body.diameter:g} m") for name, body in bodies.items())
+
+
+def _body_param(description: str) -> SolverParam:
+    """The body to use when a vehicle has several."""
+    return SolverParam(
+        name="body_name",
+        label="Body",
+        symbol="body",
+        unit="",
+        param_type=str,
+        default=None,
+        description=description,
+        placeholder="only body",
+        choices=body_choices,
+        preselect=True,
+    )
+
+
+def _first_body(vehicle: BaseVehicleConfig) -> str | None:
+    """Name of the body the form preselects, or None without one."""
+    return next(iter(vehicle.get_components_by_type(BODY_COMPONENTS)), None)
+
+
 def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """How much of the vehicle to mesh."""
     labels = {"auto": "auto: half if symmetric", "half": "half vehicle", "full": "full vehicle"}
@@ -1194,14 +1221,17 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 max_value=80000.0,
             ),
             SolverParam(
-                name="half_model",
-                label="Half Model",
-                symbol="half",
-                unit="bool",
-                param_type=bool,
-                default=SU2ConfigGeneration.DEFAULT_HALF_MODEL,
-                description="Whether the mesh holds half of the vehicle, as for a symmetric one",
+                name="domain",
+                label="Mesh Domain",
+                symbol="dom",
+                unit="",
+                param_type=str,
+                default=SU2ConfigGeneration.DEFAULT_DOMAIN,
+                description="Half or full model mesh; auto decides as the mesher does",
+                choices=mesh_domain_choices,
+                preselect=True,
             ),
+            _body_param("Body of the references, if the vehicle has several"),
             SolverParam(
                 name="ref_area",
                 label="Reference Area",
@@ -1372,6 +1402,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.0,
                 placeholder="TOML",
             ),
+            _body_param("Body to mesh and of the references, if the vehicle has several"),
         ),
     ),
     SolverDescriptor(
@@ -1467,6 +1498,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=GmshMeshAnalysis.MIN_FARFIELD_LENGTHS,
                 max_value=100.0,
             ),
+            _body_param("Body to mesh, if the vehicle has several"),
         ),
     ),
     SolverDescriptor(
@@ -1882,10 +1914,10 @@ def check_solver_compatibility(
 
     if descriptor.solver_id == "su2_euler_decks":
         bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
-        if len(bodies) > 1:
-            return False, f"Flight Deck uses one body; found {sorted(bodies)}"
         if not bodies:
             return True, "Ready; no body, so set the reference area and length"
+        if len(bodies) > 1:
+            return True, f"Ready; pick the body of the references among {', '.join(bodies)}"
         body_name, body = next(iter(bodies.items()))
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 
@@ -1897,7 +1929,7 @@ def check_solver_compatibility(
         mesh_problem = gmsh_problem()
         if mesh_problem is None:
             try:
-                outer_shape_from_vehicle(vehicle)
+                outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
             except (KeyError, TypeError, ValueError) as exc:
                 mesh_problem = str(exc)
         if mesh_problem is not None:
@@ -1910,7 +1942,7 @@ def check_solver_compatibility(
         if problem is not None:
             return False, problem
         try:
-            shape = outer_shape_from_vehicle(vehicle)
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
         except (KeyError, TypeError, ValueError) as exc:
             return False, str(exc)
         meshed = sorted({panel.surface for panel in shape.panels})

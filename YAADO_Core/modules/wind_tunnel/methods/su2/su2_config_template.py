@@ -29,6 +29,7 @@ from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
     MESH_FILENAME,
     SYMMETRY,
 )
+from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.wind_tunnel.containers import SU2Case, SU2ConfigResults
 
 MANIFEST_FILENAME = "run_manifest.json"
@@ -235,7 +236,8 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
     DEFAULT_MACH_LIST: ClassVar[tuple[float, ...]] = (0.8, 1.5, 2.0, 2.5, 3.0)
     DEFAULT_ALPHA_LIST_DEG: ClassVar[tuple[float, ...]] = (0.0,)
     DEFAULT_ALTITUDE_M: ClassVar[float] = 0.0
-    DEFAULT_HALF_MODEL: ClassVar[bool] = True
+    DEFAULT_DOMAIN: ClassVar[str] = "auto"
+    DOMAINS: ClassVar[tuple[str, ...]] = ("auto", "half", "full")
     MAX_CASES: ClassVar[int] = 400
 
     def __init__(self, name: str = "su2_euler_decks") -> None:
@@ -247,7 +249,7 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         self._ref_area = 0.0
         self._ref_length = 0.0
         self._moment_origin_x = 0.0
-        self._half_model = self.DEFAULT_HALF_MODEL
+        self._half_model = False
         self._notes: tuple[str, ...] = ()
         self._assumptions: tuple[str, ...] = ()
 
@@ -261,7 +263,7 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         ref_area: float | None = None,
         ref_length: float | None = None,
         cg_from_nose: float | None = None,
-        half_model: bool = DEFAULT_HALF_MODEL,
+        domain: str = DEFAULT_DOMAIN,
         body_name: str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -275,8 +277,8 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
             ref_area: Force reference area [m^2]. Defaults to the body's frontal area.
             ref_length: Moment reference length [m]. Defaults to the body diameter.
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
-            half_model: Whether the mesh holds the half of the vehicle at y > 0, as the
-                mesher makes for a symmetric vehicle.
+            domain: ``half`` or ``full`` model mesh. ``auto`` takes half if the vehicle is
+                symmetric about y = 0, as the Gmsh mesher decides with its defaults.
             body_name: Body to use if the vehicle has more than one.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
@@ -292,6 +294,8 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
             raise ValueError(f"Mach numbers must be positive, got {mach_list}")
         if len(mach_list) * len(alpha_list_deg) > self.MAX_CASES:
             raise ValueError(f"The grid has more than {self.MAX_CASES} cases")
+        if domain not in self.DOMAINS:
+            raise ValueError(f"domain must be one of {', '.join(self.DOMAINS)}, got '{domain}'")
 
         references = resolve_references(
             vehicle, ref_area=ref_area, ref_length=ref_length, cg_from_nose=cg_from_nose,
@@ -301,6 +305,15 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         ref_area, ref_length = references.area, references.length
         cg_from_nose = references.moment_origin_x
         notes, assumptions = list(references.notes), list(references.assumptions)
+        half_model = domain == "half"
+        if domain == "auto":
+            try:
+                half_model = outer_shape_from_vehicle(vehicle, body_name=body_name).has_symmetry_plane
+            except (KeyError, TypeError, ValueError):
+                assumptions.append(
+                    "The vehicle's shape cannot be resolved, so the decks are for a full model; "
+                    "set domain=half for a half-model mesh."
+                )
 
         self._vehicle_name = vehicle.name
         self._cases = cases

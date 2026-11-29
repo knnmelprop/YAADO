@@ -18,6 +18,7 @@ from Terminal.solvers import (
     SolverParam,
     aero_surface_choices,
     airfoil_choices,
+    body_choices,
     check_solver_compatibility,
     execute_solver,
     mesh_domain_choices,
@@ -583,6 +584,31 @@ def test_su2_compatibility_follows_the_body() -> None:
         _su2_descriptor(), BaseVehicleConfig.from_toml(HARPOON_PATH)
     )
     assert is_ready and "fuselage" in msg
+
+
+def _two_bodies() -> BaseVehicleConfig:
+    data = BaseVehicleConfig.from_toml(HARPOON_PATH).model_dump()
+    data["bodies"]["pod"] = {**data["bodies"]["fuselage"], "diameter": 0.2, "length": 1.0, "nose_length": 0.3}
+    return BaseVehicleConfig.model_validate(data)
+
+
+def test_a_vehicle_with_two_bodies_picks_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decks, mesher and SU2 run all offer the bodies instead of refusing the vehicle."""
+    vehicle = _two_bodies()
+    assert [choice.value for choice in body_choices(vehicle)] == ["fuselage", "pod"]
+    monkeypatch.setattr(solvers, "gmsh_problem", lambda: None)
+    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
+    for solver_id in ("su2_euler_decks", "gmsh_euler_mesh", "su2_euler"):
+        descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == solver_id)
+        assert "body_name" in {p.name for p in descriptor.parameters}
+        is_ready, msg = check_solver_compatibility(descriptor, vehicle)
+        assert is_ready, (solver_id, msg)
+        assert "Flight Deck" not in msg
+
+    run = execute_solver(
+        _su2_descriptor(), vehicle, {"body_name": "pod", "mach_list": (2.0,)}, enable_logging=False
+    )
+    assert run.results.scalars()["ref_length"] == 0.2
 
     is_ready, msg = check_solver_compatibility(_su2_descriptor(), BaseVehicleConfig(name="Glider"))
     assert is_ready and "set the reference area and length" in msg

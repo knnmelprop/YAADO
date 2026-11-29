@@ -111,7 +111,7 @@ For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless 
 
 For the SU2 Euler flow, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Each case takes from seconds to minutes; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
 
-For the Euler mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks for the mesh are for half a vehicle unless you set `half_model=false`.
+For the Euler mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks pick a half or full model as the mesher does (`domain=auto`); set `domain` if your mesh was made otherwise.
 
 For the STEP slicer, put the CAD model in `Hangar/geometry` or any other `Hangar` folder, exported as solid bodies (see the [module README](../YAADO_Core/modules/airframe/slicer_methods/README.md)).
 

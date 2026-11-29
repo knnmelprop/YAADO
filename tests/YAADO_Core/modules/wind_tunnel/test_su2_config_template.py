@@ -183,6 +183,7 @@ def test_a_vehicle_without_body_or_cg_needs_references() -> None:
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
+        ({"domain": "quarter"}, "domain must be one of"),
         ({"mach_list": ()}, "at least one"),
         ({"mach_list": (0.0,)}, "positive"),
         ({"mach_list": (1.501, 1.504)}, "two decimals"),
@@ -208,3 +209,46 @@ def test_logged_run_writes_decks_and_manifest(tmp_path: Path, monkeypatch: pytes
     assert decks == ["su2_mach1p50_aoa0p00.cfg", "su2_mach2p50_aoa0p00.cfg"]
     manifest = json.loads((artifacts / "run_manifest.json").read_text())
     assert [entry["filename"] for entry in manifest] == [c.filename for c in results.cases]
+
+
+def _decks(vehicle: BaseVehicleConfig, **settings: object) -> dict[str, str]:
+    analysis = SU2ConfigGeneration()
+    analysis.setup(vehicle, enable_logging=False, mach_list=(2.0,), **settings)
+    results = analysis.execute()
+    deck = build_su2_config(
+        "Test", 2.0, 0.0, 0.0, isa_atmosphere(0.0), results.ref_area, results.ref_length,
+        results.moment_origin_x, "case.cfg", half_model=results.is_half,
+    )
+    return {"is_half": str(results.is_half), **_deck_values(deck), "notes": " ".join(results.assumptions)}
+
+
+def test_auto_domain_follows_the_mesher() -> None:
+    """Half for a symmetric vehicle, full for cambered fins, as GmshMeshAnalysis decides."""
+    harpoon = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    assert _decks(harpoon)["is_half"] == "True"
+
+    data = harpoon.model_dump()
+    data["aero_surfaces"]["aft_control_fins"]["airfoil"] = "NACA2410"
+    cambered = BaseVehicleConfig.model_validate(data)
+    deck = _decks(cambered)
+    assert deck["is_half"] == "False" and "MARKER_SYM" not in deck
+    assert float(deck["REF_AREA"]) == pytest.approx(math.pi / 4.0 * 0.343**2, rel=1e-5)
+    assert _decks(cambered, domain="half")["is_half"] == "True"
+    assert _decks(harpoon, domain="full")["is_half"] == "False"
+
+
+def test_auto_domain_is_full_when_the_shape_is_unknown() -> None:
+    deck = _decks(BaseVehicleConfig(name="Glider"), ref_area=1.2, ref_length=0.3)
+    assert deck["is_half"] == "False"
+    assert "domain=half" in deck["notes"]
+
+
+def test_a_vehicle_with_two_bodies_needs_the_body_named() -> None:
+    data = BaseVehicleConfig.from_toml(HARPOON_PATH).model_dump()
+    data["bodies"]["pod"] = {**data["bodies"]["fuselage"], "diameter": 0.2, "length": 1.0, "nose_length": 0.3}
+    twin = BaseVehicleConfig.model_validate(data)
+    with pytest.raises(ValueError, match="explicit component name"):
+        SU2ConfigGeneration().setup(twin, enable_logging=False)
+    analysis = SU2ConfigGeneration()
+    analysis.setup(twin, enable_logging=False, body_name="pod", mach_list=(2.0,))
+    assert analysis.execute().ref_length == 0.2
