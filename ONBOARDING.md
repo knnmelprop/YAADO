@@ -29,7 +29,7 @@ cd YAADO
 ```
 
 ### Step 3: Initialize the project
-YAADO relies on heavily integrated physics engines (like SUAVE and SU2). You must pull these submodules and install the Python environment:
+YAADO relies on heavily integrated physics engines (like SUAVE). You must pull these submodules and install the Python environment:
 ```bash
 # Create a virtual environment and install all core dependencies using uv
 uv sync
@@ -77,5 +77,5 @@ When developing, it is crucial to know where things belong. The repository is di
 ├── tests/                   # Pytest unit suite mirroring repository structure
 ├── Hangar/                  # User workspace: Declarative vehicle TOML configs
 ├── FlightLogs/              # User workspace: Output data, logs, and custom study scripts
-└── external/                # Git submodules (SUAVE, pyCycle, SU2, OpenVSP)
+└── external/                # Git submodules (SUAVE, pyCycle, OpenVSP)
 ```

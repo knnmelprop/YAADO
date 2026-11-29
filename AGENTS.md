@@ -33,7 +33,7 @@ YAADO is a civilian design tool for science clubs. Keep code, docstrings, commen
 ├── Terminal/                # CLI, vehicle assembly, template generation
 ├── Hangar/                  # User workspace: Declarative vehicle TOML configs
 ├── FlightLogs/              # User workspace: Output data, logs, and custom study scripts
-└── external/                # Git submodules (SUAVE, pyCycle, SU2, OpenVSP)
+└── external/                # Git submodules (SUAVE, pyCycle, OpenVSP); SU2 is installed separately
 ```
 
 ## General Project Rules (Mandatory)

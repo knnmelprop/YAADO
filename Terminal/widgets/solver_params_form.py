@@ -18,6 +18,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Input, Select, Static
 
+from Terminal.formatting import link_markup
 from Terminal.solvers import Choice, SolverParam
 
 if TYPE_CHECKING:
@@ -149,9 +150,9 @@ class SolverParamsForm(VerticalScroll):
 
         if vehicle_name:
             status_tag = (
-                f"[bold #10b981][READY][/bold #10b981]  [dim]{escape(compatibility_msg)}[/dim]"
+                f"[bold #10b981][READY][/bold #10b981]  [dim]{link_markup(compatibility_msg)}[/dim]"
                 if is_ready
-                else f"[bold #f59e0b][INAPPLICABLE][/bold #f59e0b]  [dim]{escape(compatibility_msg)}[/dim]"
+                else f"[bold #f59e0b][INAPPLICABLE][/bold #f59e0b]  [dim]{link_markup(compatibility_msg)}[/dim]"
             )
             header_lines.append(f"[bold]Active Vehicle:[/bold] {escape(vehicle_name)}  {status_tag}")
         else:

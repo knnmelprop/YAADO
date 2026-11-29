@@ -5,6 +5,7 @@ Provides clean scalar value and unit formatting for UI labels and pipeline badge
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -101,3 +102,36 @@ def format_stage_param_specs(stage: PipelineStage) -> str:
             val_str, unit_str = format_compact_value_and_unit(v, unit)
             parts.append(f"{sym}={val_str}{unit_str}")
     return "  ".join(parts)
+
+
+_URL = re.compile(r"https?://[^\s<>\[\]'\"]+[^\s<>\[\]'\".,;:)]")
+#: Text that stands for a documentation URL in the cockpit.
+LINK_LABEL = "README on GitHub"
+
+
+def _literal(text: str) -> str:
+    """Markup that shows text as it is: every bracket escaped, ``[Errno 2]`` included."""
+    return text.replace("[", "\\[")
+
+
+def link_markup(text: str) -> str:
+    """Escape a message for markup and turn each URL in it into a link.
+
+    A click opens the URL in the browser through the app's ``open_link`` action, and
+    terminals that support hyperlinks open it on Ctrl+click.
+
+    Args:
+        text: Plain message, such as a solver error with an installation URL.
+
+    Returns:
+        Textual markup.
+    """
+    parts: list[str] = []
+    last = 0
+    for match in _URL.finditer(text):
+        url = match.group(0)
+        parts.append(_literal(text[last : match.start()]))
+        parts.append(f'[link="{url}"][@click=app.open_link({url!r})]{LINK_LABEL}[/][/]')
+        last = match.end()
+    parts.append(_literal(text[last:]))
+    return "".join(parts)

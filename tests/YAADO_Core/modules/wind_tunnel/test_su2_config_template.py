@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import math
-import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
+    DECK_OUTPUT_FILES,
     SOLVER_SETTINGS,
     SU2ConfigGeneration,
     build_su2_config,
@@ -20,7 +22,20 @@ from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HARPOON_PATH = REPO_ROOT / "Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml"
-SU2_CONFIG_SOURCE = REPO_ROOT / "external/su2/Common/src/CConfig.cpp"
+def _one_cell_mesh(half: bool) -> str:
+    """Smallest SU2 mesh: one tetrahedron with a marker on each face, and a symmetry plane
+    for a half model."""
+    faces = {"airframe": ["0 1 2"], "base": ["0 1 3"], "farfield": ["0 2 3"]}
+    faces.setdefault("symmetry" if half else "farfield", []).append("1 2 3")
+    markers = "".join(
+        f"MARKER_TAG= {name}\nMARKER_ELEMS= {len(tags)}\n" + "".join(f"5 {t}\n" for t in tags)
+        for name, tags in faces.items()
+    )
+    points = "0 0 0 0\n1 0 0 1\n0 1 0 2\n0 0 1 3\n"
+    return f"NDIME= 3\nNELEM= 1\n10 0 1 2 3 0\nNPOIN= 4\n{points}NMARK= {len(faces)}\n{markers}"
+
+
+needs_su2 = pytest.mark.skipif(su2_euler.su2_problem() is not None, reason="needs SU2_CFD")
 
 
 def _deck_values(text: str) -> dict[str, str]:
@@ -60,14 +75,6 @@ def test_deck_carries_the_case_and_the_isa_freestream() -> None:
     assert values["ITER"] == "5000"
 
 
-@pytest.mark.skipif(not SU2_CONFIG_SOURCE.is_file(), reason="SU2 submodule not checked out")
-def test_every_deck_option_exists_in_su2() -> None:
-    """An unknown option stops SU2_CFD, so every key must be declared in CConfig.cpp."""
-    source = SU2_CONFIG_SOURCE.read_text(encoding="utf-8", errors="replace")
-    declared = set(re.findall(r'add\w*Option\(\s*"(\w+)"', source))
-    assert set(_deck_values(_deck())) <= declared
-
-
 def test_a_half_model_halves_the_reference_area_and_adds_the_symmetry_plane() -> None:
     def deck(half: bool) -> dict[str, str]:
         return _deck_values(
@@ -81,8 +88,45 @@ def test_a_half_model_halves_the_reference_area_and_adds_the_symmetry_plane() ->
     assert float(deck(True)["REF_AREA"]) == pytest.approx(0.05)
     assert "MARKER_SYM" not in deck(False)
     assert float(deck(False)["REF_AREA"]) == pytest.approx(0.1)
-    if SU2_CONFIG_SOURCE.is_file():
-        assert '"MARKER_SYM"' in SU2_CONFIG_SOURCE.read_text(encoding="utf-8", errors="replace")
+
+
+def _dry_run(tmp_path: Path, deck: str, half: bool) -> subprocess.CompletedProcess[str]:
+    """Have SU2_CFD read a deck and set up a one-cell mesh without solving."""
+    (tmp_path / "cell.su2").write_text(_one_cell_mesh(half), encoding="utf-8")
+    (tmp_path / "case.cfg").write_text(deck, encoding="utf-8")
+    executable = su2_euler.su2_executable()
+    assert executable is not None
+    return subprocess.run(
+        [executable, "-d", "case.cfg"], cwd=tmp_path, capture_output=True, text=True,
+        timeout=120.0, check=False,
+    )
+
+
+def _cell_deck(half: bool, output_files: str) -> str:
+    return build_su2_config(
+        "Test", 2.0, 4.0, 10000.0, isa_atmosphere(10000.0), ref_area=0.0924, ref_length=0.343,
+        moment_origin_x=2.05, filename="case.cfg", half_model=half, output_files=output_files,
+        mesh_filename="cell.su2",
+    )
+
+
+@needs_su2
+@pytest.mark.parametrize("half", [True, False], ids=["half", "full"])
+@pytest.mark.parametrize(
+    "output_files", [DECK_OUTPUT_FILES, su2_euler.RUN_OUTPUT_FILES], ids=["decks", "runner"]
+)
+def test_su2_reads_every_deck_option(tmp_path: Path, half: bool, output_files: str) -> None:
+    """SU2_CFD stops on an unknown option, so a dry run checks every key of the decks."""
+    done = _dry_run(tmp_path, _cell_deck(half, output_files), half)
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+
+
+@needs_su2
+def test_the_dry_run_catches_a_wrong_option_name(tmp_path: Path) -> None:
+    deck = _cell_deck(True, DECK_OUTPUT_FILES).replace("ITER=", "ITERATIONS_TYPO=")
+    done = _dry_run(tmp_path, deck, True)
+    assert done.returncode != 0
+    assert "ITERATIONS_TYPO: invalid option name" in done.stdout + done.stderr
 
 
 def test_filenames_encode_mach_and_signed_angle() -> None:

@@ -34,7 +34,7 @@ from YAADO_Core.modules.wind_tunnel.containers import SU2Case, SU2ConfigResults
 MANIFEST_FILENAME = "run_manifest.json"
 
 #: Solver numerics shared by every deck (Euler, JST scheme, residual convergence).
-#: Option names follow SU2 v8 (``external/su2``).
+#: Option names follow SU2 v8; a test has SU2_CFD read every deck.
 SOLVER_SETTINGS: tuple[tuple[str, str], ...] = (
     ("SOLVER", "EULER"),
     ("MATH_PROBLEM", "DIRECT"),

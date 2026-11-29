@@ -59,3 +59,4 @@ def test_a_missing_library_names_the_package(monkeypatch: pytest.MonkeyPatch) ->
         monkeypatch.undo()
         gmsh_process.gmsh_problem.cache_clear()
     assert problem is not None and "libglu1-mesa" in problem
+    assert problem.endswith(gmsh_process.INSTALL_URL)

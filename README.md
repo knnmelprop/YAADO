@@ -44,10 +44,14 @@ See [`Terminal/GUIDE.md`](Terminal/GUIDE.md#bare-mode--b) for all bare-mode opti
 
 ## Acknowledgments
 
-This framework builds upon and interfaces with several major open-source aerospace tools, included as submodules in `external/`:
+This framework builds upon and interfaces with several major open-source aerospace tools. These are included as submodules in `external/`:
 * **[SUAVE](http://suave.stanford.edu/)**: Core multi-fidelity computational physics engine.
 * **[pyCycle](https://github.com/OpenMDAO/pyCycle)**: 1-D thermodynamic engine cycle analysis.
-* **[SU2](https://github.com/su2code/SU2)**: High-fidelity Computational Fluid Dynamics (CFD) simulation suite.
 * **[OpenVSP](https://openvsp.org/)**: Parametric aircraft geometry tool.
+
+These are installed on their own and run as separate programs:
+* **[SU2](https://github.com/su2code/SU2)**: High-fidelity Computational Fluid Dynamics (CFD) simulation suite (see [Installing SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)).
+* **[Gmsh](https://gmsh.info/)**: Geometry kernel and mesh generator, installed by `uv sync` (see [Installing Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh)).
+* **[XFOIL](https://web.mit.edu/drela/Public/web/xfoil/)**: Viscous airfoil analysis (see [Installing XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
 
 Each tool remains unmodified in its respective folder and is governed by its own open-source license.
