@@ -335,17 +335,35 @@ def _classify_boundary(
     return boundary
 
 
-def _panel_of_point(shape: OuterShape, point: npt.NDArray[np.float64]) -> Panel | None:
-    """The panel a point lies on, or None if it lies on the body."""
+def chord_range(panel: Panel, offset: float) -> tuple[float, float]:
+    """Axial positions of a panel's leading and trailing edges at a distance from the axis [m]."""
+    span = panel.tip_offset - panel.root_offset
+    fraction = min(max((offset - panel.root_offset) / span, 0.0), 1.0) if span > 0.0 else 0.0
+    root_te, tip_te = panel.root_le + panel.root_chord, panel.tip_le + panel.tip_chord
+    return (
+        panel.root_le + fraction * (panel.tip_le - panel.root_le),
+        root_te + fraction * (tip_te - root_te),
+    )
+
+
+def panel_of_point(shape: OuterShape, point: npt.NDArray[np.float64]) -> Panel | None:
+    """The panel a point lies on, or None if it lies on the body.
+
+    The point must lie off the body, in the panel's plane, and between its leading and
+    trailing edge, so that fin sets at the same roll angle keep their own faces.
+    """
     for panel in shape.panels:
         offset = float(np.dot(point, panel.span_direction))
         height = abs(float(np.dot(point, panel.normal)))
         lowest = shape.body.radius if not panel.is_wing else 0.0
         on_body = math.hypot(point[1], point[2]) <= shape.body.radius_at(point[0]) * 1.001
+        le, te = chord_range(panel, offset)
+        margin = 0.05 * panel.root_chord
         if (
             not on_body
             and lowest * 0.999 < offset < panel.tip_offset * 1.001
             and height < 0.75 * panel.root_thickness
+            and le - margin <= point[0] <= te + margin
         ):
             return panel
     return None
@@ -354,7 +372,7 @@ def _panel_of_point(shape: OuterShape, point: npt.NDArray[np.float64]) -> Panel 
 def _edge_segments(
     panel: Panel, body: BodyShape, surface_size: float
 ) -> list[tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], float]]:
-    """Leading edge, trailing edge and tip chord of a panel, each with its cell size."""
+    """Leading and trailing edge of a panel, each with its cell size."""
     span = np.asarray(panel.span_direction)
     root = root_section(panel, body)
     axis = np.array([1.0, 0.0, 0.0])
@@ -373,10 +391,27 @@ def _edge_segments(
     edge = _EDGE_SIZE * surface_size
     nose_radius = panel.root_section.leading_edge_radius * panel.mean_chord
     leading = min(max(0.7 * nose_radius, edge / 4.0), edge) if nose_radius > 0.0 else edge
+    return [(*ends[0], leading), (*ends[1], edge)]
+
+
+def tip_curves(panel: Panel, curve_points: dict[int, npt.NDArray[np.float64]]) -> list[int]:
+    """Curves of the outline of a panel's tip section.
+
+    Args:
+        panel: Fin or wing half.
+        curve_points: Start, middle and end point of each curve, (3, 3) per tag.
+
+    Returns:
+        Tags of the curves that lie in the tip plane, within the tip chord.
+    """
+    span = np.asarray(panel.span_direction)
+    tolerance = 1e-3 * panel.tip_chord
+    low, high = panel.tip_le - tolerance, panel.tip_le + panel.tip_chord + tolerance
     return [
-        (*ends[0], leading),
-        (*ends[1], edge),
-        (ends[0][1], ends[1][1], _CORNER_SIZE * surface_size),
+        tag
+        for tag, points in curve_points.items()
+        if np.all(np.abs(points @ span - panel.tip_offset) < tolerance)
+        and np.all((points[:, 0] >= low) & (points[:, 0] <= high))
     ]
 
 
@@ -469,7 +504,7 @@ def _set_cell_sizes(
     }
     panel_faces: dict[Panel, list[int]] = {panel: [] for panel in shape.panels}
     for tag in boundary.airframe:
-        panel = _panel_of_point(shape, np.asarray(gmsh.model.occ.getCenterOfMass(2, tag)))
+        panel = panel_of_point(shape, np.asarray(gmsh.model.occ.getCenterOfMass(2, tag)))
         if panel is not None:
             panel_faces[panel].append(tag)
     for panel, faces in panel_faces.items():
@@ -501,6 +536,12 @@ def _set_cell_sizes(
                 sampling = int(np.clip(2.0 * length / edge_size, 20, 2000))
                 reach = edge_size + (size - edge_size) / _EDGE_GROWTH
                 fields.near("CurvesList", on_edge, edge_size, size, reach, sampling)
+        tip = tip_curves(panel, middles)
+        if tip:
+            tip_size = _CORNER_SIZE * size
+            sampling = int(np.clip(4.0 * panel.tip_chord / tip_size, 20, 2000))
+            reach = tip_size + (size - tip_size) / _EDGE_GROWTH
+            fields.near("CurvesList", tip, tip_size, size, reach, sampling)
 
     corners = [body.length]
     if body.nose_type == "conical" or body.nose_radius < body.radius:
@@ -538,10 +579,10 @@ def _marker_triangles(gmsh: ModuleType, tags: list[int]) -> npt.NDArray[np.int64
     return np.vstack(parts) if parts else np.empty((0, 3), dtype=np.int64)
 
 
-def _face_keys(faces: npt.NDArray[np.int64], n_nodes: int) -> npt.NDArray[np.int64]:
-    """One number per face, whatever the order of its nodes."""
-    ordered = np.sort(faces, axis=1)
-    return ordered[:, 0] * n_nodes**2 + ordered[:, 1] * n_nodes + ordered[:, 2]
+def _face_rows(faces: npt.NDArray[np.int64]) -> npt.NDArray[np.void]:
+    """One comparable value per face, whatever the order of its nodes, for any node count."""
+    ordered = np.ascontiguousarray(np.sort(faces, axis=1).astype(np.int64))
+    return ordered.view(np.dtype((np.void, ordered.dtype.itemsize * 3))).ravel()
 
 
 def boundary_is_closed(
@@ -556,13 +597,10 @@ def boundary_is_closed(
     Returns:
         True for a watertight mesh with every boundary face on one marker.
     """
-    n_nodes = int(tetrahedra.max()) + 1
-    if n_nodes >= 2**21:
-        return True
     faces = np.vstack([np.delete(tetrahedra, i, axis=1) for i in range(4)])
-    keys, counts = np.unique(_face_keys(faces, n_nodes), return_counts=True)
-    expected = np.sort(_face_keys(triangles, n_nodes))
-    return bool(counts.max() <= 2) and np.array_equal(keys[counts == 1], expected)
+    rows, counts = np.unique(_face_rows(faces), return_counts=True)
+    expected = np.sort(_face_rows(triangles))
+    return bool(counts.max() <= 2) and np.array_equal(rows[counts == 1], expected)
 
 
 def mesh_vehicle(job: MeshJob) -> MeshedVehicle:

@@ -16,10 +16,13 @@ from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
     GmshMeshAnalysis,
     MeshJob,
     boundary_is_closed,
+    chord_range,
     mesh_vehicle,
+    panel_of_point,
     parse_surfaces,
     plot_mesh,
     root_section,
+    tip_curves,
 )
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
@@ -58,14 +61,53 @@ def test_surface_lists() -> None:
     assert parse_surfaces("fins, wing") == ("fins", "wing")
 
 
-def test_watertightness_check_finds_a_missing_and_an_extra_face() -> None:
-    """Two tetrahedra sharing the face (1, 2, 3)."""
-    cells = np.array([[0, 1, 2, 3], [1, 2, 3, 4]])
-    faces = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]])
+@pytest.mark.parametrize("offset", [0, 2**21, 2**40], ids=["small", "2^21", "2^40"])
+def test_watertightness_check_finds_a_missing_and_an_extra_face(offset: int) -> None:
+    """Two tetrahedra sharing the face (1, 2, 3), with node numbers of any size."""
+    cells = np.array([[0, 1, 2, 3], [1, 2, 3, 4]]) + offset
+    faces = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]]) + offset
     assert boundary_is_closed(cells, faces)
     assert boundary_is_closed(cells, faces[:, ::-1])
     assert not boundary_is_closed(cells, faces[:-1])
-    assert not boundary_is_closed(cells, np.vstack([faces, [[1, 2, 3]]]))
+    assert not boundary_is_closed(cells, np.vstack([faces, faces[:1] * 0 + [1, 2, 3] + offset]))
+    assert not boundary_is_closed(cells[:1], np.empty((0, 3), dtype=np.int64))
+
+
+def test_fin_sets_at_the_same_roll_keep_their_own_faces() -> None:
+    """Tandem fins: a point between one set's edges belongs to that set, not the first listed."""
+    fore = {**FINS, "root_le_from_nose": 0.45, "chord_root": 0.15, "chord_tip": 0.1}
+    shape = outer_shape_from_vehicle(_vehicle(canards=fore, fins=FINS))
+    direction = np.asarray(shape.panels[0].span_direction)
+
+    def owner(x: float) -> str | None:
+        panel = panel_of_point(shape, np.array([x, 0.0, 0.0]) + 0.15 * direction)
+        return None if panel is None else panel.surface
+
+    # At 0.15 m from the axis: canards from x = 0.479 to 0.604, aft fins from 0.829 to 0.979
+    assert owner(0.52) == "canards"
+    assert owner(0.90) == "fins"
+    assert owner(0.70) is None
+    assert chord_range(shape.panels[-1], 0.15) == pytest.approx(
+        (0.8 + 0.05 * math.tan(math.radians(30.0)), 1.0 - 0.05 * (0.2 - 0.1) / 0.1 + 0.05 * math.tan(math.radians(30.0)))
+    )
+
+
+def test_tip_curves_lie_in_the_tip_plane() -> None:
+    panel = outer_shape_from_vehicle(_vehicle(fins=FINS)).panels[0]
+    span, normal = np.asarray(panel.span_direction), np.asarray(panel.normal)
+
+    def curve(x0: float, x1: float, offset0: float, offset1: float, height: float) -> np.ndarray:
+        xs, offsets = np.linspace(x0, x1, 3), np.linspace(offset0, offset1, 3)
+        return np.array([[x, 0, 0] + o * span + height * normal for x, o in zip(xs, offsets, strict=True)])
+
+    le, tip = panel.tip_le, panel.tip_offset
+    curves = {
+        1: curve(le, le + 0.05, tip, tip, 0.003),  # upper tip outline
+        2: curve(le + 0.05, le + 0.1, tip, tip, -0.003),  # lower tip outline
+        3: curve(panel.root_le, le, 0.1, tip, 0.0),  # leading edge, root to tip
+        4: curve(le + 0.2, le + 0.3, tip, tip, 0.0),  # in the plane, but past the tip chord
+    }
+    assert tip_curves(panel, curves) == [1, 2]
 
 
 def test_a_fin_root_lies_under_the_surface_and_stays_inside_the_base() -> None:
