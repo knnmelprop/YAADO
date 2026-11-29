@@ -31,7 +31,7 @@ A logged run saves the mesh, the decks, SU2's log and history of every case, the
 
 ### Installing SU2
 
-Download the build for your system from the [SU2 releases](https://github.com/su2code/SU2/releases) (YAADO is checked with v8.5.0; on Linux `SU2-v8.5.0-linux64-omp.zip`), unpack it, and put its `bin` folder on `PATH`, or point the `SU2_RUN` environment variable at it. The OpenMP build needs no MPI. A processor without the instructions the release was built for stops it at once (illegal instruction); YAADO reports this, and SU2 then has to be built from source for that machine.
+Download the build for your system from the [SU2 releases](https://github.com/su2code/SU2/releases) (YAADO is checked with v8.5.0; on Linux `SU2-v8.5.0-linux64-omp.zip`), unpack it, and put its `bin` folder on `PATH`, or point the `SU2_RUN` environment variable at it. The OpenMP build needs no MPI. A processor without the instructions the release was built for stops it at once (illegal instruction); YAADO reports this, and SU2 then has to be built from source for that machine: follow the [SU2 build instructions](https://su2code.github.io/docs_v7/Build-SU2-Linux-MacOS/) on the source of tag [v8.5.0](https://github.com/su2code/SU2/tree/v8.5.0).
 
 ## Decks only (`su2_euler_decks`)
 
@@ -39,7 +39,7 @@ This module writes one [SU2](https://su2code.github.io/) configuration deck per 
 
 * **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. For an aircraft, set `ref_area` and `ref_length` to the wing area and mean chord. Without a CG the moments are taken about the nose tip, and the run says so.
 * **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. `half_model` adds the marker `symmetry` and halves `REF_AREA`, so that the coefficients stay those of the whole vehicle. A half model has no meaningful side force, rolling or yawing moment.
-* **Option names** follow SU2 v8 (the `external/su2` submodule). A test checks every option of a deck against the SU2 source, because SU2_CFD stops on an unknown option.
+* **Option names** follow SU2 v8. Where SU2 is installed, a test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option.
 
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |
