@@ -21,10 +21,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import numpy as np
 from scipy.optimize import brentq
 
+from YAADO_Core.Foundation.analysis_base import (
+    BaseAnalysis,
+    BaseAnalysisResults,
+    FidelityLevel,
+)
 from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.units import (
     Dimensionless,
@@ -38,6 +44,9 @@ from YAADO_Core.Foundation.units import (
     Seconds,
     SquareMeters,
 )
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 
 #: Number of web steps used by :func:`solve_bates_burn` when the caller gives none.
 DEFAULT_WEB_STEPS: int = 400
@@ -336,3 +345,178 @@ def solve_bates_burn(
         thrust=thrust,
         propellant_mass=config.propellant_density * remaining_volume,
     )
+
+
+@dataclass(frozen=True)
+class BatesGrainResults(BaseAnalysisResults):
+    """Headline numbers of one BATES burn, with the full time history.
+
+    Attributes:
+        burn_time: Time from ignition to burnout.
+        peak_thrust: Largest thrust over the burn.
+        average_thrust: Total impulse divided by burn time.
+        total_impulse: Total impulse [N*s].
+        specific_impulse: Delivered specific impulse.
+        peak_chamber_pressure: Largest chamber pressure.
+        propellant_mass: Propellant mass at ignition.
+        profile: Time history of the burn.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "burn_time",
+        "peak_thrust",
+        "average_thrust",
+        "total_impulse",
+        "specific_impulse",
+        "peak_chamber_pressure",
+        "propellant_mass",
+    )
+
+    burn_time: Seconds
+    peak_thrust: Newtons
+    average_thrust: Newtons
+    total_impulse: Annotated[float, "N*s"]
+    specific_impulse: Seconds
+    peak_chamber_pressure: Pascals
+    propellant_mass: Kilograms
+    profile: SolidMotorBurnProfile | None = None
+
+
+class BatesGrainAnalysis(BaseAnalysis[BatesGrainResults]):
+    """Internal ballistics of a BATES grain, from scalar options.
+
+    The vehicle is only passed through: the grain, propellant and nozzle come from the
+    options, because ``SolidMotor`` does not carry them yet (#37, #39).
+
+    Example:
+        analysis = BatesGrainAnalysis()
+        analysis.setup(vehicle, outer_diameter_m=0.0762, core_diameter_m=0.0254)
+        results = analysis.execute()
+    """
+
+    fidelity = FidelityLevel.LEVEL_0
+
+    # Editable starting values (a small APCP-like motor), to be replaced by the user's own.
+    DEFAULT_OUTER_DIAMETER_M: ClassVar[float] = 0.0762
+    DEFAULT_CORE_DIAMETER_M: ClassVar[float] = 0.0254
+    DEFAULT_N_SEGMENTS: ClassVar[int] = 4
+    DEFAULT_BURN_RATE_REF_MS: ClassVar[float] = 0.0075
+    DEFAULT_BURN_RATE_REF_PRESSURE_PA: ClassVar[float] = 6.9e6
+    DEFAULT_BURN_RATE_EXPONENT: ClassVar[float] = 0.35
+    DEFAULT_PROPELLANT_DENSITY: ClassVar[float] = 1750.0
+    DEFAULT_CHARACTERISTIC_VELOCITY: ClassVar[float] = 1500.0
+    DEFAULT_THROAT_DIAMETER_M: ClassVar[float] = 0.019
+    DEFAULT_AREA_RATIO: ClassVar[float] = 6.0
+    DEFAULT_HALF_ANGLE_DEG: ClassVar[float] = 12.0
+    DEFAULT_GAMMA: ClassVar[float] = 1.22
+    DEFAULT_AMBIENT_PRESSURE_PA: ClassVar[float] = 101325.0
+
+    def __init__(self, name: str = "bates_grain") -> None:
+        super().__init__(name)
+        self._config: BatesGrainConfig | None = None
+
+    def _setup(
+        self,
+        vehicle: Any,
+        *,
+        outer_diameter_m: float = DEFAULT_OUTER_DIAMETER_M,
+        core_diameter_m: float = DEFAULT_CORE_DIAMETER_M,
+        segment_length_m: float | None = None,
+        n_segments: int = DEFAULT_N_SEGMENTS,
+        burn_rate_ref_ms: float = DEFAULT_BURN_RATE_REF_MS,
+        burn_rate_ref_pressure_pa: float = DEFAULT_BURN_RATE_REF_PRESSURE_PA,
+        burn_rate_exponent: float = DEFAULT_BURN_RATE_EXPONENT,
+        propellant_density: float = DEFAULT_PROPELLANT_DENSITY,
+        characteristic_velocity: float = DEFAULT_CHARACTERISTIC_VELOCITY,
+        throat_diameter_m: float = DEFAULT_THROAT_DIAMETER_M,
+        nozzle_area_ratio: float = DEFAULT_AREA_RATIO,
+        nozzle_half_angle_deg: float = DEFAULT_HALF_ANGLE_DEG,
+        gamma: float = DEFAULT_GAMMA,
+        ambient_pressure_pa: float = DEFAULT_AMBIENT_PRESSURE_PA,
+        **kwargs: Any,
+    ) -> None:
+        """Build the grain configuration from the options.
+
+        Args:
+            vehicle: Vehicle, not used.
+            outer_diameter_m: Grain outer diameter [m].
+            core_diameter_m: Initial core diameter [m].
+            segment_length_m: Segment length [m]; ``None`` takes the neutral length.
+            n_segments: Number of segments.
+            burn_rate_ref_ms: Burn rate at the reference pressure [m/s].
+            burn_rate_ref_pressure_pa: Reference pressure of the burn rate [Pa].
+            burn_rate_exponent: Pressure exponent ``n`` of the burn rate.
+            propellant_density: Propellant density [kg/m^3].
+            characteristic_velocity: Characteristic velocity ``c*`` [m/s].
+            throat_diameter_m: Nozzle throat diameter [m].
+            nozzle_area_ratio: Exit-to-throat area ratio.
+            nozzle_half_angle_deg: Half-angle of the conical divergent section [deg].
+            gamma: Ratio of specific heats of the exhaust.
+            ambient_pressure_pa: Ambient pressure over the burn [Pa].
+            **kwargs: Not used.
+
+        Raises:
+            ValueError: If an option is out of range.
+        """
+        if burn_rate_ref_ms <= 0.0 or burn_rate_ref_pressure_pa <= 0.0 or throat_diameter_m <= 0.0:
+            raise ValueError("Reference burn rate, reference pressure and throat diameter must be positive.")
+        self._config = BatesGrainConfig(
+            outer_diameter=outer_diameter_m,
+            core_diameter=core_diameter_m,
+            segment_length=(
+                neutral_segment_length(outer_diameter_m, core_diameter_m)
+                if segment_length_m is None
+                else segment_length_m
+            ),
+            n_segments=int(n_segments),
+            burn_rate_coefficient=burn_rate_ref_ms / burn_rate_ref_pressure_pa**burn_rate_exponent,
+            burn_rate_exponent=burn_rate_exponent,
+            propellant_density=propellant_density,
+            characteristic_velocity=characteristic_velocity,
+            throat_area=math.pi / 4.0 * throat_diameter_m**2,
+            nozzle_area_ratio=nozzle_area_ratio,
+            nozzle_half_angle=math.radians(nozzle_half_angle_deg),
+            gamma=gamma,
+            ambient_pressure=ambient_pressure_pa,
+        )
+
+    def _compute(self) -> BatesGrainResults:
+        """Solve the burn and collect the headline numbers."""
+        if self._config is None:
+            raise RuntimeError(f"Analysis '{self.name}' must be setup before computation.")
+        profile = solve_bates_burn(self._config)
+        return BatesGrainResults(
+            name=self.name,
+            fidelity=self.fidelity,
+            burn_time=profile.burn_time,
+            peak_thrust=profile.peak_thrust,
+            average_thrust=profile.average_thrust,
+            total_impulse=profile.total_impulse,
+            specific_impulse=profile.specific_impulse,
+            peak_chamber_pressure=float(np.max(profile.chamber_pressure)),
+            propellant_mass=float(profile.propellant_mass[0]),
+            profile=profile,
+        )
+
+
+def plot_burn_profile(profile: SolidMotorBurnProfile) -> Figure:
+    """Plot thrust and chamber pressure against time.
+
+    Args:
+        profile: Burn history from :func:`solve_bates_burn`.
+
+    Returns:
+        A matplotlib figure with the thrust curve and the chamber pressure curve.
+    """
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=(8.0, 6.0), layout="constrained")
+    ax_thrust, ax_pressure = fig.subplots(2, 1, sharex=True)
+    ax_thrust.plot(profile.t, profile.thrust)
+    ax_thrust.set_ylabel("Thrust [N]")
+    ax_thrust.grid(True, alpha=0.3)
+    ax_pressure.plot(profile.t, profile.chamber_pressure / 1.0e6)
+    ax_pressure.set_ylabel("Chamber pressure [MPa]")
+    ax_pressure.set_xlabel("Time [s]")
+    ax_pressure.grid(True, alpha=0.3)
+    return fig

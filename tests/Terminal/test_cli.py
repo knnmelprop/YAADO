@@ -285,3 +285,14 @@ def test_bare_grzywka_nozzle_with_capture_area(capsys: pytest.CaptureFixture[str
     assert payload["results"]["capture_area"] == pytest.approx(0.05)
     assert payload["units"]["exit_diameter"] == "m"
     assert payload["results"]["area_ratio"] > 1.0
+
+
+def test_bare_bates_grain_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the BATES grain runs from bare mode and --set changes the motor."""
+    argv = ["-b", "--vehicle", str(HARPOON_PATH), "--solver", "bates_grain", "--no-log", "--json"]
+    assert _exit_code(argv) == 0
+    base = json.loads(capsys.readouterr().out)["results"]
+    assert base["burn_time"] > 0.0 and base["peak_thrust"] > base["average_thrust"] > 0.0
+    assert _exit_code([*argv, "--set", "throat_diameter_m=0.016"]) == 0
+    smaller_throat = json.loads(capsys.readouterr().out)["results"]
+    assert smaller_throat["peak_chamber_pressure"] > base["peak_chamber_pressure"]
