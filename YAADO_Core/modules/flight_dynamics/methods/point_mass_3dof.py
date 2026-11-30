@@ -1190,6 +1190,13 @@ def run_launch_angle_sweep(
     body_name: str | None = None,
     stop_at_burnout: bool = PointMass3DOFBoostAnalysis.DEFAULT_STOP_AT_BURNOUT,
     t_max_s: float = PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+    wind_speed_ms: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+    wind_ref_height_m: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+    wind_shear_exponent: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+    rail_length_m: float = PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+    thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+    pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+    burnout_elevation_deg: float | None = None,
 ) -> list[LaunchAngleSweepPoint]:
     """Sweep the fixed launch angle and report burnout/impact metrics per angle.
 
@@ -1208,6 +1215,13 @@ def run_launch_angle_sweep(
         stop_at_burnout: Whether simulation terminates at booster depletion.
             Defaults to :attr:`PointMass3DOFBoostAnalysis.DEFAULT_STOP_AT_BURNOUT`.
         t_max_s: Maximum simulation time [s]. Defaults to :attr:`PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S`.
+        wind_speed_ms: Wind along +x at ``wind_ref_height_m`` [m/s].
+        wind_ref_height_m: Reference height above ground for the wind [m].
+        wind_shear_exponent: Power-law wind-shear exponent.
+        rail_length_m: Launch rail length [m] (0 = no rail).
+        thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
+        pitch_over_time_s: Start of the pitch schedule [s after ignition].
+        burnout_elevation_deg: Thrust elevation at burnout for ``"pitch_schedule"`` [deg].
 
     Returns:
         One typed result per launch angle. Full-flight metrics are None
@@ -1231,6 +1245,13 @@ def run_launch_angle_sweep(
         body_name=body_name,
         stop_at_burnout=stop_at_burnout,
         t_max_s=t_max_s,
+        wind_speed_ms=wind_speed_ms,
+        wind_ref_height_m=wind_ref_height_m,
+        wind_shear_exponent=wind_shear_exponent,
+        rail_length_m=rail_length_m,
+        thrust_direction=thrust_direction,
+        pitch_over_time_s=pitch_over_time_s,
+        burnout_elevation_deg=burnout_elevation_deg,
     )
 
     for angle_deg in angles_deg:
