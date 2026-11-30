@@ -14,11 +14,16 @@ step is well above the numerical noise.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import openmdao.api as om
 
+from YAADO_Core.Foundation.analysis_base import (
+    BaseAnalysis,
+    BaseAnalysisResults,
+    FidelityLevel,
+)
 from YAADO_Core.Foundation.units import Degrees, Meters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
@@ -172,3 +177,98 @@ def optimize_launch_angle(
         flight_range=float(np.squeeze(problem.get_val("flight_range"))),
         n_simulations=component.n_simulations,
     )
+
+
+@dataclass(frozen=True)
+class LaunchAngleOptimizerResults(BaseAnalysisResults):
+    """Launch angle for maximum range, as an analysis result.
+
+    Attributes:
+        launch_angle_deg: Launch angle that gives the maximum range.
+        flight_range: Maximum ground range at that angle.
+        n_simulations: Number of 3-DOF simulations run, finite-difference ones included.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "launch_angle_deg",
+        "flight_range",
+        "n_simulations",
+    )
+
+    launch_angle_deg: Degrees
+    flight_range: Meters
+    n_simulations: int
+
+
+class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
+    """Launch angle for maximum range, run through the common analysis interface.
+
+    This lets the Flight Deck and the bare mode run :func:`optimize_launch_angle`.
+
+    Example:
+        analysis = LaunchAngleOptimizerAnalysis()
+        analysis.setup(vehicle, fins_name="aft_control_fins")
+        optimum = analysis.execute()
+    """
+
+    fidelity = FidelityLevel.LEVEL_0
+
+    def __init__(self, name: str = "launch_angle_optimizer") -> None:
+        super().__init__(name)
+        self._vehicle: BaseVehicleConfig | None = None
+        self._options: dict[str, Any] = {}
+
+    def _setup(
+        self,
+        vehicle: BaseVehicleConfig,
+        *,
+        lower_bound_deg: float = DEFAULT_ANGLE_BOUNDS_DEG[0],
+        upper_bound_deg: float = DEFAULT_ANGLE_BOUNDS_DEG[1],
+        initial_angle_deg: float = DEFAULT_INITIAL_ANGLE_DEG,
+        altitude_m: float = PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+        ground_altitude_m: float = PointMass3DOFBoostAnalysis.DEFAULT_GROUND_ALTITUDE_M,
+        t_max_s: float = PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+        fins_name: str | None = None,
+        motor_name: str | None = None,
+        body_name: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Keep the vehicle and the options for :func:`optimize_launch_angle`.
+
+        Args:
+            vehicle: Validated vehicle configuration.
+            lower_bound_deg: Lowest launch angle searched [deg].
+            upper_bound_deg: Highest launch angle searched [deg].
+            initial_angle_deg: Starting angle [deg], inside the bounds.
+            altitude_m: Launch altitude [m].
+            ground_altitude_m: Ground plane altitude [m].
+            t_max_s: Maximum flight duration [s].
+            fins_name: Optional fin set name.
+            motor_name: Optional motor name.
+            body_name: Optional body name.
+            **kwargs: Not used.
+        """
+        self._vehicle = vehicle
+        self._options = {
+            "bounds_deg": (lower_bound_deg, upper_bound_deg),
+            "initial_angle_deg": initial_angle_deg,
+            "altitude_m": altitude_m,
+            "ground_altitude_m": ground_altitude_m,
+            "t_max_s": t_max_s,
+            "fins_name": fins_name,
+            "motor_name": motor_name,
+            "body_name": body_name,
+        }
+
+    def _compute(self) -> LaunchAngleOptimizerResults:
+        """Run the optimizer and return typed results."""
+        if self._vehicle is None:
+            raise RuntimeError(f"Analysis '{self.name}' must be setup before computation.")
+        optimum = optimize_launch_angle(self._vehicle, **self._options)
+        return LaunchAngleOptimizerResults(
+            name=self.name,
+            fidelity=self.fidelity,
+            launch_angle_deg=optimum.launch_angle_deg,
+            flight_range=optimum.flight_range,
+            n_simulations=optimum.n_simulations,
+        )

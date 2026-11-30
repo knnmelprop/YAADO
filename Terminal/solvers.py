@@ -17,6 +17,10 @@ from YAADO_Core.ComponentStore import (
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
 )
+from YAADO_Core.FlightDeck.launch_angle_optimizer import (
+    DEFAULT_ANGLE_BOUNDS_DEG,
+    LaunchAngleOptimizerAnalysis,
+)
 from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysis,
     BaseAnalysisResults,
@@ -337,6 +341,10 @@ def _body_param(description: str) -> SolverParam:
         choices=body_choices,
         preselect=True,
     )
+
+
+# Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
+_FLIGHT_SOLVER_IDS: tuple[str, ...] = ("point_mass_3dof_boost", "launch_angle_optimizer")
 
 
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
@@ -1827,6 +1835,88 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ),
         ),
     ),
+    SolverDescriptor(
+        solver_id="launch_angle_optimizer",
+        name="Launch Angle Optimizer",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=LaunchAngleOptimizerAnalysis.fidelity,
+        solver_cls=LaunchAngleOptimizerAnalysis,
+        description=(
+            "Finds the launch angle for maximum ground range with OpenMDAO: a gradient-based "
+            "search that runs the full 3-DOF flight about 20 to 30 times, so it takes about a minute."
+        ),
+        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        headline_outputs=(
+            ("launch_angle_deg", "deg", "Best Launch Angle"),
+            ("flight_range", "m", "Maximum Range"),
+            ("n_simulations", "-", "Simulations Run"),
+        ),
+        parameters=(
+            SolverParam(
+                name="initial_angle_deg",
+                label="Starting Angle",
+                symbol="γ_start",
+                unit="deg",
+                param_type=float,
+                default=30.0,
+                description="Angle the search starts from. The best angle is flat, so it is found to about 0.3 deg",
+                min_value=0.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="lower_bound_deg",
+                label="Lowest Angle",
+                symbol="γ_min",
+                unit="deg",
+                param_type=float,
+                default=DEFAULT_ANGLE_BOUNDS_DEG[0],
+                description="Lowest launch angle searched",
+                min_value=0.0,
+                max_value=89.0,
+            ),
+            SolverParam(
+                name="upper_bound_deg",
+                label="Highest Angle",
+                symbol="γ_max",
+                unit="deg",
+                param_type=float,
+                default=DEFAULT_ANGLE_BOUNDS_DEG[1],
+                description="Highest launch angle searched",
+                min_value=1.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Launch Altitude",
+                symbol="h₀",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+                description="Launch pad altitude above MSL",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="ground_altitude_m",
+                label="Ground Altitude",
+                symbol="h_g",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_GROUND_ALTITUDE_M,
+                description="Ground elevation for the ballistic impact",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="t_max_s",
+                label="Max Flight Time",
+                symbol="t_max",
+                unit="s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+                description="Longest simulated flight",
+                min_value=1.0,
+            ),
+        ),
+    ),
 )
 
 
@@ -1846,7 +1936,7 @@ def check_solver_compatibility(
     if vehicle is None:
         return False, "No active vehicle loaded in Hangar"
 
-    if descriptor.solver_id == "point_mass_3dof_boost":
+    if descriptor.solver_id in _FLIGHT_SOLVER_IDS:
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
             return False, "Missing booster propulsion (SolidMotor / RocketMotor)"
@@ -2037,7 +2127,7 @@ def execute_solver(
         raise ValueError(f"Cannot run {descriptor.name}: {msg}")
 
     exec_params = {**descriptor.default_params, **(params or {})}
-    if descriptor.solver_id == "point_mass_3dof_boost":
+    if descriptor.solver_id in _FLIGHT_SOLVER_IDS:
         fins_name = resolve_fins_name(vehicle)
         if fins_name:
             exec_params["fins_name"] = fins_name

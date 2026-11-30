@@ -285,3 +285,16 @@ def test_bare_grzywka_nozzle_with_capture_area(capsys: pytest.CaptureFixture[str
     assert payload["results"]["capture_area"] == pytest.approx(0.05)
     assert payload["units"]["exit_diameter"] == "m"
     assert payload["results"]["area_ratio"] > 1.0
+
+
+def test_bare_launch_angle_optimizer_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the launch angle optimizer runs from bare mode and finds a sensible optimum."""
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "launch_angle_optimizer",
+        "--no-log", "--json", "--set", "initial_angle_deg=45",
+    ]
+    assert _exit_code(argv) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert 35.0 < results["launch_angle_deg"] < 55.0
+    assert results["flight_range"] > 1000.0
+    assert results["n_simulations"] >= 1

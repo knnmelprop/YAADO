@@ -40,3 +40,7 @@ In short: **OpenMDAO provides the horsepower, SUAVE provides the pilot, and YAAD
 * Each simulation takes a few seconds, so a run takes about 20 simulations (a minute or two).
 
 The optimum is flat: the range changes by less than 0.1% within about 1 deg of the optimum, so the angle is known to roughly 0.1 deg, not better.
+
+### Running the launch angle optimizer from the Flight Deck and bare mode
+
+`LaunchAngleOptimizerAnalysis` runs `optimize_launch_angle()` through the common analysis interface, so it appears in the Flight Deck as "Launch Angle Optimizer" and runs from `yaado -b --vehicle <toml> --solver launch_angle_optimizer`. Options: `initial_angle_deg`, `lower_bound_deg`, `upper_bound_deg`, `altitude_m`, `ground_altitude_m`, `t_max_s`. It cannot be cancelled in the middle of a run (each of the 20 to 30 simulations finishes first), and wind and rail settings are not passed on yet.
