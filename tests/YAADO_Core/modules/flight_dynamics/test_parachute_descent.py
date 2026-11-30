@@ -236,12 +236,22 @@ def test_setup_rejects_boost_only_flight(
         )
 
 
-def test_setup_requires_flight_and_parachutes(
-    generic_rocket: BaseVehicleConfig,
+def test_setup_rejects_flight_without_parachutes(
+    generic_rocket: BaseVehicleConfig, config: ParachuteConfig
 ) -> None:
-    """setup() without the flight or the parachute inputs raises ValueError."""
+    """setup() with only one of the flight and the parachute inputs raises ValueError."""
     with pytest.raises(ValueError):
-        ParachuteDescentAnalysis().setup(generic_rocket, enable_logging=False)
+        ParachuteDescentAnalysis().setup(
+            generic_rocket, enable_logging=False, parachutes=config
+        )
+
+
+def test_setup_flies_and_sizes_main_from_scalar_options(generic_rocket: BaseVehicleConfig) -> None:
+    """Without flight and parachutes, setup() flies the vehicle and sizes the main for the target speed."""
+    analysis = ParachuteDescentAnalysis()
+    analysis.setup(generic_rocket, enable_logging=False, landing_speed_target_ms=5.0)
+    results = analysis.execute()
+    assert results.main_descent_speed == pytest.approx(5.0, rel=0.02)
 
 
 def test_execute_before_setup_raises() -> None:

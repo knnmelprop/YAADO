@@ -153,6 +153,8 @@ m\,\dot{\vec{v}} = -\tfrac{1}{2}\rho(h)\,\lVert\vec{v}\rVert\,C_d A\,\vec{v} + m
 
 Inputs are the frozen `ParachuteConfig` (drag coefficient and diameter of the drogue and of the main, the main deployment altitude, and an optional landing-speed limit that you give; no limit is hardcoded). Outputs in `ParachuteDescentResults`: the speed under the drogue (just before the main opens) and under the main (at touchdown), the time from apogee to landing, `landing_x`, the peak drag deceleration (at main opening), and `landing_speed_within_limit` (`None` without a limit).
 
+**Flight Deck and bare mode:** the solver "Parachute Descent" flies the vehicle to apogee first and takes the parachute values as scalar options (`drogue_cd`, `drogue_diameter_m`, `main_cd`, `main_diameter_m`, `landing_speed_target_ms`, `main_deployment_altitude_m`, `descent_speed_limit_ms`). A blank `main_diameter_m` sizes the main for `landing_speed_target_ms`. The defaults are starting points, not recommendations. Example: `yaado -b --vehicle <toml> --solver parachute_descent --set main_deployment_altitude_m=400`.
+
 Two helpers use the steady-descent balance $`v = \sqrt{2 m g / (\rho C_d A)}`$:
 
 * `steady_descent_speed(mass, cd, diameter, altitude)`

@@ -28,6 +28,7 @@ from YAADO_Core.modules.flight_dynamics.containers import (
     PointMassBoostResults,
 )
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
+    PointMass3DOFBoostAnalysis,
     resolve_booster_params_from_vehicle,
 )
 
@@ -239,6 +240,15 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
 
     fidelity = FidelityLevel.LEVEL_0
 
+    # Editable starting values for the Flight Deck and bare mode; a typical
+    # drogue-and-main set for a sounding rocket, to be replaced by the user's own.
+    DEFAULT_LAUNCH_ANGLE_DEG: float = 83.0
+    DEFAULT_DROGUE_CD: float = 1.5
+    DEFAULT_DROGUE_DIAMETER_M: float = 0.6
+    DEFAULT_MAIN_CD: float = 2.2
+    DEFAULT_LANDING_SPEED_TARGET_MS: float = 6.0
+    DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M: float = 300.0
+
     def __init__(self, name: str = "parachute_descent") -> None:
         super().__init__(name)
         self._flight: PointMassBoostResults | None = None
@@ -254,9 +264,23 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         motor_name: str | None = None,
         body_name: str | None = None,
         fins_name: str | None = None,
+        launch_angle_deg: float = DEFAULT_LAUNCH_ANGLE_DEG,
+        altitude_m: float = PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+        t_max_s: float = PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+        drogue_cd: float = DEFAULT_DROGUE_CD,
+        drogue_diameter_m: float = DEFAULT_DROGUE_DIAMETER_M,
+        main_cd: float = DEFAULT_MAIN_CD,
+        main_diameter_m: float | None = None,
+        landing_speed_target_ms: float = DEFAULT_LANDING_SPEED_TARGET_MS,
+        main_deployment_altitude_m: float = DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
+        descent_speed_limit_ms: float | None = None,
         **kwargs: Any,
     ) -> None:
         """Bind the analysis to a vehicle, a full 3-DOF flight and the parachute inputs.
+
+        Give ``flight`` and ``parachutes`` to reuse a flight you already have. Without
+        them (Flight Deck and bare mode) the analysis flies the vehicle first, with the
+        scalar options below, and builds the parachutes from them.
 
         Args:
             vehicle: Vehicle configuration; the descent mass is its burnout mass.
@@ -265,13 +289,48 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             motor_name: Optional motor name, as for the 3-DOF analysis.
             body_name: Optional body name.
             fins_name: Optional fin set name.
+            launch_angle_deg: Launch angle of the flight flown first [deg].
+            altitude_m: Launch altitude of that flight [m].
+            t_max_s: Longest time of that flight [s].
+            drogue_cd: Drogue drag coefficient.
+            drogue_diameter_m: Drogue diameter [m].
+            main_cd: Main parachute drag coefficient.
+            main_diameter_m: Main diameter [m]; ``None`` sizes it for ``landing_speed_target_ms``.
+            landing_speed_target_ms: Landing speed the main is sized for [m/s].
+            main_deployment_altitude_m: Altitude above ground where the main opens [m].
+            descent_speed_limit_ms: Optional limit of the landing speed [m/s].
 
         Raises:
-            ValueError: If ``flight`` or ``parachutes`` is missing, or ``flight`` has no
-                samples or ends before apogee.
+            ValueError: If only one of ``flight`` and ``parachutes`` is given, or ``flight``
+                has no samples or ends before apogee.
         """
-        if flight is None or parachutes is None:
-            raise ValueError("setup() needs both 'flight' and 'parachutes'.")
+        if (flight is None) != (parachutes is None):
+            raise ValueError("Give both 'flight' and 'parachutes', or neither.")
+        if flight is None:
+            flight = self._fly(
+                vehicle,
+                launch_angle_deg=launch_angle_deg,
+                altitude_m=altitude_m,
+                t_max_s=t_max_s,
+                motor_name=motor_name,
+                body_name=body_name,
+                fins_name=fins_name,
+            )
+            burnout_mass_kg = resolve_booster_params_from_vehicle(
+                vehicle, motor_name=motor_name, body_name=body_name, fins_name=fins_name
+            ).burnout_mass_kg
+            if main_diameter_m is None:
+                main_diameter_m = size_main_diameter(
+                    burnout_mass_kg, landing_speed_target_ms, main_cd
+                )
+            parachutes = ParachuteConfig(
+                drogue_cd=drogue_cd,
+                drogue_diameter=drogue_diameter_m,
+                main_cd=main_cd,
+                main_diameter=main_diameter_m,
+                main_deployment_altitude=main_deployment_altitude_m,
+                descent_speed_limit=descent_speed_limit_ms,
+            )
         samples = flight.samples
         if samples is None:
             raise ValueError("flight must contain trajectory samples.")
@@ -292,6 +351,32 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             flight.apogee_altitude,
             parachutes.main_deployment_altitude,
         )
+
+    @staticmethod
+    def _fly(
+        vehicle: BaseVehicleConfig,
+        *,
+        launch_angle_deg: float,
+        altitude_m: float,
+        t_max_s: float,
+        motor_name: str | None,
+        body_name: str | None,
+        fins_name: str | None,
+    ) -> PointMassBoostResults:
+        """Fly the vehicle through apogee with the 3-DOF analysis, for the descent to start from."""
+        boost = PointMass3DOFBoostAnalysis("parachute_descent_flight")
+        boost.setup(
+            vehicle,
+            enable_logging=False,
+            launch_angle_deg=launch_angle_deg,
+            altitude_m=altitude_m,
+            t_max_s=t_max_s,
+            stop_at_burnout=False,
+            motor_name=motor_name,
+            body_name=body_name,
+            fins_name=fins_name,
+        )
+        return boost.execute()
 
     def _compute(self, **kwargs: Any) -> ParachuteDescentResults:
         """Integrate the descent and return typed results."""
