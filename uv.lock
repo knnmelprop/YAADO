@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1029,6 +1029,33 @@ wheels = [
 ]
 
 [[package]]
+name = "optvl"
+version = "2.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/48/49/dd8595338fda610cba58e4c5d4db417d9a53a003999dfd54d0af5e330d4f/optvl-2.5.0-cp311-cp311-macosx_12_0_arm64.whl", hash = "sha256:47b5c914e7831cad1d7d2331aa862d10a911fb419aa25efa870cae61a65ddb8d", size = 1447540, upload-time = "2026-04-17T23:00:46.303Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/0c/e8b0027b76c605b094bcced4b8e6c8180392c3d8431d648959caab3b6814/optvl-2.5.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:cab7c5d36abc67e05c9e8130e496344ff29246b043ef90d9e5d1d8fc5a028e36", size = 2532049, upload-time = "2026-04-17T23:00:47.759Z" },
+    { url = "https://files.pythonhosted.org/packages/67/f7/19891c5c9e4880c0727685c38bd2b1f7d41856de84256aecd7070fffb3f8/optvl-2.5.0-cp311-cp311-win_amd64.whl", hash = "sha256:118867aebb0472f44d4807462f026a29acc6624700af8dc9bbbbebe0a8949ef8", size = 844160, upload-time = "2026-04-17T23:00:49.104Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/ca/4d1bbf717ac8754e08ba973176c213e5d994156f1b062a899917f65c64c8/optvl-2.5.0-cp311-cp311-win_arm64.whl", hash = "sha256:c5514b54100cd6d2588e31a0be9fbdff11e84b457563425676d91753633f439d", size = 2331380, upload-time = "2026-04-17T23:00:50.737Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/44/7f02d99f42004e874a9d9011b4c6ab1186dabbfec761ce280d3d6197c8a7/optvl-2.5.0-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:f4b1cd8967971e4ae4b704fe9ba1c4e9bd124ea9be5d58ba90a145c5d49bb7cb", size = 1449042, upload-time = "2026-04-17T23:00:52.194Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/45/d951dc996b5ed1df63baaf63fb2703b7f50d394e57a789a33638094c6088/optvl-2.5.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8227c4af58b99e9de7d8543ff1bb855ae855d154912efd18675ac57405143fe2", size = 2538864, upload-time = "2026-04-17T23:00:53.492Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/cf/cbd3e51f6758104346aa30d7ae9e55890fea6cf47f10d49f876eaa3b5a2a/optvl-2.5.0-cp312-cp312-win_amd64.whl", hash = "sha256:daca7bf3593f4af194f9235595a62f3df7f4fd1e7f9bbcd976cec5d8538f0a19", size = 846932, upload-time = "2026-04-17T23:00:55.098Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/06/b85d20095ffe662cf82f0da8ab4490985f326a54328532d71e3f00c48d9b/optvl-2.5.0-cp312-cp312-win_arm64.whl", hash = "sha256:e23eafd8ea7e83a5e589f045e632f9c472c87c9c29f356bf087b2fcbc321905c", size = 2335766, upload-time = "2026-04-17T23:00:56.547Z" },
+    { url = "https://files.pythonhosted.org/packages/90/47/2117d4112c48e51f0b244f1853a09956b4cea81f074b1202fc29a30db277/optvl-2.5.0-cp313-cp313-macosx_12_0_arm64.whl", hash = "sha256:48890929cea4c4a87e579b27b1c3779ea6da9e7b44964f476007cde66baaa5db", size = 1448893, upload-time = "2026-04-17T23:00:57.924Z" },
+    { url = "https://files.pythonhosted.org/packages/73/c9/d1856fe7c380df5c653a56a364e775d3c8c757f9bd268e7347de7ab612bd/optvl-2.5.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:90fefeb0796dbb543afe991f51cce15039eb01783e83119771970a1c506563ec", size = 2538975, upload-time = "2026-04-17T23:00:59.319Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/d6/938dee71b2f95b626ee1596b1f2079d37d114a7e80a28a3dec2a61ac3495/optvl-2.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:7385c26df78b359b671f2f5ced0392dc1fcb15340bca95f611e277fb15df5da3", size = 846917, upload-time = "2026-04-17T23:01:00.812Z" },
+    { url = "https://files.pythonhosted.org/packages/90/c7/6084888f5af2c98b6e76e4386fe89049dbb23cc71a66f9c413a769d60717/optvl-2.5.0-cp313-cp313-win_arm64.whl", hash = "sha256:2575c5ded8b5669752fbf991eb904fd4431efe1cedb47dbd64581394e67db57e", size = 2335754, upload-time = "2026-04-17T23:01:02.042Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/e7/06d745c981986fc264e23e82ebbca588bed94437eae4cb65b0a730fcd941/optvl-2.5.0-cp314-cp314-macosx_12_0_arm64.whl", hash = "sha256:8bf7f92aa6b0139c2f131be09f88bf65ff86cc9c8075ab5cac3f7f4e25a3a324", size = 1448928, upload-time = "2026-04-17T23:01:03.416Z" },
+    { url = "https://files.pythonhosted.org/packages/24/d3/3f6170246adfd84da9c03e51201ed39fe3f4b205c398acdb60deaba89ccd/optvl-2.5.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:15349cf0f74399f32ef116a83dd8fe895639330e37dee421d12ab52766010a1d", size = 2539103, upload-time = "2026-04-17T23:01:04.598Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/12/f6630312759deef094843475849ecfb26c4b528b4b0803c59b9ff5736f7d/optvl-2.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:7d7cb617c786e7744a627c69d639e7d595f6206943b69c2a55995ce8ad185800", size = 861348, upload-time = "2026-04-17T23:01:05.869Z" },
+    { url = "https://files.pythonhosted.org/packages/49/c9/2cad5918bde193274ebad30d5c078a9d3de9434f2fa5345a25e5320bcca0/optvl-2.5.0-cp314-cp314-win_arm64.whl", hash = "sha256:79ddf2eba1cf424308c95c9f0e8a5a2fa21a03d5005ae8ef7da0f85aa803e2dd", size = 2397027, upload-time = "2026-04-17T23:01:07.077Z" },
+]
+
+[[package]]
 name = "packaging"
 version = "26.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1569,6 +1596,7 @@ dependencies = [
     { name = "matplotlib" },
     { name = "mypy" },
     { name = "om-pycycle" },
+    { name = "optvl" },
     { name = "pydantic" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1585,6 +1613,7 @@ requires-dist = [
     { name = "matplotlib" },
     { name = "mypy", specifier = ">=2.3.1" },
     { name = "om-pycycle", specifier = "==4.1.2" },
+    { name = "optvl", specifier = "==2.5.0" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pytest" },
     { name = "ruff", specifier = ">=0.16.7" },

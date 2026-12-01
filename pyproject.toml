@@ -18,6 +18,7 @@ dependencies = [
     "mypy>=2.3.1",
     "ruff>=0.16.7",
     "textual>=8.2.8",
+    "optvl==2.5.0",
 ]
 
 [project.scripts]
