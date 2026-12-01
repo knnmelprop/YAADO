@@ -175,6 +175,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "conical_inlet",
         "multi_shock_inlet",
         "xfoil_polar",
+        "avl_vortex_lattice",
         "su2_euler_decks",
         "su2_euler",
         "gmsh_euler_mesh",
@@ -1029,6 +1030,49 @@ def test_stability_run_through_the_app(tmp_path: Path, monkeypatch: pytest.Monke
             assert " cal" in content
             assert "below the required" in content
             assert fd._active_params["cg_from_nose"] == 2.2
+
+    asyncio.run(_test())
+
+
+def test_avl_run_through_the_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run AVL from its tile and find the pictures of the model in the run folder."""
+    import asyncio
+
+    from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import avl_problem
+
+    if avl_problem() is not None:
+        pytest.skip("OptVL does not load")
+    monkeypatch.chdir(tmp_path)
+
+    async def _test() -> None:
+        app = YaadoApp()
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.press("f")
+            await pilot.pause(0.2)
+            fd = app.query_one(FlightDeckView)
+            fd.set_active_vehicle(BaseVehicleConfig.from_toml(HARPOON_TOML), HARPOON_TOML)
+            await pilot.pause(0.2)
+
+            tile = fd.query_one("#tile-solver-avl_vortex_lattice", SolverTile)
+            tile.scroll_visible(animate=False)
+            await pilot.pause(0.1)
+            await pilot.click(tile)
+            await pilot.pause(0.3)
+            form = fd.query_one("#flightdeck-params-form", SolverParamsForm)
+            assert form.query_one("#param-inp-mach", Input).value == "0.3"
+            form.query_one("#param-inp-alpha_list_deg", Input).value = "0, 4"
+            await pilot.pause(0.1)
+            await pilot.press("r")
+            await _wait_for_run(pilot, fd)
+            content = str(fd.query_one("#flightdeck-results-content", Static).render())
+            assert "Static Margin" in content
+            assert "Neutral Point from Nose" in content
+            assert "slender-body source line" in content
+
+        runs = list(Path("FlightLogs", "AGM-84_HARPOON").glob("avl_vortex_lattice_*"))
+        assert len(runs) == 1
+        assert (runs[0] / "figures" / "avl_model.png").is_file()
+        assert (runs[0] / "artifacts" / "AGM-84_HARPOON.avl").is_file()
 
     asyncio.run(_test())
 

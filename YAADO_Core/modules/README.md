@@ -12,6 +12,7 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 | **Powerplant** | `GrzywkaNozzleAnalysis` | [`powerplant/cycle_methods/grzywka.py`](powerplant/cycle_methods/grzywka.py) | L2 | Combustor and fully expanded nozzle sizing (throat and exit) with three thrust levels |
 | **Powerplant** | `ConicalInletAnalysis` | [`powerplant/inlet_methods/taylor_maccoll.py`](powerplant/inlet_methods/taylor_maccoll.py) | L0 | Single-cone inlet recovery with the Taylor-Maccoll conical shock |
 | **Powerplant** | `MultiShockInletAnalysis` | [`powerplant/inlet_methods/wedge.py`](powerplant/inlet_methods/wedge.py) | L0 | Multi-ramp external-compression inlet with the Oswatitsch optimum ramp schedule |
+| **Wind Tunnel** | `AVLAnalysis` | [`wind_tunnel/methods/avl/avl_runner.py`](wind_tunnel/methods/avl/avl_runner.py) | L1 | AVL vortex lattice (OptVL) of the body, fins and wings below Mach 0.6: neutral point, static margin, damping and control derivatives, and pictures of the lattice and its loading |
 | **Wind Tunnel** | `XFOILAnalysis` | [`wind_tunnel/methods/xfoil/xfoil_runner.py`](wind_tunnel/methods/xfoil/xfoil_runner.py) | L1 | XFOIL viscous section polar of a chosen wing or fin set, with a Reynolds number sweep |
 | **Wind Tunnel** | `SU2EulerAnalysis` | [`wind_tunnel/methods/su2/su2_euler.py`](wind_tunnel/methods/su2/su2_euler.py) | L2 | SU2 Euler flow over a Mach and angle-of-attack grid: meshes, runs SU2 and reads drag, lift, moment and the aerodynamic center |
 | **Wind Tunnel** | `SU2ConfigGeneration` | [`wind_tunnel/methods/su2/su2_config_template.py`](wind_tunnel/methods/su2/su2_config_template.py) | L2 | SU2 Euler configuration decks for a Mach and angle-of-attack grid (decks only, for running SU2 elsewhere) |
@@ -27,8 +28,6 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 | Submodule | Method / Tool | File | Fidelity | Description |
 | :--- | :--- | :--- | :---: | :--- |
 | **Airframe** | `OpenVSPExporter` | [`airframe/generator_methods/openvsp.py`](airframe/generator_methods/openvsp.py) | L1 | OpenVSP geometry generation |
-| **Wind Tunnel** | `AVLFinAnalysis` | [`wind_tunnel/methods/avl/avl_builder.py`](wind_tunnel/methods/avl/avl_builder.py) | L1 | Subsonic fin vortex lattice analysis (AVL) |
-| **Wind Tunnel** | `AVLAnalysis` | [`wind_tunnel/methods/avl/avl_wrapper.py`](wind_tunnel/methods/avl/avl_wrapper.py) | L1 | Subsonic wing vortex lattice analysis (AVL) |
 
 ## Rules for Repair
 
