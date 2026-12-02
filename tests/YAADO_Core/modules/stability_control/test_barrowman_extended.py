@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -119,7 +120,7 @@ def test_span_sweep_csv_and_figure() -> None:
     assert len(plot_span_sweep(points, results).axes) == 1
 
 
-def _run(path: Path, **settings: float) -> BarrowmanExtendedResults:
+def _run(path: Path, **settings: Any) -> BarrowmanExtendedResults:
     analysis = BarrowmanExtendedAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(path), enable_logging=False, **settings)
     return analysis.execute()

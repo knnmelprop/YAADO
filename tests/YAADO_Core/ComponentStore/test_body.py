@@ -1,6 +1,8 @@
 import pytest
 from pydantic import ValidationError
+
 from YAADO_Core.ComponentStore.body import AxisymmetricBody
+
 
 def test_axisymmetric_body_valid():
     """Test parsing a standard airframe."""

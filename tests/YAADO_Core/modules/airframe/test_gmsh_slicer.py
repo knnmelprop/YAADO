@@ -7,6 +7,7 @@ import io
 import math
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -68,7 +69,7 @@ def _rocket(occ: object) -> None:
     occ.fuse([(3, cone)], [(3, tube), *fins])  # type: ignore[attr-defined]
 
 
-def _run(step: Path, vehicle: BaseVehicleConfig | None = None, **settings: object) -> GmshSliceResults:
+def _run(step: Path, vehicle: BaseVehicleConfig | None = None, **settings: Any) -> GmshSliceResults:
     analysis = GmshSliceAnalysis()
     analysis.setup(vehicle or _vehicle(), enable_logging=False, step_file=str(step), **settings)
     return analysis.execute()

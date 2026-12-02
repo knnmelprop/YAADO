@@ -234,15 +234,16 @@ def test_resolve_booster_params_wrong_type_raises(
     vehicle: BaseVehicleConfig,
 ) -> None:
     """Targeting a component outside the registered component tuples raises TypeError."""
-    vehicle.propulsion["invalid_motor"] = object()
+    # Intentionally inject invalid types to verify runtime TypeError checks.
+    vehicle.propulsion["invalid_motor"] = object()  # type: ignore[assignment]
     with pytest.raises(TypeError, match="expected"):
         resolve_booster_params_from_vehicle(vehicle, motor_name="invalid_motor")
 
-    vehicle.bodies["invalid_body"] = object()
+    vehicle.bodies["invalid_body"] = object()  # type: ignore[assignment]
     with pytest.raises(TypeError, match="expected"):
         resolve_booster_params_from_vehicle(vehicle, body_name="invalid_body")
 
-    vehicle.aero_surfaces["invalid_surface"] = object()
+    vehicle.aero_surfaces["invalid_surface"] = object()  # type: ignore[assignment]
     with pytest.raises(TypeError, match="expected"):
         resolve_booster_params_from_vehicle(vehicle, fins_name="invalid_surface")
 
@@ -494,13 +495,13 @@ def test_plot_boost_phase_and_full_flight() -> None:
     assert fig_boost is not None
     # X-limits on boost figure should end around 4.0 s
     ax_speed = fig_boost.axes[0]
-    assert ax_speed.get_lines()[0].get_xdata()[-1] == pytest.approx(4.0)
+    assert np.asarray(ax_speed.get_lines()[0].get_xdata())[-1] == pytest.approx(4.0)
     plt.close(fig_boost)
 
     fig_full = plot_full_flight(samples, burn_time_s=4.0)
     assert fig_full is not None
     ax_full_speed = fig_full.axes[0]
-    assert ax_full_speed.get_lines()[0].get_xdata()[-1] == pytest.approx(10.0)
+    assert np.asarray(ax_full_speed.get_lines()[0].get_xdata())[-1] == pytest.approx(10.0)
     plt.close(fig_full)
 
 

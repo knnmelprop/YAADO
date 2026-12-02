@@ -9,9 +9,11 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore.propulsion import RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.constants import R_AIR
@@ -117,7 +119,7 @@ def test_input_errors() -> None:
         evaluate_sizing(_inputs(mach=1.1, eta_inlet=0.5, pi_cc=0.6, pi_nozzle=0.6))
 
 
-def _run(**settings: float) -> GrzywkaCycleResults:
+def _run(**settings: Any) -> GrzywkaCycleResults:
     analysis = GrzywkaNozzleAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(ALVRJ_PATH), enable_logging=False, **settings)
     return analysis.execute()
@@ -152,7 +154,9 @@ def test_analysis_capture_area_and_errors() -> None:
 def test_analysis_without_flow_source_fails() -> None:
     """A ramjet without a throat needs a capture area or an air flow."""
     vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
-    vehicle.propulsion["sustainer"].nozzle_throat_diameter = None
+    sustainer = vehicle.propulsion["sustainer"]
+    assert isinstance(sustainer, RamjetEngine)
+    sustainer.nozzle_throat_diameter = None
     with pytest.raises(ValueError, match="capture_area or mdot_air"):
         GrzywkaNozzleAnalysis().setup(vehicle, enable_logging=False)
 
