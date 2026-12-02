@@ -7,6 +7,7 @@ from typing import ClassVar
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
+    Calibers,
     Degrees,
     Dimensionless,
     Kelvin,
@@ -348,4 +349,144 @@ class SU2EulerResults(BaseAnalysisResults):
     n_tetrahedra: int | None
     su2_version: str
     threads: int
+    assumptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AvlSweepPoint:
+    """AVL coefficients at one angle of attack.
+
+    Attributes:
+        alpha: Angle of attack.
+        cl: Lift coefficient.
+        cd_induced: Induced drag coefficient in the Trefftz plane.
+        cm: Pitching moment coefficient about the moment reference point.
+    """
+
+    alpha: Degrees
+    cl: Dimensionless
+    cd_induced: Dimensionless
+    cm: Dimensionless
+
+
+@dataclass(frozen=True)
+class AvlControlDerivatives:
+    """Coefficient changes per radian of one control variable, in stability axes.
+
+    Attributes:
+        name: Control variable.
+        lift: Lift coefficient.
+        side_force: Side force coefficient.
+        roll_moment: Rolling moment coefficient.
+        pitch_moment: Pitching moment coefficient.
+        yaw_moment: Yawing moment coefficient.
+    """
+
+    name: str
+    lift: PerRadian
+    side_force: PerRadian
+    roll_moment: PerRadian
+    pitch_moment: PerRadian
+    yaw_moment: PerRadian
+
+
+@dataclass(frozen=True)
+class AvlLatticeSurface:
+    """Vortex lattice of one AVL surface as AVL built it, loaded at the design angle.
+
+    Attributes:
+        name: AVL surface name; a mirrored wing half ends in ``(YDUP)``.
+        component: Component in ``vehicle.aero_surfaces``.
+        x: Corner x of every vortex panel: one row per strip edge, one column per
+            chordwise panel edge.
+        y: Corner y, same layout.
+        z: Corner z, same layout.
+        delta_cp: Pressure difference across each panel, positive where it pushes the panel
+            up, or toward starboard on a vertical panel: one row per strip, one column per
+            chordwise panel.
+        strip_offset: Distance of each strip's center from the x axis.
+        strip_chord: Chord of each strip.
+        strip_cl: Lift coefficient of each strip on its own area.
+    """
+
+    name: str
+    component: str
+    x: tuple[tuple[Meters, ...], ...]
+    y: tuple[tuple[Meters, ...], ...]
+    z: tuple[tuple[Meters, ...], ...]
+    delta_cp: tuple[tuple[Dimensionless, ...], ...]
+    strip_offset: tuple[Meters, ...]
+    strip_chord: tuple[Meters, ...]
+    strip_cl: tuple[Dimensionless, ...]
+
+
+@dataclass(frozen=True)
+class AvlResults(BaseAnalysisResults):
+    """AVL vortex-lattice aerodynamics of a vehicle at one Mach number.
+
+    Derivatives are in stability axes at the design angle of attack; rate derivatives
+    are per radian of the nondimensional rates p b/2V, q c/2V and r b/2V.
+
+    Attributes:
+        mach: Mach number of the Prandtl-Glauert correction.
+        alpha_design: Angle of attack of the derivatives and the loading.
+        ref_area: Force reference area.
+        ref_length: Reference chord and span of the moment coefficients.
+        moment_origin_x: Moment reference point from the nose tip.
+        cl_alpha: Lift slope.
+        cm_alpha: Pitching moment slope.
+        neutral_point: Neutral point from the nose tip.
+        static_margin: Neutral point behind the moment reference point, over the
+            reference length: calibers with the body diameter as reference.
+        cy_beta: Side force per sideslip.
+        roll_beta: Rolling moment per sideslip.
+        yaw_beta: Yawing moment per sideslip.
+        pitch_damping: Pitching moment per pitch rate.
+        roll_damping: Rolling moment per roll rate.
+        yaw_damping: Yawing moment per yaw rate.
+        cl_design: Lift coefficient at the design angle.
+        cd_induced_design: Induced drag coefficient at the design angle.
+        cm_design: Pitching moment coefficient at the design angle.
+        alpha_trim: Angle of attack where the pitching moment changes sign in the sweep,
+            or None if it does not.
+        n_vortices: Horseshoe vortices of the lattice.
+        n_surfaces: AVL surfaces, mirrored halves included.
+        body: Body component in the model, or None if it was left out.
+        sweep: Coefficients at every angle of attack.
+        controls: Derivatives of every control variable.
+        lattice: Lattice of every surface.
+        body_profile: (x, radius) of the AVL body from the nose tip to the base.
+        deck_file: Name of the AVL geometry deck.
+        assumptions: Conditions that limit how far the results can be trusted.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("static_margin", "neutral_point", "cl_alpha")
+
+    mach: Dimensionless
+    alpha_design: Degrees
+    ref_area: SquareMeters
+    ref_length: Meters
+    moment_origin_x: Meters
+    cl_alpha: PerRadian
+    cm_alpha: PerRadian
+    neutral_point: Meters
+    static_margin: Calibers
+    cy_beta: PerRadian
+    roll_beta: PerRadian
+    yaw_beta: PerRadian
+    pitch_damping: PerRadian
+    roll_damping: PerRadian
+    yaw_damping: PerRadian
+    cl_design: Dimensionless
+    cd_induced_design: Dimensionless
+    cm_design: Dimensionless
+    alpha_trim: Degrees | None
+    n_vortices: int
+    n_surfaces: int
+    body: str | None
+    sweep: tuple[AvlSweepPoint, ...]
+    controls: tuple[AvlControlDerivatives, ...]
+    lattice: tuple[AvlLatticeSurface, ...]
+    body_profile: tuple[tuple[Meters, Meters], ...]
+    deck_file: str
     assumptions: tuple[str, ...]

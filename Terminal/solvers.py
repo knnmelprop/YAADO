@@ -92,10 +92,13 @@ from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep impo
     DatcomStabilityAnalysis,
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
+    AvlResults,
     SU2ConfigResults,
     SU2EulerResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
+from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
@@ -1163,6 +1166,158 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="avl_vortex_lattice",
+        name="AVL Vortex Lattice",
+        discipline="AERODYNAMICS",
+        fidelity=AVLAnalysis.fidelity,
+        solver_cls=AVLAnalysis,
+        description=(
+            "Builds an AVL model of the body, fins and placed wings and solves it with the "
+            "vortex-lattice method (OptVL) over a sweep of angles of attack. Gives lift and "
+            "moment slopes, the neutral point and static margin, damping and control "
+            "derivatives, and pictures of the lattice and its loading. Subsonic: Mach below 0.6."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root "
+            "and chord_tip; wings need root_le_from_nose to be modeled."
+        ),
+        headline_outputs=(
+            ("static_margin", "cal", "Static Margin"),
+            ("neutral_point", "m", "Neutral Point from Nose"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("cl_alpha", "1/rad", "Lift Slope CLα"),
+            ("cm_alpha", "1/rad", "Pitching Moment Slope Cmα"),
+            ("yaw_beta", "1/rad", "Yaw Stiffness Cnβ"),
+            ("pitch_damping", "1/rad", "Pitch Damping Cmq"),
+            ("roll_damping", "1/rad", "Roll Damping Clp"),
+            ("cl_design", "-", "CL at the Design Angle"),
+            ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
+            ("alpha_trim", "deg", "Trim Angle"),
+            ("n_vortices", "-", "Vortices"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach",
+                label="Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_MACH,
+                description="Freestream Mach number for the Prandtl-Glauert correction, below 0.6",
+                min_value=0.0,
+                max_value=AVLAnalysis.MAX_MACH - 1e-6,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=AVLAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated angles of the sweep",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="alpha_design_deg",
+                label="Design Angle",
+                symbol="α_d",
+                unit="deg",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_ALPHA_DESIGN_DEG,
+                description="Angle of the derivatives and the loading picture",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="include_body",
+                label="Model the Body",
+                symbol="body",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Slender-body source line for nose lift and the body's moment",
+            ),
+            SolverParam(
+                name="carry_through",
+                label="Fins through the Body",
+                symbol="carry",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Fins continue inside the body to the axis, for the lift it carries",
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="chordwise_vortices",
+                label="Chordwise Vortices",
+                symbol="N_c",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_CHORDWISE_VORTICES,
+                description="Vortices along the chord of every surface",
+                min_value=1,
+                max_value=AVLAnalysis.MAX_CHORDWISE_VORTICES,
+            ),
+            SolverParam(
+                name="spanwise_vortices",
+                label="Spanwise Vortices",
+                symbol="N_s",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_SPANWISE_VORTICES,
+                description="Vortices along the longest fin or wing half; shorter ones get fewer",
+                min_value=4,
+                max_value=AVLAnalysis.MAX_SPANWISE_VORTICES,
+            ),
+            SolverParam(
+                name="ref_area",
+                label="Reference Area",
+                symbol="S_ref",
+                unit="m^2",
+                param_type=float,
+                default=None,
+                description="Blank uses the body's frontal area",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="ref_length",
+                label="Reference Length",
+                symbol="c_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Chord and span of the moments; blank uses the body diameter (calibers)",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip, e.g. the CG. Blank uses mass_properties",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+            _body_param("Body to model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="su2_euler_decks",
         name="SU2 Euler Config Decks",
         discipline="AERODYNAMICS",
@@ -1958,6 +2113,20 @@ def check_solver_compatibility(
             return True, "Ready; no STEP file found, so put one in Hangar/geometry"
         return True, f"Ready ({n_files} STEP file{'s' if n_files > 1 else ''})"
 
+    if descriptor.solver_id == "avl_vortex_lattice":
+        problem = avl_runner.avl_problem()
+        if problem is not None:
+            return False, problem
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        modeled = sorted({panel.surface for panel in shape.panels})
+        if not modeled:
+            return False, "AVL needs at least one fin set or a wing with root_le_from_nose"
+        listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
+        return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
+
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
         if not surfaces:
@@ -2097,6 +2266,13 @@ def _save_run_artifacts(
         _save_extended_artifacts(logger, results, run_sweep)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, AvlResults):
+        logger.save_figure(avl_runner.plot_model(results), "avl_model.png", show=False)
+        logger.save_figure(avl_runner.plot_loading(results), "loading.png", show=False)
+        logger.save_figure(avl_runner.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_artifact("sweep.csv", avl_runner.format_sweep_csv(results))
+        if results.controls:
+            logger.save_artifact("controls.csv", avl_runner.format_controls_csv(results))
     elif isinstance(results, SU2EulerResults):
         logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
         logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
@@ -2127,6 +2303,14 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             warnings.append(
                 f"No tail fin span up to {BarrowmanExtendedAnalysis.SPAN_SEARCH_MAX_FACTOR:g}x "
                 "today's reaches the required margin."
+            )
+        return tuple(warnings)
+    if isinstance(results, AvlResults):
+        warnings = list(results.assumptions)
+        if results.static_margin < 0.0:
+            warnings.append(
+                f"Statically unstable at Mach {results.mach:g}: the neutral point is ahead of "
+                "the moment reference."
             )
         return tuple(warnings)
     if isinstance(
