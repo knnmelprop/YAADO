@@ -35,6 +35,7 @@ ANALYSIS_DISPLAY_NAMES: dict[str, str] = {
     "su2_euler": "SU2 Euler Flow",
     "gmsh_euler_mesh": "Gmsh Euler Mesh",
     "gmsh_step_slicer": "STEP Cross-Section Slicer",
+    "openvsp_model": "OpenVSP Model",
     "aero_polar": "Aero Polars",
     "mass_estimation": "Mass & Inertia",
 }

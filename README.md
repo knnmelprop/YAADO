@@ -27,6 +27,7 @@ Some solvers start programs that you install on their own. Install only those yo
 * [Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh): the STEP slicer and the Euler mesher (one system library on Linux).
 * [SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2): the SU2 Euler flow.
 * [XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil): the XFOIL section polar.
+* [OpenVSP](YAADO_Core/modules/airframe/generator_methods/README.md#installing-openvsp): building the OpenVSP model (without it, the OpenVSP Model writes only its script).
 
 ### 2. Workspace Layout
 To make everything work, you only need to interact with two main directories:
@@ -52,11 +53,12 @@ See [`Terminal/GUIDE.md`](Terminal/GUIDE.md#bare-mode--b) for all bare-mode opti
 This framework builds upon and interfaces with several major open-source aerospace tools. These are included as submodules in `external/`:
 * **[SUAVE](http://suave.stanford.edu/)**: Core multi-fidelity computational physics engine.
 * **[pyCycle](https://github.com/OpenMDAO/pyCycle)**: 1-D thermodynamic engine cycle analysis.
-* **[OpenVSP](https://openvsp.org/)**: Parametric aircraft geometry tool.
+* **[OpenVSP](https://openvsp.org/)**: Parametric aircraft geometry tool. The OpenVSP Model runs an installed OpenVSP (see [Installing OpenVSP](YAADO_Core/modules/airframe/generator_methods/README.md#installing-openvsp)).
 
 These are installed on their own and run as separate programs:
 * **[SU2](https://github.com/su2code/SU2)**: High-fidelity Computational Fluid Dynamics (CFD) simulation suite (see [Installing SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)).
 * **[Gmsh](https://gmsh.info/)**: Geometry kernel and mesh generator, installed by `uv sync` (see [Installing Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh)).
 * **[XFOIL](https://web.mit.edu/drela/Public/web/xfoil/)**: Viscous airfoil analysis (see [Installing XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
+* **[AVL](https://web.mit.edu/drela/Public/web/avl/)**: Vortex-lattice aerodynamics, through the [OptVL](https://github.com/joanibal/optvl) package that `uv sync` installs (see [Installing AVL](YAADO_Core/modules/wind_tunnel/methods/avl/README.md#installing-avl)).
 
 Each tool remains unmodified in its respective folder and is governed by its own open-source license.

@@ -18,6 +18,7 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 | **Wind Tunnel** | `SU2ConfigGeneration` | [`wind_tunnel/methods/su2/su2_config_template.py`](wind_tunnel/methods/su2/su2_config_template.py) | L2 | SU2 Euler configuration decks for a Mach and angle-of-attack grid (decks only, for running SU2 elsewhere) |
 | **Airframe** | `GmshMeshAnalysis` | [`airframe/mesher_methods/gmsh_euler.py`](airframe/mesher_methods/gmsh_euler.py) | L2 | Tetrahedral Euler mesh in SU2 format, and a STEP file, built from the vehicle components |
 | **Airframe** | `GmshSliceAnalysis` | [`airframe/slicer_methods/gmsh.py`](airframe/slicer_methods/gmsh.py) | L0 | Cross-section areas and radii of a STEP model along the vehicle axis, compared with the vehicle |
+| **Airframe** | `OpenVSPExporter` | [`airframe/generator_methods/openvsp.py`](airframe/generator_methods/openvsp.py) | L1 | OpenVSP model of the body, fins and wings from the mesher's shape: writes the script, and with OpenVSP installed builds the `.vsp3`, checks its volume and draws it |
 | **Stability & Control** | `BarrowmanStabilityAnalysis` | [`stability_control/methods/barrowman/barrowman_stability.py`](stability_control/methods/barrowman/barrowman_stability.py) | L0 | Barrowman CP and static margin of a slender rocket with any number of fin sets |
 | **Stability & Control** | `BarrowmanExtendedAnalysis` | [`stability_control/methods/barrowman/barrowman_extended.py`](stability_control/methods/barrowman/barrowman_extended.py) | L0 | Barrowman with Galejs body lift at an angle of attack, and tail-fin span sizing |
 | **Stability & Control** | `DatcomStabilityAnalysis` | [`stability_control/methods/datcom/datcom_class_sweep.py`](stability_control/methods/datcom/datcom_class_sweep.py) | L1 | In-house DATCOM-class supersonic build-up of normal force and CP (not a wrapper around USAF Digital DATCOM) |
@@ -27,7 +28,6 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 
 | Submodule | Method / Tool | File | Fidelity | Description |
 | :--- | :--- | :--- | :---: | :--- |
-| **Airframe** | `OpenVSPExporter` | [`airframe/generator_methods/openvsp.py`](airframe/generator_methods/openvsp.py) | L1 | OpenVSP geometry generation |
 
 ## Rules for Repair
 

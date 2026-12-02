@@ -26,7 +26,13 @@ from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.constants import LHV_KEROSENE
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
-from YAADO_Core.modules.airframe.containers import GmshMeshResults, GmshSliceResults
+from YAADO_Core.modules.airframe.containers import (
+    GmshMeshResults,
+    GmshSliceResults,
+    OpenVSPExportResults,
+)
+from YAADO_Core.modules.airframe.generator_methods import openvsp
+from YAADO_Core.modules.airframe.generator_methods.openvsp import OpenVSPExporter
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import GmshMeshAnalysis
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
@@ -1737,6 +1743,80 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="openvsp_model",
+        name="OpenVSP Model",
+        discipline="AIRFRAME",
+        fidelity=OpenVSPExporter.fidelity,
+        solver_cls=OpenVSPExporter,
+        description=(
+            "Writes an OpenVSP script of the body, fins and placed wings, from the same shape as "
+            "the Gmsh mesher. With OpenVSP installed it builds the model (.vsp3), checks its "
+            "volume against YAADO's shape and draws it. Open the .vsp3 in OpenVSP to edit the "
+            "vehicle or analyse it there."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root and "
+            "chord_tip; wings need root_le_from_nose. OpenVSP's vspscript on PATH builds the "
+            "model; without it only the script is written."
+        ),
+        headline_outputs=(
+            ("n_geoms", "-", "OpenVSP Geoms"),
+            ("volume", "m^3", "Volume in OpenVSP"),
+            ("expected_volume", "m^3", "Volume of YAADO's Shape"),
+            ("volume_error", "-", "Volume Difference"),
+            ("wetted_area", "m^2", "Wetted Area"),
+            ("openvsp_version", "-", "OpenVSP Version"),
+            ("model_file", "-", "Model File"),
+            ("script_file", "-", "Script File"),
+        ),
+        parameters=(
+            SolverParam(
+                name="build_model",
+                label="Build the Model",
+                symbol="build",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Run OpenVSP to build the .vsp3, if it is installed",
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces of the model. Blank takes every placed one",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=OpenVSPExporter.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            _body_param("Body of the model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="barrowman_stability",
         name="Barrowman Static Stability",
         discipline="STABILITY & CONTROL",
@@ -2104,6 +2184,17 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join([shape.body.name, *meshed])})"
         return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 
+    if descriptor.solver_id == "openvsp_model":
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        parts = ", ".join([shape.body.name, *sorted({panel.surface for panel in shape.panels})])
+        vsp_version, vsp_problem = openvsp.openvsp_status()
+        if vsp_problem is not None:
+            return True, f"Ready ({parts}), script only: {vsp_problem}"
+        return True, f"Ready ({parts}; OpenVSP {vsp_version})"
+
     if descriptor.solver_id == "gmsh_step_slicer":
         problem = gmsh_problem()
         if problem is not None:
@@ -2277,6 +2368,11 @@ def _save_run_artifacts(
         logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
         logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
         logger.save_artifact("coefficients.csv", su2_euler.format_points_csv(results))
+    elif isinstance(results, OpenVSPExportResults) and results.stl_file is not None:
+        stl = (logger.artifacts_dir / results.stl_file).read_text(encoding="utf-8")
+        logger.save_figure(
+            openvsp.plot_model(openvsp.read_stl(stl), results), "openvsp_model.png", show=False
+        )
     elif isinstance(results, GmshSliceResults):
         logger.save_figure(gmsh_slicer.plot_sections(results), "sections.png", show=False)
         logger.save_artifact("sections.csv", gmsh_slicer.format_sections_csv(results))
@@ -2315,7 +2411,14 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
         return tuple(warnings)
     if isinstance(
         results,
-        (XfoilPolarResults, SU2ConfigResults, SU2EulerResults, GmshSliceResults, GmshMeshResults),
+        (
+            XfoilPolarResults,
+            SU2ConfigResults,
+            SU2EulerResults,
+            GmshSliceResults,
+            GmshMeshResults,
+            OpenVSPExportResults,
+        ),
     ):
         return results.assumptions
     if isinstance(results, AckeretFinResults):

@@ -180,6 +180,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "su2_euler",
         "gmsh_euler_mesh",
         "gmsh_step_slicer",
+        "openvsp_model",
         "barrowman_stability",
         "barrowman_extended",
         "datcom_class_stability",
@@ -1073,6 +1074,44 @@ def test_avl_run_through_the_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert len(runs) == 1
         assert (runs[0] / "figures" / "avl_model.png").is_file()
         assert (runs[0] / "artifacts" / "AGM-84_HARPOON.avl").is_file()
+
+    asyncio.run(_test())
+
+
+def test_openvsp_run_through_the_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build the OpenVSP model from its tile and find the model and its picture."""
+    import asyncio
+
+    from YAADO_Core.modules.airframe.generator_methods.openvsp import openvsp_status
+
+    if openvsp_status()[1] is not None:
+        pytest.skip("OpenVSP is not available")
+    monkeypatch.chdir(tmp_path)
+
+    async def _test() -> None:
+        app = YaadoApp()
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.press("f")
+            await pilot.pause(0.2)
+            fd = app.query_one(FlightDeckView)
+            fd.set_active_vehicle(BaseVehicleConfig.from_toml(ALVRJ_TOML), ALVRJ_TOML)
+            await pilot.pause(0.2)
+
+            tile = fd.query_one("#tile-solver-openvsp_model", SolverTile)
+            tile.scroll_visible(animate=False)
+            await pilot.pause(0.1)
+            await pilot.click(tile)
+            await pilot.pause(0.3)
+            await pilot.press("r")
+            await _wait_for_run(pilot, fd)
+            content = str(fd.query_one("#flightdeck-results-content", Static).render())
+            assert "Volume Difference" in content
+            assert "ALVRJ.vsp3" in content
+
+        runs = list(Path("FlightLogs", "ALVRJ").glob("openvsp_model_*"))
+        assert len(runs) == 1
+        assert (runs[0] / "artifacts" / "ALVRJ.vsp3").is_file()
+        assert (runs[0] / "figures" / "openvsp_model.png").is_file()
 
     asyncio.run(_test())
 
