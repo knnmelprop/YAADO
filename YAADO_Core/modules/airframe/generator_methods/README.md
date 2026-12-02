@@ -141,4 +141,5 @@ uv run python -c "from YAADO_Core.modules.airframe.generator_methods.openvsp imp
 |---|---|
 | `'vspscript' is not on PATH` | Do step 1, then close and reopen the terminal. `which vspscript` must name it. |
 | `error while loading shared libraries: libcminpack.so.1` | Install `libcminpack1` with apt, or follow the steps without sudo above. |
+| `desktop-file-install: command not found` while installing the package | Run `sudo apt install desktop-file-utils`, then `sudo dpkg --configure openvsp`. |
 | `OpenVSP at ... exits with status ...` | Run `vspscript -help` yourself to see OpenVSP's own message. |

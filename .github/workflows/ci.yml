@@ -44,11 +44,12 @@ jobs:
 
       - name: Install OpenVSP 3.57.1
         run: |
-          # The archived package for the runner's Ubuntu release; apt also installs its libraries.
-          release=$(lsb_release -rs)
+          # The archived Ubuntu 26.04 package; apt also installs its libraries. Its install
+          # script calls desktop-file-install, which the runner image lacks.
           curl -sSL -o "$RUNNER_TEMP/openvsp.deb" \
-            "https://openvsp.org/download.php?file=zips/old/linux/OpenVSP-3.57.1-Ubuntu-${release}_amd64.deb"
-          sha256sum "$RUNNER_TEMP/openvsp.deb"
+            "https://openvsp.org/download.php?file=zips/old/linux/OpenVSP-3.57.1-Ubuntu-26.04_amd64.deb"
+          echo "201f940f3baaadeea3de832c20b10a440be2608ee79218676c97d0996b7383a7  $RUNNER_TEMP/openvsp.deb" | sha256sum -c -
+          sudo apt-get install -y desktop-file-utils
           sudo apt-get install -y "$RUNNER_TEMP/openvsp.deb"
 
       - name: Install core runtime deps
