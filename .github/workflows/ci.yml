@@ -55,9 +55,6 @@ jobs:
       - name: Install core runtime deps
         run: uv sync
 
-      - name: Bootstrap submodules and install SUAVE
-        run: ./external/bootstrap_submodules.sh
-
       - name: Check that Gmsh, SU2, XFOIL and OpenVSP load, so that their tests run
         run: |
           uv run python -c "

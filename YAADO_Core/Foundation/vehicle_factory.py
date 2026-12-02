@@ -1,7 +1,8 @@
 """Factory translating YAADO vehicle configs into SUAVE vehicles.
 
-SUAVE lives in ``external/suave`` (git submodule, pinned tag 2.5.2) and is
-used as the vehicle representation for multi-disciplinary analyses.
+SUAVE is not installed with YAADO now: its submodule is commented out in ``.gitmodules``,
+which says how to bring it back. The factory imports SUAVE when it builds a vehicle, so the
+rest of the Foundation package works without it.
 
 The factory works on the generic :class:`~YAADO_Core.Foundation.vehicle_base.BaseVehicleConfig`
 composition: each ``propulsion``, ``aero_surfaces``, and ``bodies`` component
@@ -11,14 +12,11 @@ dispatch (``component.type``) and appended to the SUAVE vehicle.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any, ClassVar
-
-import YAADO_Core.modules.suave_compat  # noqa: F401  # apply modern-Python shims before importing SUAVE
-
-# isort: split
-import SUAVE
 
 from YAADO_Core.ComponentStore import (
     AnyAeroComponent,
@@ -26,6 +24,25 @@ from YAADO_Core.ComponentStore import (
     AnyPropulsionComponent,
 )
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+
+
+@functools.cache
+def _suave() -> ModuleType:
+    """The SUAVE package, imported on first use after the modern-Python shims.
+
+    Raises:
+        ImportError: If SUAVE is not installed.
+    """
+    import YAADO_Core.modules.suave_compat  # noqa: F401  # shims must come before SUAVE
+
+    try:
+        import SUAVE
+    except ImportError as exc:
+        raise ImportError(
+            "VehicleFactory needs SUAVE, which YAADO does not install now; the note at the "
+            "top of .gitmodules says how to bring it back"
+        ) from exc
+    return SUAVE
 
 
 class VehicleFactory:
@@ -50,7 +67,7 @@ class VehicleFactory:
         Raises:
             TypeError: If a component's type has no known SUAVE translation.
         """
-        suave_vehicle = SUAVE.Vehicle()
+        suave_vehicle = _suave().Vehicle()
         suave_vehicle.tag = vehicle.name
 
         for prop_name, prop_comp in vehicle.propulsion.items():
@@ -133,7 +150,7 @@ class VehicleFactory:
         return self._BODY_DISPATCH[component.type](self, component, tag)
 
     def _translate_turbojet(self, component: Any, tag: str) -> Any:
-        network = SUAVE.Components.Energy.Networks.Turbojet_Super()
+        network = _suave().Components.Energy.Networks.Turbojet_Super()
         network.tag = tag
         network.thrust_N = component.thrust
         network.sfc_kg_per_Ns = component.sfc
@@ -143,7 +160,7 @@ class VehicleFactory:
         return network
 
     def _translate_ramjet(self, component: Any, tag: str) -> Any:
-        network = SUAVE.Components.Energy.Networks.Ramjet()
+        network = _suave().Components.Energy.Networks.Ramjet()
         network.tag = tag
         network.design_mach = component.design_mach
         network.combustor_temp_K = component.combustor_temp
@@ -153,7 +170,7 @@ class VehicleFactory:
         return network
 
     def _translate_solid_motor(self, component: Any, tag: str) -> Any:
-        network = SUAVE.Components.Energy.Networks.Network()
+        network = _suave().Components.Energy.Networks.Network()
         network.tag = tag
         network.thrust_N = component.thrust_mean
         network.thrust_mean_N = component.thrust_mean
@@ -167,7 +184,7 @@ class VehicleFactory:
         return network
 
     def _translate_wing(self, component: Any, tag: str) -> Any:
-        wing = SUAVE.Components.Wings.Wing()
+        wing = _suave().Components.Wings.Wing()
         wing.tag = tag
         wing.aspect_ratio = component.aspect_ratio
         wing.sweeps.quarter_chord = math.radians(component.sweep)
@@ -179,7 +196,7 @@ class VehicleFactory:
         return wing
 
     def _translate_fins(self, component: Any, tag: str) -> Any:
-        wing = SUAVE.Components.Wings.Wing()
+        wing = _suave().Components.Wings.Wing()
         wing.tag = tag
         wing.spans.projected = component.span
         wing.sweeps.leading_edge = math.radians(component.sweep)
@@ -193,7 +210,7 @@ class VehicleFactory:
         return wing
 
     def _translate_axisymmetric_body(self, component: Any, tag: str) -> Any:
-        fuselage = SUAVE.Components.Fuselages.Fuselage()
+        fuselage = _suave().Components.Fuselages.Fuselage()
         fuselage.tag = tag
         fuselage.lengths.total = component.length
         if component.nose_length is not None:
