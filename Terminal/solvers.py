@@ -66,6 +66,11 @@ from YAADO_Core.modules.powerplant.inlet_methods.taylor_maccoll import (
     ConicalInletAnalysis,
 )
 from YAADO_Core.modules.powerplant.inlet_methods.wedge import MultiShockInletAnalysis
+from YAADO_Core.modules.powerplant.motor_methods.bates import (
+    BatesGrainAnalysis,
+    BatesGrainResults,
+    plot_burn_profile,
+)
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
     BarrowmanExtendedResults,
@@ -1982,6 +1987,173 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ),
         ),
     ),
+    SolverDescriptor(
+        solver_id="bates_grain",
+        name="BATES Grain Ballistics",
+        discipline="PROPULSION",
+        fidelity=BatesGrainAnalysis.fidelity,
+        solver_cls=BatesGrainAnalysis,
+        description=(
+            "Analytical internal ballistics of a BATES solid grain: chamber pressure, thrust and "
+            "propellant mass over the burn. The motor comes from the options below, not from the "
+            "vehicle file; the defaults are a small motor to start from."
+        ),
+        required_components_desc="Any vehicle; the grain, propellant and nozzle are set below.",
+        headline_outputs=(
+            ("burn_time", "s", "Burn Time"),
+            ("peak_thrust", "N", "Peak Thrust"),
+            ("average_thrust", "N", "Average Thrust"),
+            ("total_impulse", "N*s", "Total Impulse"),
+            ("specific_impulse", "s", "Specific Impulse"),
+            ("peak_chamber_pressure", "Pa", "Peak Chamber Pressure"),
+            ("propellant_mass", "kg", "Propellant Mass"),
+        ),
+        parameters=(
+            SolverParam(
+                name="outer_diameter_m",
+                label="Grain Outer Diameter",
+                symbol="D_o",
+                unit="m",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_OUTER_DIAMETER_M,
+                description="Outer diameter of the grain",
+                min_value=0.001,
+            ),
+            SolverParam(
+                name="core_diameter_m",
+                label="Core Diameter",
+                symbol="D_i",
+                unit="m",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_CORE_DIAMETER_M,
+                description="Initial core diameter, smaller than the outer one",
+                min_value=0.001,
+            ),
+            SolverParam(
+                name="segment_length_m",
+                label="Segment Length",
+                symbol="L",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Length of one segment. Blank takes the length that burns neutrally",
+                min_value=0.001,
+                placeholder="neutral",
+            ),
+            SolverParam(
+                name="n_segments",
+                label="Segments",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=BatesGrainAnalysis.DEFAULT_N_SEGMENTS,
+                description="Number of segments",
+                min_value=1,
+            ),
+            SolverParam(
+                name="burn_rate_ref_ms",
+                label="Burn Rate",
+                symbol="r_ref",
+                unit="m/s",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_BURN_RATE_REF_MS,
+                description="Burn rate at the reference pressure",
+                min_value=1e-06,
+            ),
+            SolverParam(
+                name="burn_rate_ref_pressure_pa",
+                label="Burn Rate Pressure",
+                symbol="P_ref",
+                unit="Pa",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_BURN_RATE_REF_PRESSURE_PA,
+                description="Pressure at which the burn rate is given",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="burn_rate_exponent",
+                label="Burn Rate Exponent",
+                symbol="n",
+                unit="-",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_BURN_RATE_EXPONENT,
+                description="Pressure exponent of the burn rate, from 0 up to 1",
+                min_value=0.0,
+                max_value=0.99,
+            ),
+            SolverParam(
+                name="propellant_density",
+                label="Propellant Density",
+                symbol="ρ",
+                unit="kg/m^3",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_PROPELLANT_DENSITY,
+                description="Density of the propellant",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="characteristic_velocity",
+                label="Characteristic Velocity",
+                symbol="c*",
+                unit="m/s",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_CHARACTERISTIC_VELOCITY,
+                description="Characteristic velocity of the propellant",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="throat_diameter_m",
+                label="Throat Diameter",
+                symbol="D_t",
+                unit="m",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_THROAT_DIAMETER_M,
+                description="Nozzle throat diameter",
+                min_value=0.001,
+            ),
+            SolverParam(
+                name="nozzle_area_ratio",
+                label="Nozzle Area Ratio",
+                symbol="ε",
+                unit="-",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_AREA_RATIO,
+                description="Exit to throat area ratio",
+                min_value=1.01,
+            ),
+            SolverParam(
+                name="nozzle_half_angle_deg",
+                label="Nozzle Half-Angle",
+                symbol="α",
+                unit="deg",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_HALF_ANGLE_DEG,
+                description="Half-angle of the conical divergent section",
+                min_value=0.0,
+                max_value=45.0,
+            ),
+            SolverParam(
+                name="gamma",
+                label="Gamma",
+                symbol="γ",
+                unit="-",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_GAMMA,
+                description="Ratio of specific heats of the exhaust",
+                min_value=1.01,
+            ),
+            SolverParam(
+                name="ambient_pressure_pa",
+                label="Ambient Pressure",
+                symbol="p_a",
+                unit="Pa",
+                param_type=float,
+                default=BatesGrainAnalysis.DEFAULT_AMBIENT_PRESSURE_PA,
+                description="Ambient pressure over the burn",
+                min_value=0.0,
+            ),
+        ),
+    ),
 )
 
 
@@ -2152,6 +2324,9 @@ def check_solver_compatibility(
         fin_names = ", ".join(f.name for f in geometry.fin_sets)
         return True, f"Ready ({fin_names}, CG {geometry.cg_from_nose:.2f} m)"
 
+    if descriptor.solver_id == "bates_grain":
+        return True, "Ready; the grain comes from the options below, not from the vehicle"
+
     return False, "Unknown solver compatibility rule"
 
 
@@ -2246,6 +2421,9 @@ def _save_run_artifacts(
     """Save the figures, CSVs and sweeps of one solver's results."""
     if isinstance(results, PointMassBoostResults):
         _save_point_mass_artifacts(logger, vehicle, results, exec_params, run_sweep)
+    elif isinstance(results, BatesGrainResults):
+        if results.profile is not None:
+            logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
     elif isinstance(results, HeiserPrattResults):
         _save_ramjet_artifacts(logger, results, run_sweep)
     elif isinstance(results, ConicalInletResults):
