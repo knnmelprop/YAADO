@@ -37,6 +37,7 @@ from YAADO_Core.modules.flight_dynamics.containers import (
     PointMassBoostResults,
 )
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
+    THRUST_DIRECTION_MODES,
     PointMass3DOFBoostAnalysis,
     format_sweep_csv,
     plot_boost_phase,
@@ -353,6 +354,28 @@ def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     return tuple(Choice(domain, labels[domain]) for domain in GmshMeshAnalysis.DOMAINS)
 
 
+# Wind, rail and thrust-direction options the launch angle sweep shares with the main run.
+_BOOST_ENVIRONMENT_PARAMS: tuple[str, ...] = (
+    "wind_speed_ms",
+    "wind_ref_height_m",
+    "wind_shear_exponent",
+    "rail_length_m",
+    "thrust_direction",
+    "pitch_over_time_s",
+    "burnout_elevation_deg",
+)
+
+
+def thrust_direction_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """Ways the thrust can point once the vehicle has left the launch rail."""
+    labels = {
+        "fixed": "fixed at the launch angle",
+        "gravity_turn": "along the velocity (gravity turn)",
+        "pitch_schedule": "pitch-over schedule",
+    }
+    return tuple(Choice(mode, labels[mode]) for mode in THRUST_DIRECTION_MODES)
+
+
 def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """CAD axes a vehicle can lie along."""
     return tuple(Choice(axis, f"{axis} axis") for axis in gmsh_slicer.AXES)
@@ -380,6 +403,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("range_at_burnout", "m", "Burnout Range"),
             ("final_x", "m", "Final Range"),
             ("flight_time", "s", "Flight Time"),
+            ("rail_departure_velocity", "m/s", "Rail Departure Speed"),
         ),
         parameters=(
             SolverParam(
@@ -431,6 +455,78 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=bool,
                 default=True,
                 description="Terminate integration at motor burnout",
+            ),
+            SolverParam(
+                name="wind_speed_ms",
+                label="Wind Speed",
+                symbol="v_w",
+                unit="m/s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+                description="Horizontal wind at the reference height; positive is a tailwind",
+            ),
+            SolverParam(
+                name="wind_ref_height_m",
+                label="Wind Reference Height",
+                symbol="h_w",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+                description="Height above ground at which the wind speed is given",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="wind_shear_exponent",
+                label="Wind Shear Exponent",
+                symbol="α_w",
+                unit="-",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+                description="Power-law exponent of the wind profile; 0 is a constant wind",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="rail_length_m",
+                label="Launch Rail Length",
+                symbol="L_rail",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+                description="Rail that holds the launch angle; 0 means no rail",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="thrust_direction",
+                label="Thrust Direction",
+                symbol="dir",
+                unit="",
+                param_type=str,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+                description="Where the thrust points after the rail",
+                choices=thrust_direction_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="pitch_over_time_s",
+                label="Pitch-Over Start",
+                symbol="t_po",
+                unit="s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+                description="Start of the pitch-over schedule, after ignition",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="burnout_elevation_deg",
+                label="Burnout Elevation",
+                symbol="γ_bo",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="Thrust elevation at burnout; needed for the pitch-over schedule",
+                min_value=0.0,
+                max_value=90.0,
+                placeholder="none",
             ),
         ),
     ),
@@ -2537,6 +2633,7 @@ def _save_point_mass_artifacts(
         body_name=exec_params.get("body_name"),
         stop_at_burnout=stop_at_burnout,
         t_max_s=exec_params.get("t_max_s", PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S),
+        **{key: exec_params[key] for key in _BOOST_ENVIRONMENT_PARAMS if key in exec_params},
     )
     sweep_fig = plot_launch_angle_sweep(sweep_results, ground_altitude_m=ground_alt)
     logger.save_figure(sweep_fig, "launch_angle_sweep.png", show=False)
