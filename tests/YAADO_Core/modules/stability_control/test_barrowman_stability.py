@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -268,7 +269,7 @@ def test_geometry_requires_a_cg() -> None:
 # --- Typed analysis (#80) ----------------------------------------------------------
 
 
-def _run(path: Path, **settings: float) -> BarrowmanStabilityResults:
+def _run(path: Path, **settings: Any) -> BarrowmanStabilityResults:
     analysis = BarrowmanStabilityAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(path), enable_logging=False, **settings)
     return analysis.execute()

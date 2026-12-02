@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -112,7 +113,7 @@ def test_build_up_uses_barrowman_nose() -> None:
     assert [f.name for f in fin_sets] == ["canards", "tail"]
 
 
-def _run(path: Path, **settings: float) -> AckeretFinResults:
+def _run(path: Path, **settings: Any) -> AckeretFinResults:
     analysis = AckeretFinAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(path), enable_logging=False, **settings)
     return analysis.execute()

@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -83,13 +85,13 @@ def test_ramjet_inconsistent_area_ratio_fails():
 )
 def test_ramjet_loss_fields_are_optional_fractions(field: str) -> None:
     """Loss fields default to None and accept only values in (0, 1]."""
-    base = {"design_mach": 2.5, "combustor_temp": 2000.0, "nozzle_area_ratio": 2.0}
+    base: dict[str, Any] = {"design_mach": 2.5, "combustor_temp": 2000.0, "nozzle_area_ratio": 2.0}
 
     assert getattr(RamjetEngine(**base), field) is None
-    assert getattr(RamjetEngine(**base, **{field: 1.0}), field) == 1.0
+    assert getattr(RamjetEngine(**{**base, field: 1.0}), field) == 1.0
     for invalid in (0.0, 1.1):
         with pytest.raises(ValueError):
-            RamjetEngine(**base, **{field: invalid})
+            RamjetEngine(**{**base, field: invalid})
 
 
 

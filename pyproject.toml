@@ -35,8 +35,13 @@ pythonpath = ["."]
 
 [tool.mypy]
 python_version = "3.11"
+files = ["YAADO_Core", "Terminal", "tests"]
 ignore_missing_imports = true
 explicit_package_bases = true
+
+[tool.ruff]
+# Checkouts of former submodules and agent worktrees are not YAADO's code.
+extend-exclude = ["external", ".claude"]
 
 [tool.ruff.lint.per-file-ignores]
 # Package directories follow the project's CamelCase layout (Terminal, YAADO_Core,

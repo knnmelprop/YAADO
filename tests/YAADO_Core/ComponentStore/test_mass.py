@@ -1,6 +1,8 @@
 import pytest
 from pydantic import ValidationError
+
 from YAADO_Core.ComponentStore.mass import MassProperties
+
 
 def test_mass_properties_valid():
     """Test standard mass properties parsing."""

@@ -4,6 +4,7 @@ import dataclasses
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -383,7 +384,7 @@ def test_disabled_logger_writes_nothing(
 # ---------------------------------------------------------------------------
 
 
-def _vehicle_with_losses(**losses: float) -> BaseVehicleConfig:
+def _vehicle_with_losses(**losses: Any) -> BaseVehicleConfig:
     """Build a vehicle whose ramjet carries the given loss fields."""
     engine = RamjetEngine(
         design_mach=2.5,

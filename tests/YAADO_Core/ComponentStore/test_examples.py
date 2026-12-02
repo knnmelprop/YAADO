@@ -6,6 +6,8 @@ and that nested subcomponents (mass, control surfaces) validate cleanly into the
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from pydantic import BaseModel
 
@@ -28,6 +30,7 @@ def test_component_store_registries_invariants() -> None:
     # 2. No duplicate components across categories
     assert len(set(ALL_COMPONENTS)) == len(ALL_COMPONENTS)
 
+
     # 3. Every registered component is a BaseModel with a discriminator 'type'
     for comp_cls in ALL_COMPONENTS:
         assert issubclass(comp_cls, BaseModel)
@@ -47,11 +50,11 @@ def test_all_fields_have_examples(comp_cls: type[BaseModel]) -> None:
 @pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface,))
 def test_schema_examples_produce_valid_instance(comp_cls: type[BaseModel]) -> None:
     """Instantiating a component with its schema examples must pass validation."""
-    kwargs = {
-        name: info.examples[0]
-        for name, info in comp_cls.model_fields.items()
-        if name != "type"
-    }
+    kwargs: dict[str, Any] = {}
+    for name, info in comp_cls.model_fields.items():
+        if name != "type":
+            assert info.examples is not None
+            kwargs[name] = info.examples[0]
     instance = comp_cls(**kwargs)
     assert isinstance(instance, comp_cls)
 
@@ -62,11 +65,11 @@ def test_nested_mass_properties_examples_are_typed() -> None:
     assert len(models_with_mass) > 0
 
     for comp_cls in models_with_mass:
-        kwargs = {
-            name: info.examples[0]
-            for name, info in comp_cls.model_fields.items()
-            if name != "type"
-        }
+        kwargs: dict[str, Any] = {}
+        for name, info in comp_cls.model_fields.items():
+            if name != "type":
+                assert info.examples is not None
+                kwargs[name] = info.examples[0]
         instance = comp_cls(**kwargs)
         mass_obj = getattr(instance, "mass")  # noqa: B009
         assert mass_obj is not None, f"{comp_cls.__name__}.mass should have a prefilled example"
@@ -81,12 +84,13 @@ def test_nested_control_surfaces_examples_are_typed() -> None:
     assert len(models_with_controls) > 0
 
     for comp_cls in models_with_controls:
-        kwargs = {
-            name: info.examples[0]
-            for name, info in comp_cls.model_fields.items()
-            if name != "type"
-        }
+        kwargs: dict[str, Any] = {}
+        for name, info in comp_cls.model_fields.items():
+            if name != "type":
+                assert info.examples is not None
+                kwargs[name] = info.examples[0]
         instance = comp_cls(**kwargs)
+        assert isinstance(instance, AERO_COMPONENTS)
         for cs in instance.control_surfaces:
             assert isinstance(cs, ControlSurface)
 

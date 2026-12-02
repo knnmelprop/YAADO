@@ -5,9 +5,11 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore.propulsion import RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.constants import R_AIR
@@ -134,7 +136,7 @@ def test_cycle_without_net_thrust_is_an_error() -> None:
         evaluate_cycle(_inputs(mach=5.0, tt4=1350.0, pi_d_max=0.9, pi_b=0.9))  # Tt0 = 1300 K
 
 
-def _run(**settings: float) -> RamjetCycleResults:
+def _run(**settings: Any) -> RamjetCycleResults:
     analysis = MattinglyCycleAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(ALVRJ_PATH), enable_logging=False, **settings)
     return analysis.execute()
@@ -155,7 +157,9 @@ def test_analysis_on_alvrj_matches_heiser_pratt_fuel_air_ratio() -> None:
 def test_analysis_reads_inlet_recovery_as_pi_d_at_design_mach() -> None:
     """inlet_recovery on the ramjet becomes pi_d at design_mach."""
     vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
-    vehicle.propulsion["sustainer"].inlet_recovery = 0.85
+    sustainer = vehicle.propulsion["sustainer"]
+    assert isinstance(sustainer, RamjetEngine)
+    sustainer.inlet_recovery = 0.85
     analysis = MattinglyCycleAnalysis()
     analysis.setup(vehicle, enable_logging=False)
     results = analysis.execute()

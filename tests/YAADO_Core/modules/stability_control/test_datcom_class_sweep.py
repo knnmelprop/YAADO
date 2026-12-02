@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -117,7 +118,7 @@ def test_narrow_nose_adds_a_shoulder() -> None:
     assert components[1].cn_alpha == pytest.approx(2.0 * (1.0 - 0.64))
 
 
-def _run(path: Path, **settings: float) -> DatcomStabilityResults:
+def _run(path: Path, **settings: Any) -> DatcomStabilityResults:
     analysis = DatcomStabilityAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(path), enable_logging=False, **settings)
     return analysis.execute()
