@@ -1,522 +1,680 @@
-"""OpenVSP AngelScript (``.vspscript``) export stub.
+"""OpenVSP model of a vehicle, built from its outer shape.
 
-**EXPORT STUB -- this module never invokes the ``vsp`` / ``vspscript``
-binary.** OpenVSP is not installed in this environment (see project rule
-"NIE uruchamiaj AVL/XFOIL/SU2 binariow" -- the same constraint applies
-here to OpenVSP). :class:`OpenVSPExporter` only *writes* an AngelScript
-text file that encodes the OpenVSP scripting API calls
-(``AddGeom("FUSELAGE")`` / ``AddGeom("WING")`` plus the associated
-``SetParmValUpdate`` calls) needed to reconstruct the current YAML
-geometry inside OpenVSP; a human (or a future CI job with OpenVSP
-installed) must actually run it with ``vsp -script <file>``.
+The model is written as an OpenVSP AngelScript (``.vspscript``). If OpenVSP's script
+runner ``vspscript`` is on PATH, the analysis runs it: OpenVSP builds the model, saves it
+as ``<vehicle>.vsp3``, measures it with CompGeom and exports its surface as STL. Without
+OpenVSP the script is the result; it builds the same model in OpenVSP with File > Run
+Script.
 
-Geometry source
-----------------
-All dimensions are read from the committed vehicle configuration
-(``Hangar/generic_vehicle/vehicle_config.yaml``) via
-:class:`~src.schemas.vehicle_schema.Any`
-(:meth:`~src.schemas.vehicle_schema.BaseVehicleConfig.from_yaml`), never
-hard-coded, so the generated script stays in sync with the vehicle
-definition:
-
-- ``body.total_length_m`` (4.35501 m) -- total rocket length used for the
-  fuselage geom.
-- ``body.diameter_m`` (0.200 m) -- cylindrical body diameter (drawing-verified
-  as of 2026-07-10; was 0.250 m, Fusion).
-- ``body.nose_length_m`` (0.293 m) and ``body.nose_diameter_m`` -- conical
-  nose section (a ``BodyConfig.nose_type == "conical"`` is required; other
-  nose types are rejected in :meth:`OpenVSPExporter.setup`, see
-  ``TODO_PHYSICAL_PARAM`` note below for ogive/hemispherical support).
-- ``fins.count`` (4), ``fins.span_m`` (0.550 m), ``fins.chord_root_m`` /
-  ``fins.chord_tip_m`` (0.1768 m, rectangular planform) and
-  ``fins.sweep_deg`` (29.98 deg) -- the 4-fin WING geom set.
-
-HUMAN_REVIEW (HR-1) -- fin span layout-inferred, not a labeled callout
-------------------------------------------------------------------------
-``fins.span_m = 0.550`` m is flagged for human CAD/drawing verification: it
-is this project's best-effort reading of the "CFD Simplified Single Rocket
-Model" drawing (Aleks Czernicki, DWG 10/07/2026)'s tail-area "550"
-dimension, inferred from layout position (near the tail fin, alongside a
-"127" value and the "29.98deg" sweep callout) rather than a clearly labeled
-dimension line -- see ``Hangar/generic_vehicle/vehicle_config.yaml``
-provenance comments and ``docs/decision-log.md``. A 2026-07-11 independent
-DATCOM/Ackeret stability rerun flagged the resulting semi-span/diameter
-ratio (2.75) as physically extreme, corroborating the concern. **This
-script encodes the current YAML value as-is and must be regenerated once
-the drawing dimension is confirmed against the source PDF.**
-
-AngelScript API reference (OpenVSP scripting):
-    OpenVSP API documentation, ``AddGeom``, ``SetParmValUpdate``,
-    ``SetParmVal`` (http://openvsp.org/api_docs/, "Custom Scripts"
-    section); Fuselage/Wing geom parameter naming per the OpenVSP
-    "Geometry -> Fuselage" and "Geometry -> Wing" GUI parameter groups.
+The geometry is the outer shape the Gmsh mesher and AVL use: the body as a fuselage of
+circular sections along its profile, each fin as a wing at its roll angle with its root
+just inside the body, and each placed wing as a mirrored wing. Sections are given as
+airfoil points. Lengths are in meters, in body axes from the nose tip: x aft, y to
+starboard, z up.
 """
 
 from __future__ import annotations
 
-import datetime
-import json
-import sys
+import csv
+import functools
+import io
+import itertools
+import math
+import re
+import shutil
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
-if __name__ in ("__main__",) and __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-
-from YAADO_Core.ComponentStore.aero_surfaces import Fins  # noqa: E402
-from YAADO_Core.ComponentStore.body import AxisymmetricBody  # noqa: E402
-from YAADO_Core.Foundation.analysis_base import (  # noqa: E402
-    BaseAnalysis,
-    BaseAnalysisResults,
-    FidelityLevel,
-)
+import numpy as np
 
 if TYPE_CHECKING:
-    from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
 
-#: Repository root, resolved from this file's location.
-REPO_ROOT: Path = Path(__file__).resolve().parents[4]
-
-#: Default vehicle config this generator reads geometry from.
-VEHICLE_CONFIG_PATH: Path = (
-    REPO_ROOT / "Hangar" / "generic_vehicle" / "vehicle_config.yaml"
+from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
+from YAADO_Core.Foundation.docs import readme_url
+from YAADO_Core.Foundation.processes import run_process
+from YAADO_Core.Foundation.solver_registry import DEFAULT_REGISTRY, SolverInfo
+from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.airframe.airfoil_sections import Point, Section
+from YAADO_Core.modules.airframe.containers import (
+    OpenVSPComponent,
+    OpenVSPExportResults,
+)
+from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
+    GmshMeshAnalysis,
+    parse_surfaces,
+    root_section,
+)
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyShape,
+    OuterShape,
+    outer_shape_from_vehicle,
 )
 
-#: Directory generated ``.vspscript`` + manifest artifacts are written into
-#: (repo-root ``runs/<tool>/`` convention, gitignored -- see
-#: ``analyses/aero/su2_config_template.py::RUNS_OUTPUT_DIR`` for the
-#: sibling convention this mirrors).
-RUNS_OUTPUT_DIR: Path = REPO_ROOT / "runs" / "openvsp"
-
-#: Filename of the generated AngelScript file.
-SCRIPT_FILENAME: str = "vehicle.vspscript"
-
-#: Filename of the companion JSON manifest.
-MANIFEST_FILENAME: str = "vehicle_manifest.json"
-
-#: HUMAN_REVIEW tag propagated into the manifest for the layout-inferred
-#: fin-span reading (HR-1).
-HR1_FIN_SPAN_NOTE: str = (
-    "HUMAN_REVIEW (HR-1): fins.span_m=0.550 is a layout-inferred drawing "
-    "reading, not a labeled dimension callout; regenerate this script "
-    "after the drawing dimension is confirmed."
+DEFAULT_REGISTRY.register(
+    SolverInfo(name="openvsp", executable="vspscript", description="OpenVSP script runner")
 )
 
-
-@dataclass
-class _VehicleGeometryAdapter:
-    """Adapts a generic ``BaseVehicleConfig`` to this exporter's body/fins pair.
-
-    :func:`build_vspscript` and :func:`build_manifest` were written against
-    a bespoke rocket schema exposing single ``body``/``fins`` attributes;
-    this adapter lets :meth:`OpenVSPExporter.setup` bind the generic,
-    dict-based :class:`~YAADO_Core.Foundation.vehicle_base.BaseVehicleConfig`
-    (``vehicle.bodies`` / ``vehicle.aero_surfaces``) without touching that
-    downstream rendering logic.
-
-    Attributes:
-        name: Vehicle name, forwarded from the source ``BaseVehicleConfig``.
-        body: The vehicle's axisymmetric body geometry.
-        fins: The vehicle's fin-set geometry.
-    """
-
-    name: str
-    body: AxisymmetricBody
-    fins: Fins
+#: Installation instructions on GitHub, given in every message about a missing OpenVSP.
+INSTALL_URL = readme_url(Path(__file__).parent, "Installing OpenVSP")
+MISSING_MESSAGE = (
+    "OpenVSP's script runner 'vspscript' is not on PATH, so only the script is written. "
+    f"Installing OpenVSP: {INSTALL_URL}"
+)
+#: Body sections along the nose, clustered at its tip and base.
+NOSE_STATIONS = 16
+#: Points along each straight side of a section such as a double wedge.
+STRAIGHT_POINTS = 10
+#: Circumferential points of the body's tessellation.
+BODY_TESSELLATION = 49
+_VERSION_PATTERN = re.compile(r"Vehicle Sketch Pad\s+(\S+)")
+#: Console lines of OpenVSP that mean the script did not build the model it describes.
+_ERROR_PATTERN = re.compile(r"Error Code:|YAADO_ERROR|: ERR\s*:")
+_LOG_LINES = 8
+#: Step that keeps a nose base narrower than the body as a flat ring [body lengths].
+_STEP = 1e-5
 
 
-def load_rocket_config(path: Path | str = VEHICLE_CONFIG_PATH) -> Any:
-    """Load and validate the ramjet-rocket vehicle configuration.
-
-    Args:
-        path: Path to a ``vehicle_config.yaml`` for Generic Vehicle.
-
-    Returns:
-        Validated :class:`Any`.
-
-    Raises:
-        TypeError: If the YAML at ``path`` is not a rocket config (e.g.
-            the generic_uav drone config was passed by mistake).
-    """
-    config = Any.from_yaml(path)
-    if not isinstance(config, Any):
-        raise TypeError(
-            f"{path} did not load as a Any (got {type(config).__name__}); "
-            "this generator is for Generic Vehicle (generic_vehicle) only"
-        )
-    return config
-
-
-def build_vspscript(config: Any) -> str:
-    """Render the OpenVSP AngelScript (``.vspscript``) text.
-
-    Emits ``AddGeom("FUSELAGE", ...)`` calls for a nose-cone + cylinder
-    body of revolution, and a single ``AddGeom("WING", ...)`` call
-    parameterised as a 4-panel symmetric fin set (rectangular planform),
-    with ``SetParmValUpdate`` calls carrying every geometric dimension
-    read from ``config``.
-
-    Reference: OpenVSP scripting API (AngelScript), ``AddGeom`` /
-    ``SetParmValUpdate`` (http://openvsp.org/api_docs/); Barrowman 1967
-    (nose-cone + cylindrical body-of-revolution idealisation used
-    elsewhere in this project for the same geometry, e.g.
-    ``analyses/aero/barrowman_extended.py``).
-
-    Args:
-        config: Validated two-stage rocket configuration (Generic Vehicle).
-
-    Returns:
-        AngelScript source text, ready to write to a ``.vspscript`` file
-        (never executed by this function).
-
-    Raises:
-        ValueError: If required geometry fields are missing/non-physical,
-            or ``body.nose_type`` is not ``"conical"`` (only the conical
-            nose case is implemented; see ``TODO_PHYSICAL_PARAM`` note
-            below for other nose shapes).
-    """
-    body = config.body
-    fins = config.fins
-
-    body_length_m = body.length
-    body_total_length_m = body.total_length or body_length_m
-    body_diameter_m = body.diameter
-    nose_length_m = body.nose_length or 0.0
-    nose_diameter_m = body.nose_diameter or body_diameter_m
-
-    fin_span_m = fins.span
-    fin_chord_root_m = fins.chord_root or fin_span_m
-    fin_chord_tip_m = fins.chord_tip or fin_chord_root_m
-    fin_sweep_deg = fins.sweep
-
-    if body_diameter_m <= 0.0:
-        raise ValueError("body.diameter must be > 0")
-    if fin_span_m <= 0.0:
-        raise ValueError("fins.span must be > 0")
-    if body.nose_type != "conical":
-        # TODO_PHYSICAL_PARAM [geometry_data]: ogive/hemispherical nose
-        # cross-section profiles are not yet encoded as AngelScript
-        # XSec calls; only the conical case (straight-line profile,
-        # nose_diameter_m at the base) is implemented.
-        raise ValueError(
-            f"nose_type={body.nose_type!r} not yet supported by the OpenVSP "
-            "exporter (only 'conical' is implemented)"
-        )
-
-    total_length_m = body_total_length_m
-    cylinder_length_m = body_length_m
-
-    fin_count = fins.count
-
-    lines: list[str] = [
-        f"// YAADO vehicle -- OpenVSP AngelScript export (vehicle={config.name!r})",
-        "// TO RUN: vsp -script " + SCRIPT_FILENAME,
-        "// EXPORT STUB: never executed by this repo's Python code.",
-        f"// {HR1_FIN_SPAN_NOTE}",
-        "//",
-        "// --- Geometry source: Hangar/generic_vehicle/vehicle_config.yaml ---",
-        f"//   body.total_length_m   = {total_length_m:.4f}",
-        f"//   body.length_m (cyl.)  = {cylinder_length_m:.4f}",
-        f"//   body.diameter_m       = {body_diameter_m:.4f}",
-        f"//   body.nose_length_m    = {nose_length_m:.4f}",
-        f"//   body.nose_diameter_m  = {nose_diameter_m:.4f}",
-        f"//   fins.count            = {fin_count}",
-        f"//   fins.span_m           = {fin_span_m:.4f}  <-- HR-1",
-        f"//   fins.chord_root_m     = {fin_chord_root_m:.4f}",
-        f"//   fins.chord_tip_m      = {fin_chord_tip_m:.4f}",
-        f"//   fins.sweep_deg        = {fin_sweep_deg:.2f}",
-        "",
-        "void main()",
-        "{",
-        "    // --- Body of revolution: nose cone + cylindrical afterbody ---",
-        '    string fuse_id = AddGeom( "FUSELAGE", "" );',
-        '    SetGeomName( fuse_id, "vehicle_body" );',
-        f'    SetParmValUpdate( fuse_id, "Length", "Design", {total_length_m:.6f} );',
-        "    // XSec 0: nose tip (zero diameter)",
-        f'    SetParmValUpdate( fuse_id, "Diameter", "XSecCurve_0", 0.0 );',
-        "    // XSec 1: nose-cylinder junction (conical nose base diameter)",
-        f'    SetParmValUpdate( fuse_id, "XLocPercent", "XSec_1", '
-        f"{(nose_length_m / total_length_m):.6f} );",
-        f'    SetParmValUpdate( fuse_id, "Diameter", "XSecCurve_1", {nose_diameter_m:.6f} );',
-        "    // XSec 2: max body diameter (start of cylindrical afterbody)",
-        f'    SetParmValUpdate( fuse_id, "Diameter", "XSecCurve_2", {body_diameter_m:.6f} );',
-        "    // XSec 3: tail (cylindrical afterbody end, constant diameter)",
-        f'    SetParmValUpdate( fuse_id, "XLocPercent", "XSec_3", 1.0 );',
-        f'    SetParmValUpdate( fuse_id, "Diameter", "XSecCurve_3", {body_diameter_m:.6f} );',
-        "",
-        "    // --- 4-fin set: rectangular planform, symmetric about body axis ---",
-        '    string fin_id = AddGeom( "WING", fuse_id );',
-        '    SetGeomName( fin_id, "vehicle_fins" );',
-        f'    SetParmValUpdate( fin_id, "Sym_Planar_Flag", "Sym", 1.0 );',
-        f'    SetParmValUpdate( fin_id, "Sym_Attach_Flag", "Sym", 1.0 );',
-        f'    SetParmValUpdate( fin_id, "TotalSpan", "WingGeom", {fin_span_m:.6f} );',
-        f'    SetParmValUpdate( fin_id, "Root_Chord", "XSec_1", {fin_chord_root_m:.6f} );',
-        f'    SetParmValUpdate( fin_id, "Tip_Chord", "XSec_1", {fin_chord_tip_m:.6f} );',
-        f'    SetParmValUpdate( fin_id, "Sweep", "XSec_1", {fin_sweep_deg:.4f} );',
-        f'    // fins.count = {fin_count}: OpenVSP WING geom is bilaterally symmetric '
-        "(2 panels); the remaining panels are duplicated via 4x rotational",
-        '    // symmetry about the body axis (RotationalAboutAxis) below.',
-        f'    SetParmValUpdate( fin_id, "RotationalCount", "Sym", {float(fin_count)} );',
-        f'    SetParmValUpdate( fin_id, "RotationalAboutAxis", "Sym", 0.0 );  // X-axis (body axis)',
-        "",
-        "    Update();",
-        f'    WriteVSPFile( "vehicle.vsp3", SET_ALL );',
-        "}",
-        "",
-    ]
-    return "\n".join(lines)
-
-
-def build_manifest(config: Any, script_path: Path) -> dict[str, Any]:
-    """Build the JSON-serialisable manifest for a generated ``.vspscript``.
-
-    Args:
-        config: Validated two-stage rocket configuration (Generic Vehicle).
-        script_path: Path the AngelScript file was (or will be) written
-            to; recorded verbatim in the manifest.
-
-    Returns:
-        Manifest dict with keys ``script_path``, ``vehicle_name``,
-        ``generated_at_utc``, ``geometry_m`` (dimensions used),
-        ``human_review`` (HR-1 note) and ``to_run`` (execution hint).
-    """
-    body = config.body
-    fins = config.fins
-    body_total_length_m = body.total_length or body.length
-    body_diameter_m = body.diameter
-    nose_length_m = body.nose_length or 0.0
-    nose_diameter_m = body.nose_diameter or body_diameter_m
-    fin_span_m = fins.span
-    fin_chord_root_m = fins.chord_root or fin_span_m
-    fin_chord_tip_m = fins.chord_tip or fin_chord_root_m
-    fin_sweep_deg = fins.sweep
-
-    return {
-        "script_path": str(script_path),
-        "vehicle_name": config.name,
-        "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "geometry_m": {
-            "body_total_length_m": body_total_length_m,
-            "body_length_m": body.length,
-            "body_diameter_m": body_diameter_m,
-            "body_nose_length_m": nose_length_m,
-            "body_nose_diameter_m": nose_diameter_m,
-            "body_nose_type": body.nose_type,
-            "fin_count": fins.count,
-            "fin_span_m": fin_span_m,
-            "fin_chord_root_m": fin_chord_root_m,
-            "fin_chord_tip_m": fin_chord_tip_m,
-            "fin_sweep_deg": fin_sweep_deg,
-        },
-        "human_review": {
-            "HR-1": HR1_FIN_SPAN_NOTE,
-            "field": "fins.span_m",
-            "value_m": fin_span_m,
-        },
-        "to_run": f"vsp -script {script_path.name}",
-        "note": (
-            "EXPORT STUB: OpenVSP binary was NOT invoked (not installed in "
-            "this environment). Run manually with the `to_run` command "
-            "once available; regenerate after CAD verification of HR-1."
-        ),
-    }
-
-
-def write_openvsp_export(
-    config: Any | None = None,
-    output_dir: Path | str = RUNS_OUTPUT_DIR,
-) -> tuple[Path, Path]:
-    """Write the ``.vspscript`` and its JSON manifest, overwriting cleanly.
-
-    Idempotent: calling this twice with the same ``config``/``output_dir``
-    overwrites both files with byte-identical script content (the
-    manifest's ``generated_at_utc`` timestamp will differ between calls,
-    by design).
-
-    Args:
-        config: Rocket configuration; loaded from
-            :data:`VEHICLE_CONFIG_PATH` if omitted.
-        output_dir: Directory the ``.vspscript`` and manifest are written
-            into (created if missing).
-
-    Returns:
-        Tuple ``(script_path, manifest_path)``.
-    """
-    if config is None:
-        config = load_rocket_config()
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    script_path = output_dir / SCRIPT_FILENAME
-    manifest_path = output_dir / MANIFEST_FILENAME
-
-    script_text = build_vspscript(config)
-    script_path.write_text(script_text, encoding="utf-8")
-
-    manifest = build_manifest(config, script_path)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-    return script_path, manifest_path
-
-
+class OpenVSPError(RuntimeError):
+    """OpenVSP could not run the script or build the model it describes."""
 
 
 @dataclass(frozen=True)
-class AnalysisResults(BaseAnalysisResults):
-    """Result container for generated OpenVSP export artifacts."""
+class VspPanel:
+    """One OpenVSP wing geom: a fin, or a wing mirrored about y = 0.
 
-    data: dict[str, float]
-    metadata: dict[str, Any]
-
-    def scalars(self) -> dict[str, float]:
-        """Return the numeric export metrics."""
-        return {key: float(value) for key, value in self.data.items()}
-
-
-class OpenVSPExporter(BaseAnalysis):
-    """Generates an OpenVSP AngelScript export for the vehicle rocket geometry.
-
-    Level-0 (analytical/handbook-geometry) analysis: it only *writes* a
-    ``.vspscript`` text file plus a JSON manifest -- OpenVSP itself is
-    never invoked (not installed in this environment). See the module
-    docstring for the HR-1 (fin span) human-review flag.
-
-    Example:
-        >>> analysis = OpenVSPExporter()
-        >>> analysis.setup(vehicle)
-        >>> results = analysis.execute()
-        >>> results.metadata["script_path"]  # doctest: +SKIP
+    Attributes:
+        name: Geom name.
+        component: Component in ``vehicle.aero_surfaces``.
+        root_le: Leading-edge point of the root section, the geom's origin.
+        rotation: Rotation about x that turns the geom's span from +y to the panel [deg].
+        span: Length from root to tip along the panel.
+        root_chord: Chord of the root section.
+        tip_chord: Chord of the tip section.
+        sweep: Leading-edge sweep [deg].
+        root_section: Section at the root.
+        tip_section: Section at the tip.
+        mirrored: Whether OpenVSP mirrors it about y = 0.
     """
 
-    fidelity = FidelityLevel.LEVEL_0
+    name: str
+    component: str
+    root_le: tuple[float, float, float]
+    rotation: float
+    span: float
+    root_chord: float
+    tip_chord: float
+    sweep: float
+    root_section: Section
+    tip_section: Section
+    mirrored: bool
 
-    def __init__(self, name: str = "openvsp_vehicle_export") -> None:
-        super().__init__(name)
-        self._config: _VehicleGeometryAdapter | None = None
-        self._output_dir: Path = RUNS_OUTPUT_DIR
 
-    def setup(
-        self,
-        vehicle: "BaseVehicleConfig",
-        operating_state: dict | None = None,
-    ) -> None:
-        """Bind the analysis to a validated vehicle configuration.
+@dataclass(frozen=True)
+class CompGeom:
+    """What OpenVSP's CompGeom measured.
 
-        Geometry is read exclusively from ``vehicle``: the first entry of
-        ``vehicle.bodies`` (an
-        :class:`~YAADO_Core.ComponentStore.body.AxisymmetricBody`) and the
-        first :class:`~YAADO_Core.ComponentStore.aero_surfaces.Fins`
-        aero surface found in ``vehicle.aero_surfaces``.
+    Attributes:
+        names: Geom name of each surface; a mirrored wing has two.
+        volumes: Volume of each surface before the surfaces are joined.
+        wetted_areas: Exposed area of each surface after they are joined.
+        total_volume: Sum of ``volumes``.
+        total_wetted_area: Exposed area of the joined model.
+    """
 
-        Args:
-            vehicle: Validated, vehicle-agnostic configuration providing
-                the body and fin-set geometry this exporter needs.
-            operating_state: Optional SI-unit operating conditions. This
-                geometry-only exporter has no operating-state dependence,
-                except that an ``"output_dir"`` key (``str`` or
-                :class:`~pathlib.Path`) overrides the directory the
-                ``.vspscript`` and manifest are written into (default:
-                the constructor's :data:`RUNS_OUTPUT_DIR`, injectable so
-                tests can point it at ``tmp_path``).
+    names: tuple[str, ...]
+    volumes: tuple[float, ...]
+    wetted_areas: tuple[float, ...]
+    total_volume: float
+    total_wetted_area: float
 
-        Raises:
-            ValueError: If ``vehicle`` defines no body, or no ``Fins``
-                aero surface.
-        """
-        body = next(iter(vehicle.bodies.values()), None)
-        if body is None:
-            raise ValueError("vehicle must define at least one body (vehicle.bodies)")
 
-        fins = next(
-            (
-                surface
-                for surface in vehicle.aero_surfaces.values()
-                if isinstance(surface, Fins)
-            ),
-            None,
+def openvsp_executable() -> str | None:
+    """Path of the registered OpenVSP script runner, or None if it is not on PATH."""
+    return shutil.which(DEFAULT_REGISTRY.get("openvsp").executable)
+
+
+@functools.lru_cache(maxsize=8)
+def _probe(executable: str, modified: float) -> tuple[str | None, str | None]:
+    """Version and problem of an OpenVSP executable, from its help text."""
+    try:
+        completed = subprocess.run(
+            [executable, "-help"], capture_output=True, text=True, timeout=30.0, check=False
         )
-        if fins is None:
-            raise ValueError(
-                "vehicle must define at least one Fins aero surface "
-                "(vehicle.aero_surfaces)"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"OpenVSP at {executable} does not run: {exc}. Installing OpenVSP: {INSTALL_URL}"
+    match = _VERSION_PATTERN.search(completed.stdout + completed.stderr)
+    if match is None:
+        tail = " ".join((completed.stdout + completed.stderr).strip().splitlines()[-2:])
+        return None, (
+            f"OpenVSP at {executable} exits with status {completed.returncode} ({tail}). "
+            f"Installing OpenVSP: {INSTALL_URL}"
+        )
+    return match.group(1), None
+
+
+def openvsp_status() -> tuple[str | None, str | None]:
+    """Version of the OpenVSP on PATH, and why it cannot run, or None if it works."""
+    executable = openvsp_executable()
+    if executable is None:
+        return None, MISSING_MESSAGE
+    try:
+        modified = Path(executable).stat().st_mtime
+    except OSError as exc:
+        return None, f"OpenVSP at {executable} does not run: {exc}. Installing OpenVSP: {INSTALL_URL}"
+    return _probe(executable, modified)
+
+
+def file_stem(name: str) -> str:
+    """A name made of letters, digits, dashes and underscores."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "vehicle"
+
+
+def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
+    """(x, radius) of the body's sections: along the nose, and at both ends of the rest."""
+    nose = [
+        body.nose_length * 0.5 * (1.0 - math.cos(math.pi * k / (NOSE_STATIONS - 1)))
+        for k in range(NOSE_STATIONS)
+    ]
+    stations = [(x, body.radius_at(x)) for x in nose]
+    stations[-1] = (body.nose_length, body.nose_radius)
+    if body.radius > body.nose_radius:
+        stations.append((body.nose_length + _STEP * body.length, body.radius))
+    stations.append((body.length, body.radius))
+    return tuple(stations)
+
+
+def _wrap(angle: float) -> float:
+    """An angle in (-180, 180] deg; OpenVSP clamps rotations to that range."""
+    wrapped = math.remainder(angle, 360.0)
+    return 180.0 if math.isclose(wrapped, -180.0) else wrapped + 0.0
+
+
+def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
+    """OpenVSP wing geoms of the fins and of the starboard halves of the wings.
+
+    A fin's root goes just below the body surface, as in the Gmsh mesher, so OpenVSP joins
+    it to the body without slivers.
+    """
+    panels: list[VspPanel] = []
+    numbers: dict[str, int] = {}
+    for panel in shape.panels:
+        if panel.is_wing and panel.angle < 0.0:
+            continue
+        root = root_section(panel, shape.body)
+        _, sin_angle, cos_angle = panel.span_direction
+        span = panel.tip_offset - root.offset
+        if panel.is_wing:
+            name = panel.surface
+        else:
+            numbers[panel.surface] = numbers.get(panel.surface, 0) + 1
+            name = f"{panel.surface}_{numbers[panel.surface]}"
+        panels.append(
+            VspPanel(
+                name=file_stem(name),
+                component=panel.surface,
+                root_le=(root.le, root.offset * sin_angle, root.offset * cos_angle),
+                rotation=_wrap(90.0 - panel.angle),
+                span=span,
+                root_chord=root.chord,
+                tip_chord=panel.tip_chord,
+                sweep=math.degrees(math.atan2(panel.tip_le - root.le, span)),
+                root_section=panel.root_section,
+                tip_section=panel.tip_section,
+                mirrored=panel.is_wing,
             )
-
-        self._config = _VehicleGeometryAdapter(name=vehicle.name, body=body, fins=fins)
-
-        if operating_state is not None and "output_dir" in operating_state:
-            self._output_dir = Path(operating_state["output_dir"])
-
-        self._is_setup = True
-
-    def execute(self) -> AnalysisResults:
-        """Write the ``.vspscript`` + manifest and report their paths.
-
-        Returns:
-            AnalysisResults with ``n_files`` (float, always 2.0) in
-            ``data`` and ``script_path``/``manifest_path``/geometry echo
-            in ``metadata``.
-
-        Raises:
-            RuntimeError: If called before :meth:`setup`.
-        """
-        if not self._is_setup or self._config is None:
-            raise RuntimeError("OpenVSPExporter.execute() called before setup()")
-
-        script_path, manifest_path = write_openvsp_export(
-            self._config, output_dir=self._output_dir
         )
-
-        return AnalysisResults(
-            name=self.name,
-            fidelity=self.fidelity,
-            data={"n_files": 2.0},
-            metadata={
-                "method": "openvsp_angelscript_export_stub",
-                "script_path": str(script_path),
-                "manifest_path": str(manifest_path),
-                "human_review": "HR-1: fins.span_m=0.550 is a layout-inferred drawing reading",
-                "note": (
-                    "OpenVSP binary was NOT invoked (not installed in this "
-                    "environment); run manually with `vsp -script "
-                    f"{script_path.name}` once available"
-                ),
-            },
-        )
-
-    def validate_results(self, results: AnalysisResults) -> bool:
-        """Check both the script and manifest files were written."""
-        script_path = Path(results.metadata.get("script_path", ""))
-        manifest_path = Path(results.metadata.get("manifest_path", ""))
-        return script_path.is_file() and manifest_path.is_file()
+    return tuple(panels)
 
 
-def main(
-    config_path: Path | str = VEHICLE_CONFIG_PATH,
-    output_dir: Path | str = RUNS_OUTPUT_DIR,
-) -> dict[str, Any]:
-    """Generate the OpenVSP export for the default vehicle config.
+def _densified(points: tuple[Point, ...]) -> list[Point]:
+    """Points along a straight-sided outline, with each inner corner listed twice."""
+    dense: list[Point] = [points[0]]
+    for (x0, y0), (x1, y1) in itertools.pairwise(points):
+        dense += [
+            (x0 + (x1 - x0) * k / STRAIGHT_POINTS, y0 + (y1 - y0) * k / STRAIGHT_POINTS)
+            for k in range(1, STRAIGHT_POINTS + 1)
+        ]
+        if (x1, y1) != points[-1]:
+            dense.append((x1, y1))
+    return dense
+
+
+def airfoil_points(section: Section) -> tuple[list[Point], list[Point]]:
+    """Upper and lower points of a section from leading to trailing edge, unit chord.
+
+    OpenVSP fits a curve through airfoil points, so a straight-sided section gets points
+    along its sides and its corners twice.
+    """
+    if section.straight:
+        return _densified(section.upper), _densified(section.lower)
+    return list(section.upper), list(section.lower)
+
+
+def section_area(section: Section) -> float:
+    """Area of a section at unit chord, from the points OpenVSP gets."""
+    upper, lower = airfoil_points(section)
+    outline = np.array(upper + lower[::-1])
+    x, y = outline[:, 0], outline[:, 1]
+    return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2.0)
+
+
+def panel_volume(panel: VspPanel) -> float:
+    """Volume of a wing geom: its sections over its span, both halves if mirrored.
+
+    The section area is linear along the span and the chord too, so the integrand is a
+    cubic and Simpson's rule is exact.
+    """
+    root_area, tip_area = section_area(panel.root_section), section_area(panel.tip_section)
+    mid_chord = (panel.root_chord + panel.tip_chord) / 2.0
+    ends = panel.root_chord**2 * root_area + panel.tip_chord**2 * tip_area
+    middle = mid_chord**2 * (root_area + tip_area) / 2.0
+    volume = panel.span * (ends + 4.0 * middle) / 6.0
+    return volume * (2.0 if panel.mirrored else 1.0)
+
+
+def _numbers(values: list[float]) -> str:
+    """An AngelScript initializer list of doubles."""
+    return "{ " + ", ".join(f"{value:.8g}" for value in values) + " }"
+
+
+def _points(points: list[Point]) -> str:
+    """An AngelScript initializer list of vec3d airfoil points."""
+    return "{ " + ", ".join(f"vec3d( {x:.6f}, {y:.6f}, 0 )" for x, y in points) + " }"
+
+
+_ADD_PANEL = """\
+// One wing geom: a fin, or a wing mirrored about y = 0.
+string AddPanel( const string &in name, double x, double y, double z, double rotation,
+                 double span, double root_chord, double tip_chord, double sweep, bool mirrored,
+                 array<vec3d> &in root_upper, array<vec3d> &in root_lower,
+                 array<vec3d> &in tip_upper, array<vec3d> &in tip_lower )
+{
+    string wing = AddGeom( "WING", "" );
+    SetGeomName( wing, name );
+    if ( !mirrored ) { SetParmVal( wing, "Sym_Planar_Flag", "Sym", 0 ); }
+    SetDriverGroup( wing, 1, SPAN_WSECT_DRIVER, ROOTC_WSECT_DRIVER, TIPC_WSECT_DRIVER );
+    SetParmVal( wing, "Span", "XSec_1", span );
+    SetParmVal( wing, "Root_Chord", "XSec_1", root_chord );
+    SetParmVal( wing, "Tip_Chord", "XSec_1", tip_chord );
+    SetParmVal( wing, "Sweep", "XSec_1", sweep );
+    SetParmVal( wing, "Sweep_Location", "XSec_1", 0.0 );
+    SetParmVal( wing, "X_Rel_Location", "XForm", x );
+    SetParmVal( wing, "Y_Rel_Location", "XForm", y );
+    SetParmVal( wing, "Z_Rel_Location", "XForm", z );
+    SetParmVal( wing, "X_Rel_Rotation", "XForm", rotation );
+    string surf = GetXSecSurf( wing, 0 );
+    ChangeXSecShape( surf, 0, XS_FILE_AIRFOIL );
+    SetAirfoilPnts( GetXSec( surf, 0 ), root_upper, root_lower );
+    ChangeXSecShape( surf, 1, XS_FILE_AIRFOIL );
+    SetAirfoilPnts( GetXSec( surf, 1 ), tip_upper, tip_lower );
+    return wing;
+}
+"""
+
+
+def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
+    """AngelScript that builds the vehicle in OpenVSP, saves it, measures it and exports it.
 
     Args:
-        config_path: Path to the ramjet-rocket ``vehicle_config.yaml``.
-        output_dir: Directory the ``.vspscript`` and manifest are
-            written into.
+        shape: Body and panels of the vehicle.
+        panels: Wing geoms from :func:`vsp_panels`.
 
     Returns:
-        The manifest dict (also written to ``<output_dir>/{}``).
-    """.format(MANIFEST_FILENAME)
-    config = load_rocket_config(config_path)
-    analysis = OpenVSPExporter()
-    analysis.setup(config, output_dir=output_dir)
-    results = analysis.execute()
-    assert analysis.validate_results(results), "OpenVSP export files were not written"
+        The script text.
+    """
+    stem = file_stem(shape.vehicle)
+    body = shape.body
+    stations = body_stations(body)
+    sections = {s.name: s for p in panels for s in (p.root_section, p.tip_section)}
+    lines = [
+        f"// {shape.vehicle}: OpenVSP model written by YAADO.",
+        "// Meters, in body axes from the nose tip: x aft, y starboard, z up.",
+        f"// Build it with 'vspscript -script {stem}.vspscript', or in OpenVSP with File > Run Script.",
+        f"// It saves {stem}.vsp3, measures the model into {stem}_compgeom.csv and exports {stem}.stl.",
+        "",
+        _ADD_PANEL,
+        "void main()",
+        "{",
+        "    //==== Body: circular sections along its profile ====//",
+        '    string body = AddGeom( "FUSELAGE", "" );',
+        f'    SetGeomName( body, "{file_stem(body.name)}" );',
+        f'    SetParmVal( body, "Length", "Design", {body.length:.8g} );',
+        f'    SetParmVal( body, "Tess_W", "Shape", {BODY_TESSELLATION} );',
+        "    string body_surf = GetXSecSurf( body, 0 );",
+        f"    while ( GetNumXSec( body_surf ) < {len(stations)} ) {{ InsertXSec( body, 1, XS_CIRCLE ); }}",
+        f"    array<double> x = {_numbers([x / body.length for x, _ in stations])};",
+        f"    array<double> diameter = {_numbers([2.0 * r for _, r in stations])};",
+        "    ChangeXSecShape( body_surf, 0, XS_POINT );",
+        "    for ( uint i = 1; i < x.length(); i++ ) { ChangeXSecShape( body_surf, i, XS_CIRCLE ); }",
+        "    // Twice, because OpenVSP keeps each section between its neighbors.",
+        "    for ( int pass = 0; pass < 2; pass++ )",
+        "    {",
+        "        for ( uint i = 0; i < x.length(); i++ )",
+        '        { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "XLocPercent" ), x[i] ); }',
+        "    }",
+        "    for ( uint i = 1; i < x.length(); i++ )",
+        '    { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "Circle_Diameter" ), diameter[i] ); }',
+        "    // Straight lines between sections: a smooth fit overshoots along a long cylinder.",
+        "    for ( uint i = 0; i < x.length(); i++ )",
+        "    {",
+        "        string section = GetXSec( body_surf, i );",
+        '        SetParmVal( GetXSecParm( section, "AllSym" ), 1 );',
+        '        SetParmVal( GetXSecParm( section, "TopLStrength" ), 0 );',
+        '        SetParmVal( GetXSecParm( section, "TopRStrength" ), 0 );',
+        "    }",
+        '    SetParmVal( body, "CapUMaxOption", "EndCap", FLAT_END_CAP );',
+        "",
+    ]
+    if sections:
+        lines.append("    //==== Sections: upper and lower points from the leading edge, unit chord ====//")
+    variables: dict[str, str] = {}
+    for index, (name, section) in enumerate(sections.items()):
+        variable = f"section_{index}"
+        variables[name] = variable
+        upper, lower = airfoil_points(section)
+        lines += [
+            f"    // {name}",
+            f"    array<vec3d> {variable}_upper = {_points(upper)};",
+            f"    array<vec3d> {variable}_lower = {_points(lower)};",
+        ]
+    if panels:
+        lines += ["", "    //==== Fins and wings ====//"]
+    for panel in panels:
+        x, y, z = panel.root_le
+        root, tip = variables[panel.root_section.name], variables[panel.tip_section.name]
+        lines.append(
+            f'    AddPanel( "{panel.name}", {x:.8g}, {y:.8g}, {z:.8g}, {panel.rotation:.8g}, '
+            f"{panel.span:.8g}, {panel.root_chord:.8g}, {panel.tip_chord:.8g}, {panel.sweep:.8g}, "
+            f"{'true' if panel.mirrored else 'false'}, {root}_upper, {root}_lower, {tip}_upper, "
+            f"{tip}_lower );"
+        )
+    lines += [
+        "",
+        "    Update();",
+        f'    WriteVSPFile( "{stem}.vsp3", SET_ALL );',
+        "",
+        "    //==== Measure and export ====//",
+        "    ComputeCompGeom( SET_ALL, false, 0 );",
+        f'    WriteResultsCSVFile( FindLatestResultsID( "Comp_Geom" ), "{stem}_compgeom.csv" );',
+        f'    ExportFile( "{stem}.stl", SET_ALL, EXPORT_STL );',
+        "",
+        "    while ( GetNumTotalErrors() > 0 )",
+        '    { ErrorObj error = PopLastError(); Print( "YAADO_ERROR " + error.GetErrorString() ); }',
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
 
-    manifest_path = Path(results.metadata["manifest_path"])
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return manifest
+
+def parse_compgeom(text: str) -> CompGeom:
+    """Read the rows of an OpenVSP CompGeom results file.
+
+    Raises:
+        OpenVSPError: If a row is missing.
+    """
+    rows = {row[0]: row[1:] for row in csv.reader(io.StringIO(text)) if row}
+    try:
+        return CompGeom(
+            names=tuple(rows["Comp_Name"]),
+            volumes=tuple(float(v) for v in rows["Theo_Vol"]),
+            wetted_areas=tuple(float(v) for v in rows["Wet_Area"]),
+            total_volume=float(rows["Total_Theo_Vol"][0]),
+            total_wetted_area=float(rows["Total_Wet_Area"][0]),
+        )
+    except (KeyError, IndexError, ValueError) as exc:
+        raise OpenVSPError(f"OpenVSP's CompGeom file lacks {exc}") from exc
 
 
-if __name__ == "__main__":
-    manifest = main()
-    print(json.dumps(manifest, indent=2))
-    print(f"\nScript written to: {manifest['script_path']}")
+def read_stl(text: str) -> np.ndarray:
+    """Triangles of an ASCII STL file, shape (n, 3, 3)."""
+    vertices = re.findall(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)", text)
+    return np.array(vertices, dtype=float).reshape(-1, 3, 3)
+
+
+class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
+    """OpenVSP model of a vehicle's body, fins and placed wings.
+
+    Example:
+        analysis = OpenVSPExporter()
+        analysis.setup(vehicle)
+        results = analysis.execute()
+        model = results.model_file
+    """
+
+    fidelity = FidelityLevel.LEVEL_1
+
+    DEFAULT_FIN_THICKNESS_RATIO: ClassVar[float] = GmshMeshAnalysis.DEFAULT_FIN_THICKNESS_RATIO
+    TIMEOUT_S: ClassVar[float] = 120.0
+    #: Largest difference between OpenVSP's volume and YAADO's that counts as the same shape.
+    VOLUME_TOLERANCE: ClassVar[float] = 0.02
+
+    def __init__(self, name: str = "openvsp_model") -> None:
+        super().__init__(name)
+        self._shape: OuterShape | None = None
+        self._panels: tuple[VspPanel, ...] = ()
+        self._executable: str | None = None
+        self._version: str | None = None
+        self._assumptions: tuple[str, ...] = ()
+
+    def _setup(
+        self,
+        vehicle: BaseVehicleConfig,
+        *,
+        surfaces: str | None = None,
+        fin_roll_deg: float | None = None,
+        fin_thickness_ratio: float = DEFAULT_FIN_THICKNESS_RATIO,
+        body_name: str | None = None,
+        build_model: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        """Resolve the vehicle shape and find OpenVSP.
+
+        Args:
+            vehicle: Vehicle with one axisymmetric body.
+            surfaces: Comma-separated lifting surfaces to include, or ``none`` for the body
+                alone. Defaults to every surface that is placed.
+            fin_roll_deg: Angle of the first fin from up [deg]. Defaults to a cross for an
+                even set and one fin up for an odd set.
+            fin_thickness_ratio: Thickness over chord of fins that give none.
+            body_name: Body to use if the vehicle has more than one.
+            build_model: Whether OpenVSP builds the model, if it is installed. Otherwise
+                only the script is written.
+            **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
+
+        Raises:
+            TypeError: If an unknown setting is passed.
+            ValueError: If the shape cannot be resolved.
+        """
+        if kwargs:
+            raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
+        shape = outer_shape_from_vehicle(
+            vehicle,
+            body_name=body_name,
+            surfaces=parse_surfaces(surfaces),
+            fin_roll=fin_roll_deg,
+            fin_thickness_ratio=fin_thickness_ratio,
+        )
+        assumptions = list(shape.assumptions)
+        self._executable, self._version = None, None
+        if build_model:
+            version, problem = openvsp_status()
+            if problem is None:
+                self._executable, self._version = openvsp_executable(), version
+            else:
+                assumptions.append(problem)
+        self._shape = shape
+        self._panels = vsp_panels(shape)
+        self._assumptions = tuple(assumptions)
+        self.logger.info(
+            "OpenVSP model of '%s': body and %d geoms, %s",
+            vehicle.name,
+            len(self._panels),
+            f"OpenVSP {self._version}" if self._executable else "script only",
+        )
+
+    def _compute(self) -> OpenVSPExportResults:
+        """Write the script, and run it in the run folder (or a temporary one) if possible."""
+        if self.logger.enabled:
+            return self._export_into(self.logger.artifacts_dir)
+        with tempfile.TemporaryDirectory(prefix="yaado_openvsp_") as folder:
+            return self._export_into(Path(folder))
+
+    def _export_into(self, folder: Path) -> OpenVSPExportResults:
+        """Write the script into a folder and let OpenVSP build the model there."""
+        shape = self._shape
+        assert shape is not None
+        stem = file_stem(shape.vehicle)
+        script = f"{stem}.vspscript"
+        (folder / script).write_text(build_vspscript(shape, self._panels), encoding="utf-8")
+        body_name = file_stem(shape.body.name)
+        expected = {body_name: shape.body.volume}
+        expected.update({panel.name: panel_volume(panel) for panel in self._panels})
+
+        measured: CompGeom | None = None
+        if self._executable is not None:
+            measured = self._run(folder, script, stem)
+        assumptions = list(self._assumptions)
+
+        components: list[OpenVSPComponent] = []
+        geoms_of = {shape.body.name: (body_name,)}
+        for panel in self._panels:
+            geoms_of[panel.component] = (*geoms_of.get(panel.component, ()), panel.name)
+        for component, geoms in geoms_of.items():
+            volume = area = None
+            if measured is not None:
+                volume = sum(v for n, v in zip(measured.names, measured.volumes) if n in geoms)
+                area = sum(a for n, a in zip(measured.names, measured.wetted_areas) if n in geoms)
+            expected_volume = sum(expected[geom] for geom in geoms)
+            if volume is not None and abs(volume / expected_volume - 1.0) > self.VOLUME_TOLERANCE:
+                assumptions.append(
+                    f"OpenVSP's '{component}' has {volume / expected_volume - 1.0:+.1%} of the "
+                    "volume of YAADO's shape: check it in OpenVSP."
+                )
+            components.append(OpenVSPComponent(component, geoms, expected_volume, volume, area))
+
+        expected_volume = sum(expected.values())
+        volume = None if measured is None else measured.total_volume
+        return OpenVSPExportResults(
+            name=self.name,
+            fidelity=self.fidelity,
+            script_file=script,
+            model_file=None if measured is None else f"{stem}.vsp3",
+            stl_file=None if measured is None else f"{stem}.stl",
+            openvsp_version=self._version if measured is not None else None,
+            surfaces=tuple(sorted({panel.surface for panel in shape.panels})),
+            left_out=shape.left_out,
+            n_geoms=1 + len(self._panels),
+            components=tuple(components),
+            expected_volume=expected_volume,
+            volume=volume,
+            volume_error=None if volume is None else volume / expected_volume - 1.0,
+            wetted_area=None if measured is None else measured.total_wetted_area,
+            assumptions=tuple(assumptions),
+        )
+
+    def _run(self, folder: Path, script: str, stem: str) -> CompGeom:
+        """Run the script with OpenVSP and read its CompGeom results.
+
+        Raises:
+            OpenVSPError: If OpenVSP fails, reports an error, or writes no results.
+        """
+        assert self._executable is not None
+        try:
+            done = run_process(
+                [self._executable, "-script", script],
+                cwd=folder,
+                timeout=self.TIMEOUT_S,
+                cancel_token=self.cancel_token,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OpenVSPError(f"OpenVSP did not finish within {self.TIMEOUT_S:g} s") from exc
+        log = done.stdout + done.stderr
+        (folder / "openvsp.log").write_text(log, encoding="utf-8")
+        errors = [line.strip() for line in log.splitlines() if _ERROR_PATTERN.search(line)]
+        results = folder / f"{stem}_compgeom.csv"
+        if done.returncode != 0 or errors or not results.is_file():
+            shown = errors or log.strip().splitlines()[-_LOG_LINES:]
+            raise OpenVSPError(
+                f"OpenVSP stopped with status {done.returncode} on {script}:\n"
+                + "\n".join(shown[:_LOG_LINES])
+            )
+        self.logger.info("OpenVSP built %s.vsp3", stem)
+        return parse_compgeom(results.read_text(encoding="utf-8"))
+
+    def validate_results(self, results: OpenVSPExportResults) -> bool:
+        """Check that OpenVSP built about the volume YAADO's shape has, when it ran."""
+        if results.volume_error is None:
+            return results.expected_volume > 0.0
+        return abs(results.volume_error) <= self.VOLUME_TOLERANCE
+
+
+def plot_model(triangles: np.ndarray, results: OpenVSPExportResults) -> Figure:
+    """Draw the surface OpenVSP exported in three views and in 3-D.
+
+    Args:
+        triangles: Triangles of the exported STL, shape (n, 3, 3).
+        results: Results of the run.
+
+    Returns:
+        The matplotlib Figure instance.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PolyCollection
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    points = triangles.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    extent = np.maximum(high - low, 1e-9)
+    # Rows for the top and side views as tall as the full-width view at true scale, plus
+    # room for the labels.
+    top, side = (min(max(11.0 * float(extent[k] / extent[0]) + 0.9, 1.6), 7.0) for k in (1, 2))
+    fig = plt.figure(figsize=(12.0, top + side + 5.5))
+    grid = fig.add_gridspec(3, 2, height_ratios=(top, side, 5.0))
+    views: list[tuple[Axes, int, int, str, str, str]] = [
+        (fig.add_subplot(grid[0, :]), 0, 1, "Top", "x [m]", "y [m]"),
+        (fig.add_subplot(grid[1, :]), 0, 2, "Side", "x [m]", "z [m]"),
+        (fig.add_subplot(grid[2, 0]), 1, 2, "Rear, looking forward", "y [m]", "z [m]"),
+    ]
+    for ax, first, second, title, xlabel, ylabel in views:
+        ax.add_collection(
+            PolyCollection(
+                list(triangles[:, :, [first, second]]),
+                facecolors="#cde2fb",
+                edgecolors="#2a78d6",
+                linewidths=0.15,
+            )
+        )
+        ax.autoscale_view()
+        ax.set_aspect("equal", adjustable="box")
+        ax.set_title(title)
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
+        ax.grid(True, alpha=0.3)
+
+    ax_3d = fig.add_subplot(grid[2, 1], projection="3d")
+    ax_3d.add_collection3d(
+        Poly3DCollection(triangles, facecolors="#cde2fb", edgecolors="#2a78d6", linewidths=0.1)
+    )
+    ranges = np.maximum(high - low, 0.02 * float((high - low).max()))
+    middle = (low + high) / 2.0
+    ax_3d.set_xlim(middle[0] - ranges[0] / 2, middle[0] + ranges[0] / 2)
+    ax_3d.set_ylim(middle[1] - ranges[1] / 2, middle[1] + ranges[1] / 2)
+    ax_3d.set_zlim(middle[2] - ranges[2] / 2, middle[2] + ranges[2] / 2)
+    ax_3d.set_box_aspect(tuple(ranges))
+    ax_3d.locator_params(axis="y", nbins=3)
+    ax_3d.locator_params(axis="z", nbins=3)
+    ax_3d.tick_params(labelsize=7)
+    ax_3d.view_init(elev=22.0, azim=-58.0)
+    ax_3d.set_title("3-D")
+
+    measured = "" if results.volume_error is None else f", volume {results.volume_error:+.2%} from YAADO's"
+    fig.suptitle(
+        f"OpenVSP {results.openvsp_version} model: {results.n_geoms} geoms, "
+        f"{len(triangles)} triangles{measured}"
+    )
+    fig.tight_layout()
+    return fig
