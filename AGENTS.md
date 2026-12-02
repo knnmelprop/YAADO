@@ -83,6 +83,10 @@ Code should be readable with clear spacing and comments, but AVOID overly long d
   * Ensure the full test suite passes: `uv run pytest --tb=short`.
   * The `pytest` test suite MUST NOT involve generation of any files in `FlightLogs/`.
 
+## Pull Requests (Mandatory)
+
+Follow the [pull request rules in CONTRIBUTING.md](CONTRIBUTING.md#pull-requests). They hold for every PR an agent opens.
+
 ## Running Tests
 
 ```bash
