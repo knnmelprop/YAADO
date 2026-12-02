@@ -34,7 +34,12 @@ from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
     LaunchAngleSweepPoint,
+    ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
+    ParachuteDescentAnalysis,
+    plot_descent,
 )
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
     PointMass3DOFBoostAnalysis,
@@ -342,6 +347,10 @@ def _body_param(description: str) -> SolverParam:
     )
 
 
+# Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
+_FLIGHT_SOLVER_IDS: tuple[str, ...] = ("point_mass_3dof_boost", "parachute_descent")
+
+
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
     """Name of the body the form preselects, or None without one."""
     return next(iter(vehicle.get_components_by_type(BODY_COMPONENTS)), None)
@@ -431,6 +440,122 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=bool,
                 default=True,
                 description="Terminate integration at motor burnout",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="parachute_descent",
+        name="Parachute Descent",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=ParachuteDescentAnalysis.fidelity,
+        solver_cls=ParachuteDescentAnalysis,
+        description=(
+            "Flies the vehicle to apogee with the 3-DOF analysis, then integrates the drogue and "
+            "main parachute descent to the ground. The parachute values are starting points: "
+            "replace them with your own. Blank main diameter sizes it for the landing speed."
+        ),
+        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        headline_outputs=(
+            ("drogue_descent_speed", "m/s", "Drogue Descent Speed"),
+            ("main_descent_speed", "m/s", "Landing Speed"),
+            ("descent_time", "s", "Descent Time"),
+            ("main_deployment_time", "s", "Main Opens After"),
+            ("landing_x", "m", "Landing Range"),
+            ("peak_deceleration", "m/s^2", "Peak Deceleration"),
+        ),
+        parameters=(
+            SolverParam(
+                name="launch_angle_deg",
+                label="Launch Angle",
+                symbol="γ₀",
+                unit="deg",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_LAUNCH_ANGLE_DEG,
+                description="Launch angle of the flight to apogee",
+                min_value=0.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Launch Altitude",
+                symbol="h₀",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+                description="Launch pad altitude above MSL",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="drogue_cd",
+                label="Drogue Cd",
+                symbol="Cd_d",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_CD,
+                description="Drogue drag coefficient on its reference area",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="drogue_diameter_m",
+                label="Drogue Diameter",
+                symbol="D_d",
+                unit="m",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_DIAMETER_M,
+                description="Drogue reference diameter",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="main_cd",
+                label="Main Cd",
+                symbol="Cd_m",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_CD,
+                description="Main parachute drag coefficient",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="main_diameter_m",
+                label="Main Diameter",
+                symbol="D_m",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Main reference diameter. Blank sizes it for the landing speed below",
+                min_value=0.01,
+                placeholder="sized",
+            ),
+            SolverParam(
+                name="landing_speed_target_ms",
+                label="Sizing Landing Speed",
+                symbol="v_land",
+                unit="m/s",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_LANDING_SPEED_TARGET_MS,
+                description="Landing speed the main is sized for, if its diameter is blank",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="main_deployment_altitude_m",
+                label="Main Opens At",
+                symbol="h_main",
+                unit="m",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
+                description="Altitude above ground where the main opens",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="descent_speed_limit_ms",
+                label="Landing Speed Limit",
+                symbol="v_max",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="Limit the landing speed is checked against. Blank checks none",
+                min_value=0.1,
+                placeholder="none",
             ),
         ),
     ),
@@ -2001,7 +2126,7 @@ def check_solver_compatibility(
     if vehicle is None:
         return False, "No active vehicle loaded in Hangar"
 
-    if descriptor.solver_id == "point_mass_3dof_boost":
+    if descriptor.solver_id in _FLIGHT_SOLVER_IDS:
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
             return False, "Missing booster propulsion (SolidMotor / RocketMotor)"
@@ -2206,7 +2331,7 @@ def execute_solver(
         raise ValueError(f"Cannot run {descriptor.name}: {msg}")
 
     exec_params = {**descriptor.default_params, **(params or {})}
-    if descriptor.solver_id == "point_mass_3dof_boost":
+    if descriptor.solver_id in _FLIGHT_SOLVER_IDS:
         fins_name = resolve_fins_name(vehicle)
         if fins_name:
             exec_params["fins_name"] = fins_name
@@ -2246,6 +2371,9 @@ def _save_run_artifacts(
     """Save the figures, CSVs and sweeps of one solver's results."""
     if isinstance(results, PointMassBoostResults):
         _save_point_mass_artifacts(logger, vehicle, results, exec_params, run_sweep)
+    elif isinstance(results, ParachuteDescentResults):
+        if results.samples is not None:
+            logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
     elif isinstance(results, HeiserPrattResults):
         _save_ramjet_artifacts(logger, results, run_sweep)
     elif isinstance(results, ConicalInletResults):

@@ -169,6 +169,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
     ids = [s.solver_id for s in REPAIRED_SOLVERS]
     assert ids == [
         "point_mass_3dof_boost",
+        "parachute_descent",
         "heiser_pratt_cycle",
         "mattingly_cycle",
         "grzywka_nozzle",
