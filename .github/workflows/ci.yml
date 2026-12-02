@@ -42,19 +42,29 @@ jobs:
           chmod +x "$RUNNER_TEMP/su2/bin/SU2_CFD"
           echo "SU2_RUN=$RUNNER_TEMP/su2/bin" >> "$GITHUB_ENV"
 
+      - name: Install OpenVSP 3.57.1
+        run: |
+          # The archived package for the runner's Ubuntu release; apt also installs its libraries.
+          release=$(lsb_release -rs)
+          curl -sSL -o "$RUNNER_TEMP/openvsp.deb" \
+            "https://openvsp.org/download.php?file=zips/old/linux/OpenVSP-3.57.1-Ubuntu-${release}_amd64.deb"
+          sha256sum "$RUNNER_TEMP/openvsp.deb"
+          sudo apt-get install -y "$RUNNER_TEMP/openvsp.deb"
+
       - name: Install core runtime deps
         run: uv sync
 
       - name: Bootstrap submodules and install SUAVE
         run: ./external/bootstrap_submodules.sh
 
-      - name: Check that Gmsh, SU2 and XFOIL load, so that their tests run
+      - name: Check that Gmsh, SU2, XFOIL and OpenVSP load, so that their tests run
         run: |
           uv run python -c "
+          from YAADO_Core.modules.airframe.generator_methods.openvsp import openvsp_status
           from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
           from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
           from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import xfoil_problem
-          problems = [p for p in (gmsh_problem(), su2_problem(), xfoil_problem()) if p]
+          problems = [p for p in (gmsh_problem(), su2_problem(), xfoil_problem(), openvsp_status()[1]) if p]
           assert not problems, problems
           "
 
