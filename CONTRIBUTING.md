@@ -27,6 +27,10 @@ The prefix should be followed by a topic in brackets. And this is followed by a 
 
 For example, your commit message could be `feat(ramjet-cycle-analysis): make graphing automatic` if you are adding that feature.
 
+## Pull requests
+
+Before you open a PR, read the [pull request rules in AGENTS.md](AGENTS.md#pull-requests-mandatory). They say when a module is done, which issue keywords to use, how to handle drafts and dependent PRs, and to re-request the review after making requested changes.
+
 ## Coding Standards & Documentation
 
 To keep the codebase clean and maintainable, please adhere to the following documentation practices:

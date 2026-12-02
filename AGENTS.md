@@ -83,6 +83,19 @@ Code should be readable with clear spacing and comments, but AVOID overly long d
   * Ensure the full test suite passes: `uv run pytest --tb=short`.
   * The `pytest` test suite MUST NOT involve generation of any files in `FlightLogs/`.
 
+## Pull Requests (Mandatory)
+
+These rules hold for every PR, whether an agent or a person opens it. Reviews kept asking for the same things; this list is them.
+
+1. **Definition of done for a module:** typed results, an entry in the Flight Deck GUI, usable from the bare CLI (`yaado -b`), a README, and tests. This holds even when the issue says integration is out of scope: issues for newcomers are simplified on purpose. If you deliberately leave something out, say so in the PR.
+2. **Issue keywords:** write `Closes #N` when the PR fully addresses the issue, and `Refs #N` only for partial work.
+3. **Drafts:** open a PR as ready for review when it is ready. Use a draft only for real work in progress, and do not leave a draft for more than a few days.
+4. **One topic per PR, independent PRs in a batch.** Dependent changes go one after another, or into one PR, and the description states the order.
+5. **Open questions first:** ask on the issue before coding. If a decision is still needed, put it on the first line of the PR description.
+6. **Checklist honesty:** tick "I ran the full test suite" only if all of `uv run pytest` ran with `uv`. Otherwise leave it unticked and say what ran.
+7. **UI changes need a screenshot** in the PR.
+8. **Re-request the review after changes:** when a reviewer requested changes and you have made them, re-request their review. Click the circular arrows next to their name under **Reviewers**, or run `gh pr edit <number> --add-reviewer <login>`. Pushing new commits does not tell the reviewer that the PR is ready to be looked at again.
+
 ## Running Tests
 
 ```bash
