@@ -33,7 +33,7 @@ YAADO is a civilian design tool for science clubs. Keep code, docstrings, commen
 ├── Terminal/                # CLI, vehicle assembly, template generation
 ├── Hangar/                  # User workspace: Declarative vehicle TOML configs
 ├── FlightLogs/              # User workspace: Output data, logs, and custom study scripts
-└── external/                # Git submodules (SUAVE, pyCycle, OpenVSP); SU2 is installed separately
+└── external/                # Former submodules; SUAVE is commented out in .gitmodules. SU2, XFOIL and OpenVSP are installed programs; pyCycle, Gmsh and OptVL are packages
 ```
 
 ## General Project Rules (Mandatory)
@@ -93,4 +93,4 @@ Follow the [pull request rules in CONTRIBUTING.md](CONTRIBUTING.md#pull-requests
 uv run pytest --tb=short
 ```
 
-Dev dependencies are managed via `uv`. Submodules in `external/` are required for full execution, but core tests mock or gracefully handle missing binaries where possible.
+Dev dependencies are managed via `uv`. Tests that need an installed program (SU2, XFOIL, OpenVSP) or SUAVE skip themselves when it is missing; CI installs the programs, so those tests run there.
