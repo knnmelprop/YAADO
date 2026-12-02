@@ -1,7 +1,7 @@
 Closes #
 
 **Description of Changes:**
-(Briefly describe what this PR fixes or adds. If a decision is still needed, put it on the first line.)
+(Briefly describe what this PR fixes or adds.)
 
 **Checklist:**
 - [ ] I ran the full test suite with `uv run pytest` and all tests pass. (If not, leave this unticked and say what ran.)
@@ -12,5 +12,5 @@ Closes #
 **Verification method:**
 What did you do to verify that everything works as expected?
 
-**Screenshot:**
-(For UI changes: a screenshot of the Flight Deck or the figure.)
+**Pictures:**
+(If relevant: a screenshot of the Flight Deck, a figure, or the result.)
