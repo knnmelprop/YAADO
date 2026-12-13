@@ -67,7 +67,7 @@ def test_matches_issue_129_values(shape: NoseShape) -> None:
     for i, f in enumerate(FINENESS):
         for j, mach in enumerate(MACHS):
             cd = nose_wave_drag_coefficient(mach, f, shape)
-            assert cd == pytest.approx(ISSUE_129_CD[shape][i][j], rel=0.01)
+            assert cd == pytest.approx(ISSUE_129_CD[shape][i][j], rel=0.005)
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_cone_matches_taylor_maccoll_between_data_points(
     mach: float, fineness_ratio: float
 ) -> None:
     cd = nose_wave_drag_coefficient(mach, fineness_ratio, "cone")
-    assert cd == pytest.approx(exact_cone_cd(mach, fineness_ratio), rel=0.005)
+    assert cd == pytest.approx(exact_cone_cd(mach, fineness_ratio), rel=0.002)
 
 
 @pytest.mark.parametrize("shape", SHAPES)
@@ -118,7 +118,7 @@ def test_nose_wave_drag_result() -> None:
     result = nose_wave_drag(2.0, "von_karman", nose_length=0.5, diameter=0.1)
     assert result.fineness_ratio == pytest.approx(5.0)
     assert result.reference_area == pytest.approx(math.pi * 0.1**2 / 4.0)
-    assert result.cd == pytest.approx(0.032612, rel=0.01)
+    assert result.cd == pytest.approx(0.032612, rel=0.005)
 
 
 @pytest.mark.parametrize(

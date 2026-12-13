@@ -11,16 +11,16 @@ This module gives the supersonic wave-drag coefficient of a nose: the pressure d
 All three shapes use one correlation in the supersonic similarity variables, with the nose fineness ratio $`f = L/d`$:
 
 ```math
-\tau = \frac{1}{2f}, \qquad K = \sqrt{M^2 - 1}\,\tau, \qquad C_D = \tau^2 \left(a + b \ln K + c \sqrt{K} + d\,\tau\right)
+\tau = \frac{1}{2f}, \qquad K = \sqrt{M^2 - 1}\,\tau, \qquad C_D = \tau^2 \left(a + b \ln K + c \sqrt{K} + d\,\tau + e\,K\right)
 ```
 
-The form follows slender-body theory, where $`C_D/\tau^2`$ depends on $`K`$ alone and grows with $`\ln(1/K)`$; the $`\sqrt{K}`$ and $`\tau`$ terms correct for the finite thickness of real noses. The constants were fitted per shape so that the largest relative error is as small as possible:
+The form follows slender-body theory, where $`C_D/\tau^2`$ depends on $`K`$ alone and grows with $`\ln(1/K)`$; the $`\sqrt{K}`$, $`\tau`$ and $`K`$ terms correct for the finite thickness of real noses. Without the $`K`$ term the tangent-ogive and von Kármán errors followed one pattern (98 % correlated, up to 0.74 %); the $`K`$ term shrinks it to 0.46 %. What remains is still shared (93 % correlated) but close to the scatter of the CFD itself, and a sixth term only fits the 12 points better while predicting left-out points worse. The constants were fitted per shape so that the largest relative error is as small as possible:
 
-| Shape | $`a`$ | $`b`$ | $`c`$ | $`d`$ | Fitted to | Largest error |
-| :--- | ---: | ---: | ---: | ---: | :--- | ---: |
-| `cone` | −1.68514 | −2.41617 | 4.11969 | −0.508879 | Exact Taylor–Maccoll solution, 130 points | 0.23 % |
-| `tangent_ogive` | 3.69322 | −0.393121 | −0.780249 | −1.22037 | 12 Fluent Euler cases of #129 | 0.71 % |
-| `von_karman` | 3.10549 | −0.323377 | −0.739805 | −1.27538 | 12 Fluent Euler cases of #129 | 0.74 % |
+| Shape | $`a`$ | $`b`$ | $`c`$ | $`d`$ | $`e`$ | Fitted to | Largest error |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: |
+| `cone` | −2.00566 | −2.49881 | 4.60422 | −0.492943 | −0.16243 | Exact Taylor–Maccoll solution, 142 points | 0.14 % |
+| `tangent_ogive` | 6.51706 | 0.235223 | −5.7822 | −1.54373 | 2.33744 | 12 Fluent Euler cases of #129 | 0.38 % |
+| `von_karman` | 5.01289 | 0.102135 | −4.09278 | −1.53608 | 1.55473 | 12 Fluent Euler cases of #129 | 0.46 % |
 
 The 12 Fluent cone cases of #129 agree with the exact solution to within 0.3 %. Inside the valid range the fitted drag falls as $`f`$ rises and as $`M`$ rises, and the von Kármán nose has less drag than a cone or tangent ogive of the same length and diameter, as the CFD shows. The tangent ogive has less drag than the cone at low Mach and more at high Mach, also as the CFD shows.
 
@@ -45,7 +45,7 @@ from YAADO_Core.modules.wind_tunnel.methods.wave_drag.nose_wave_drag import (
 )
 
 result = nose_wave_drag(2.0, "von_karman", nose_length=0.5, diameter=0.1)
-result.cd              # 0.0324
+result.cd              # 0.0325
 result.reference_area  # 0.00785 m^2
 
 result = nose_wave_drag_from_body(body, mach=2.5)                       # shape from body.nose_type

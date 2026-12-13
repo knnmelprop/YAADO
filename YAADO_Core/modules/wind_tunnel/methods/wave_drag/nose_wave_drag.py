@@ -7,16 +7,16 @@ All three shapes share one correlation in the supersonic similarity variables:
 
     tau = 1 / (2 f)                 f = nose length / diameter
     K   = sqrt(M^2 - 1) * tau
-    CD  = tau^2 * (a + b ln K + c sqrt K + d tau)
+    CD  = tau^2 * (a + b ln K + c sqrt K + d tau + e K)
 
-The coefficients (a, b, c, d) were fitted per shape by minimizing the largest relative
+The coefficients (a, b, c, d, e) were fitted per shape by minimizing the largest relative
 error (minimax fit):
 
 - cone: fitted to the exact Taylor-Maccoll solution on a dense grid of f and Mach.
-  Largest error 0.23 %; the 12 Fluent cases of issue #129 agree with that solution to
+  Largest error 0.14 %; the 12 Fluent cases of issue #129 agree with that solution to
   within 0.3 %.
 - tangent ogive and von Kármán: fitted to the 12 Fluent Euler cases of issue #129 each
-  (f = 3, 5, 7 x Mach 1.5, 2, 3, 5). Largest error 0.71 % (ogive) and 0.74 % (von Kármán).
+  (f = 3, 5, 7 x Mach 1.5, 2, 3, 5). Largest error 0.38 % (ogive) and 0.46 % (von Kármán).
 
 Outside f = 3 to 7 or Mach 1.5 to 5 the correlation has no data behind it, so it raises
 ``ValueError``.
@@ -47,11 +47,11 @@ FINENESS_MAX: float = 7.0
 # Small allowance so that range limits computed in floating point (e.g. 0.3 / 0.1) still pass.
 _RANGE_TOL: float = 1e-9
 
-# (a, b, c, d) in CD = tau^2 * (a + b ln K + c sqrt K + d tau), fitted from issue #129.
-COEFFICIENTS: dict[NoseShape, tuple[float, float, float, float]] = {
-    "cone": (-1.68514, -2.41617, 4.11969, -0.508879),
-    "tangent_ogive": (3.69322, -0.393121, -0.780249, -1.22037),
-    "von_karman": (3.10549, -0.323377, -0.739805, -1.27538),
+# (a, b, c, d, e) in CD = tau^2 * (a + b ln K + c sqrt K + d tau + e K), fitted from #129.
+COEFFICIENTS: dict[NoseShape, tuple[float, float, float, float, float]] = {
+    "cone": (-2.00566, -2.49881, 4.60422, -0.492943, -0.16243),
+    "tangent_ogive": (6.51706, 0.235223, -5.7822, -1.54373, 2.33744),
+    "von_karman": (5.01289, 0.102135, -4.09278, -1.53608, 1.55473),
 }
 
 # Nose types of AxisymmetricBody mapped to the shapes of this module.
@@ -115,10 +115,10 @@ def nose_wave_drag_coefficient(
         )
     _check_range(mach, fineness_ratio)
 
-    a, b, c, d = COEFFICIENTS[shape]
+    a, b, c, d, e = COEFFICIENTS[shape]
     tau = 1.0 / (2.0 * fineness_ratio)
     k = math.sqrt(mach * mach - 1.0) * tau
-    return tau * tau * (a + b * math.log(k) + c * math.sqrt(k) + d * tau)
+    return tau * tau * (a + b * math.log(k) + c * math.sqrt(k) + d * tau + e * k)
 
 
 def nose_wave_drag(
