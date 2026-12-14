@@ -287,6 +287,19 @@ def test_bare_grzywka_nozzle_with_capture_area(capsys: pytest.CaptureFixture[str
     assert payload["results"]["area_ratio"] > 1.0
 
 
+def test_bare_run_takes_wind_and_rail_options(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify wind and rail options reach the solver from bare mode and show in the results."""
+    argv = [
+        *BARE_RUN, "--no-log", "--json",
+        "--set", "wind_speed_ms=5", "--set", "rail_length_m=6", "--set", "thrust_direction=gravity_turn",
+    ]
+    assert _exit_code(argv) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["params"]["wind_speed_ms"] == 5.0
+    assert payload["params"]["thrust_direction"] == "gravity_turn"
+    assert payload["results"]["rail_departure_velocity"] > 0.0
+
+
 def test_bare_parachute_descent_run(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify the parachute descent runs from bare mode: flight to apogee, then both parachutes."""
     argv = [
