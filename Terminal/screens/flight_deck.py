@@ -1330,7 +1330,12 @@ class FlightDeckView(Container):
                 )
             except NoMatches:
                 pass
-        else:
+        elif (
+            event.descriptor == self._current_highlighted_descriptor
+            and event.name in self._active_params
+        ):
+            # A change queued by the previous solver's form must not leak its
+            # parameters into the newly highlighted solver.
             self._active_params[event.name] = event.value
 
     @on(OptionList.OptionHighlighted, "#flightdeck-pipeline-list")
