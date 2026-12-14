@@ -298,3 +298,16 @@ def test_bare_run_takes_wind_and_rail_options(capsys: pytest.CaptureFixture[str]
     assert payload["params"]["wind_speed_ms"] == 5.0
     assert payload["params"]["thrust_direction"] == "gravity_turn"
     assert payload["results"]["rail_departure_velocity"] > 0.0
+
+
+def test_bare_parachute_descent_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the parachute descent runs from bare mode: flight to apogee, then both parachutes."""
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "parachute_descent",
+        "--no-log", "--json", "--set", "descent_speed_limit_ms=8",
+    ]
+    assert _exit_code(argv) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert results["descent_time"] > results["main_deployment_time"] > 0.0
+    assert 5.0 < results["main_descent_speed"] < 8.0
+    assert results["landing_x"] > 0.0
