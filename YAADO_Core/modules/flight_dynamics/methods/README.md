@@ -19,10 +19,37 @@ Point-mass equations in the vertical launch plane:
 ```
 
 where:
-* $`(u_x, u_h) = (v_x / V, v_h / V)`$ is the velocity unit vector.
-* $`T(t) = \dot{m} \cdot g_0 \cdot I_{sp}(h)`$ is the altitude-compensated thrust during motor burn ($`t \le t_{burn}`$), directed along the fixed launch rail elevation angle $`\theta_{launch}`$.
-* $`D = \frac{1}{2} \rho(h) V^2 C_D(M) A_{ref}`$ is aerodynamic drag opposing the velocity vector.
+* $`(u_x, u_h) = (v_{rel,x} / V_{rel}, v_h / V_{rel})`$ is the unit vector of the velocity relative to the air, $`\vec{v}_{rel} = (v_x - v_w(h), v_h)`$ (see 1a).
+* $`T(t) = \dot{m} \cdot g_0 \cdot I_{sp}(h)`$ is the altitude-compensated thrust during motor burn ($`t \le t_{burn}`$). Its direction is the launch angle $`\theta_{launch}`$ by default (see 1b).
+* $`D = \frac{1}{2} \rho(h) V_{rel}^2 C_D(M_{rel}) A_{ref}`$ is aerodynamic drag opposing the relative velocity. Speed, Mach number and dynamic pressure use $`\vec{v}_{rel}`$.
 * $`m(t)`$ decreases linearly from `launch_mass` to dry burnout mass over `burn_time`.
+
+### 1a. Wind (optional)
+
+The model is planar, so the wind is a signed horizontal component along $`+x`$: positive is a tailwind, negative a headwind. Crosswind is not modelled. The profile is a power law over the height above the ground plane:
+
+```math
+v_w(h) = v_{ref} \left(\frac{h - h_{ground}}{h_{ref}}\right)^{\alpha}
+```
+
+| Setting (`setup()` / `BoosterParams`) | Default | Meaning |
+| :--- | :---: | :--- |
+| `wind_speed_ms` | 0 | $`v_{ref}`$ [m/s]; 0 switches the wind off exactly. |
+| `wind_ref_height_m` | 10 | $`h_{ref}`$ [m]. |
+| `wind_shear_exponent` | 0 | $`\alpha`$; 0 gives a constant wind. |
+
+The wind effect shows in `flight_range`, `apogee_altitude` and the burnout state.
+
+### 1b. Launch rail and thrust direction (optional)
+
+| Setting | Default | Meaning |
+| :--- | :---: | :--- |
+| `rail_length_m` | 0 (no rail) | While the distance from the launch point is below this length, the motion is constrained to the rail at $`\theta_{launch}`$: $`dv/dt = (T - D_{\parallel})/m - g_0 \sin\theta_{launch}`$. The vehicle cannot slide back down the rail. |
+| `thrust_direction` | `"fixed"` | After the rail: `"fixed"` keeps $`\theta_{launch}`$; `"gravity_turn"` aligns thrust with the velocity relative to the air (a stable vehicle weathercocks into the wind), $`\theta = \operatorname{atan2}(v_h, v_x - v_w(h))`$, which is $`\operatorname{atan2}(v_h, v_x)`$ without wind; `"pitch_schedule"` changes $`\theta`$ with a smoothstep from $`\theta_{launch}`$ at `pitch_over_time_s` (before burnout) to `burnout_elevation_deg` at burnout. |
+| `pitch_over_time_s` | 0 | Start of the pitch schedule [s]. |
+| `burnout_elevation_deg` | none | Required for `"pitch_schedule"`. |
+
+With a rail, the results report `rail_departure_time`, `rail_departure_velocity` and `left_rail` (false if the vehicle never reached the end of the rail). With the defaults (no wind, no rail, `"fixed"`) the trajectory is identical to the earlier fixed-angle model.
 
 ### 2. Environment & Atmosphere
 Atmospheric conditions ($`\rho, p, T, a`$) are evaluated via the centralized standard atmosphere in [`YAADO_Core.Foundation.atmosphere`](../../Foundation/atmosphere.py) (`isa_atmosphere` for scalar ODE steps, `isa_atmosphere_array` for vectorized trajectory postprocessing). The model supports launch sites above sea level or in terrain depressions below sea level ($`h_{ground} \lt 0`$).
@@ -40,7 +67,7 @@ C_{D,total} = C_{D,body}(M) + N_{fins} \cdot C_{D,wave/fin}
 ## Assumptions & Limitations
 
 * **Point-mass model**: Rotational degrees of freedom, moments of inertia, and attitude dynamics are neglected.
-* **Fixed thrust elevation (Gravity-turn approximation)**: Thrust is aligned with the fixed initial launch rail angle $`\theta_{launch}`$ without active pitch programming or TVC. The trajectory arcs over naturally under gravity.
+* **Thrust elevation**: By default thrust is aligned with the fixed launch angle $`\theta_{launch}`$ without active pitch programming or TVC, and the trajectory arcs over under gravity. A gravity turn or a pitch schedule can be selected after the rail (see 1b). There is no thrust vectoring or attitude dynamics.
 * **Zero-lift flight**: Angle of attack is assumed near zero ($`\alpha \approx 0`$). Aerodynamic lift forces are neglected. Valid for high launch rail angles (e.g. 80°–85°).
 
 ## Vehicle Component Resolution
@@ -138,3 +165,43 @@ analysis.setup(
 )
 results = analysis.execute()
 ```
+
+## Parachute Descent
+
+* **Method class**: `ParachuteDescentAnalysis` in [`parachute_descent.py`](parachute_descent.py)
+* **Fidelity**: Level 0 (planar point mass)
+* **Status**: New. Runs from the Flight Deck and bare mode as the solver "Parachute Descent".
+
+This analysis starts at the apogee of a full 3-DOF flight (`stop_at_burnout=False`) and does not change `boost_dynamics()`. The vehicle has its burnout mass. The drogue opens at apogee and the main opens at `main_deployment_altitude` above the ground. Both open instantly: there is no opening-shock or inflation model. The horizontal speed at apogee is the start speed, and drag opposes the velocity relative to the air with the ISA density (no wind).
+
+```math
+m\,\dot{\vec{v}} = -\tfrac{1}{2}\rho(h)\,\lVert\vec{v}\rVert\,C_d A\,\vec{v} + m\vec{g}
+```
+
+Inputs are the frozen `ParachuteConfig` (drag coefficient and diameter of the drogue and of the main, the main deployment altitude, and an optional landing-speed limit that you give; no limit is hardcoded). Outputs in `ParachuteDescentResults`: the speed under the drogue (just before the main opens) and under the main (at touchdown), the time from apogee to landing, `landing_x`, the peak drag deceleration (at main opening), and `landing_speed_within_limit` (`None` without a limit).
+
+**Flight Deck and bare mode:** the solver "Parachute Descent" flies the vehicle to apogee first and takes the parachute values as scalar options (`drogue_cd`, `drogue_diameter_m`, `drogue_speed_target_ms`, `main_cd`, `main_diameter_m`, `landing_speed_target_ms`, `main_deployment_altitude_m`, `descent_speed_limit_ms`). A blank `drogue_diameter_m` sizes the drogue for `drogue_speed_target_ms` at the main deployment altitude, and a blank `main_diameter_m` sizes the main for `landing_speed_target_ms`, so the defaults stay sensible for any vehicle mass. The defaults are starting points, not recommendations. Example: `yaado -b --vehicle <toml> --solver parachute_descent --set main_deployment_altitude_m=400`.
+
+Two helpers use the steady-descent balance $`v = \sqrt{2 m g / (\rho C_d A)}`$:
+
+* `steady_descent_speed(mass, cd, diameter, altitude)`
+* `size_main_diameter(mass, target_speed, cd, altitude)`, $`D = \sqrt{8 m g / (\pi \rho C_d v^2)}`$. Use the landing altitude to size for the landing speed.
+
+`plot_descent(samples)` plots $`h(t)`$ and $`v(t)`$.
+
+```python
+flight_analysis = PointMass3DOFBoostAnalysis()
+flight_analysis.setup(vehicle, stop_at_burnout=False)
+flight = flight_analysis.execute()
+
+chutes = ParachuteConfig(
+    drogue_cd=1.5, drogue_diameter=0.6,
+    main_cd=2.2, main_diameter=size_main_diameter(12.0, 6.0, 2.2),
+    main_deployment_altitude=300.0, descent_speed_limit=7.0,
+)
+analysis = ParachuteDescentAnalysis()
+analysis.setup(vehicle, flight=flight, parachutes=chutes)
+descent = analysis.execute()
+```
+
+Limits: no wind drift (see #72), no opening shock, no recovery component in the schema.

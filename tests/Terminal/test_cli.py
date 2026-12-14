@@ -287,6 +287,60 @@ def test_bare_grzywka_nozzle_with_capture_area(capsys: pytest.CaptureFixture[str
     assert payload["results"]["area_ratio"] > 1.0
 
 
+def test_bare_run_takes_wind_and_rail_options(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify wind and rail options reach the solver from bare mode and show in the results."""
+    argv = [
+        *BARE_RUN, "--no-log", "--json",
+        "--set", "wind_speed_ms=5", "--set", "rail_length_m=6", "--set", "thrust_direction=gravity_turn",
+    ]
+    assert _exit_code(argv) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["params"]["wind_speed_ms"] == 5.0
+    assert payload["params"]["thrust_direction"] == "gravity_turn"
+    assert payload["results"]["rail_departure_velocity"] > 0.0
+
+
+def test_bare_parachute_descent_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the parachute descent runs from bare mode: flight to apogee, then both parachutes."""
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "parachute_descent",
+        "--no-log", "--json", "--set", "descent_speed_limit_ms=8",
+    ]
+    assert _exit_code(argv) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert results["descent_time"] > results["main_deployment_time"] > 0.0
+    assert 5.0 < results["main_descent_speed"] < 8.0
+    assert results["landing_x"] > 0.0
+
+
+def test_bare_launch_angle_optimizer_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the launch angle optimizer runs from bare mode and finds a sensible optimum."""
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "launch_angle_optimizer",
+        "--no-log", "--json", "--set", "initial_angle_deg=45",
+    ]
+    assert _exit_code(argv) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert 35.0 < results["launch_angle_deg"] < 55.0
+    assert results["flight_range"] > 1000.0
+    assert results["n_simulations"] >= 1
+
+
+def test_bare_launch_angle_optimizer_takes_wind_and_rail(capsys: pytest.CaptureFixture[str]) -> None:
+    """Wind and rail options reach the optimizer: a tailwind gives a longer best range than a headwind."""
+    base = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "launch_angle_optimizer",
+        "--no-log", "--json", "--set", "rail_length_m=8",
+    ]
+    ranges = []
+    for wind in ("10", "-10"):
+        assert _exit_code([*base, "--set", f"wind_speed_ms={wind}"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["params"]["wind_speed_ms"] == float(wind)
+        ranges.append(payload["results"]["flight_range"])
+    assert ranges[0] > ranges[1]
+
+
 def test_bare_bates_grain_run(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify the BATES grain runs from bare mode and --set changes the motor."""
     argv = ["-b", "--vehicle", str(HARPOON_PATH), "--solver", "bates_grain", "--no-log", "--json"]
