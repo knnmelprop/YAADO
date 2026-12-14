@@ -182,3 +182,61 @@ class GmshMeshResults(BaseAnalysisResults):
     wetted_area: SquareMeters
     base_area: SquareMeters
     assumptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class OpenVSPComponent:
+    """One vehicle component in the OpenVSP model.
+
+    Attributes:
+        name: Component name in the vehicle.
+        geoms: Names of its OpenVSP geoms: one per fin, one for a mirrored wing.
+        expected_volume: Volume of its geoms from YAADO's outer shape, fins and wings
+            measured to their roots inside the body.
+        volume: The same volume as OpenVSP measured it, or None if OpenVSP did not run.
+        wetted_area: Its exposed surface in OpenVSP, or None if OpenVSP did not run.
+    """
+
+    name: str
+    geoms: tuple[str, ...]
+    expected_volume: CubicMeters
+    volume: CubicMeters | None
+    wetted_area: SquareMeters | None
+
+
+@dataclass(frozen=True)
+class OpenVSPExportResults(BaseAnalysisResults):
+    """OpenVSP model of a vehicle: the script that builds it, and the model if OpenVSP ran.
+
+    Attributes:
+        script_file: AngelScript among the run's artifacts that builds the model.
+        model_file: OpenVSP model (``.vsp3``) among the run's artifacts, or None if
+            OpenVSP did not run.
+        stl_file: Surface triangles OpenVSP exported, or None if OpenVSP did not run.
+        openvsp_version: Version of OpenVSP that ran the script, or None.
+        surfaces: Fin sets and wings in the model.
+        left_out: Lifting surfaces that are not in the model.
+        n_geoms: OpenVSP geoms the script adds.
+        components: Body, fin sets and wings with their volumes.
+        expected_volume: Sum of the components' expected volumes.
+        volume: Sum of the components' volumes in OpenVSP, or None.
+        volume_error: ``volume`` over ``expected_volume`` minus one, or None.
+        wetted_area: Exposed surface of the whole model in OpenVSP, or None.
+        assumptions: Choices made where the vehicle leaves the shape open.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("n_geoms", "wetted_area", "volume_error")
+
+    script_file: str
+    model_file: str | None
+    stl_file: str | None
+    openvsp_version: str | None
+    surfaces: tuple[str, ...]
+    left_out: tuple[str, ...]
+    n_geoms: int
+    components: tuple[OpenVSPComponent, ...]
+    expected_volume: CubicMeters
+    volume: CubicMeters | None
+    volume_error: Dimensionless | None
+    wetted_area: SquareMeters | None
+    assumptions: tuple[str, ...]

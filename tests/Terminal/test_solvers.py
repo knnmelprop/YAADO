@@ -29,7 +29,12 @@ from Terminal.solvers import (
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
-from YAADO_Core.modules.airframe.containers import GmshMeshResults, GmshSliceResults
+from YAADO_Core.modules.airframe.containers import (
+    GmshMeshResults,
+    GmshSliceResults,
+    OpenVSPExportResults,
+)
+from YAADO_Core.modules.airframe.generator_methods import openvsp
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
 from YAADO_Core.modules.airframe.mesher_methods import gmsh_euler
 from YAADO_Core.modules.flight_dynamics.containers import PointMassBoostResults
@@ -47,9 +52,11 @@ from YAADO_Core.modules.stability_control.containers import (
     DatcomStabilityResults,
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
+    AvlResults,
     SU2ConfigResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
@@ -831,3 +838,111 @@ def test_execute_su2_run_saves_coefficients_and_figures(
                  "artifacts/su2_mach2p00_aoa4p00.cfg", "artifacts/su2_su2_mach2p00_aoa4p00.log",
                  "results.json"):
         assert (tmp_path / run.output_dir / name).is_file(), name
+
+
+def _avl_descriptor() -> SolverDescriptor:
+    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "avl_vortex_lattice")
+
+
+def test_avl_compatibility_lists_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    is_ready, msg = check_solver_compatibility(
+        _avl_descriptor(), BaseVehicleConfig.from_toml(HARPOON_PATH)
+    )
+    assert is_ready
+    assert msg == "Ready (fuselage, aft_control_fins, mid_body_wings); not placed: planar_equivalent"
+
+    is_ready, msg = check_solver_compatibility(_avl_descriptor(), BaseVehicleConfig(name="Glider"))
+    assert not is_ready and "body" in msg.lower()
+
+    bare = BaseVehicleConfig.from_toml(HARPOON_PATH).model_dump()
+    bare["aero_surfaces"] = {}
+    is_ready, msg = check_solver_compatibility(
+        _avl_descriptor(), BaseVehicleConfig.model_validate(bare)
+    )
+    assert not is_ready and "at least one fin set" in msg
+
+    monkeypatch.setattr(avl_runner, "avl_problem", lambda: "OptVL does not load: boom")
+    is_ready, msg = check_solver_compatibility(
+        _avl_descriptor(), BaseVehicleConfig.from_toml(HARPOON_PATH)
+    )
+    assert (is_ready, msg) == (False, "OptVL does not load: boom")
+
+
+@pytest.mark.skipif(avl_runner.avl_problem() is not None, reason="OptVL does not load")
+def test_execute_avl_saves_the_model_pictures_and_deck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+
+    run = execute_solver(_avl_descriptor(), vehicle, {"alpha_list_deg": (0.0, 4.0)})
+
+    assert isinstance(run.results, AvlResults)
+    assert run.output_dir is not None
+    run_dir = tmp_path / run.output_dir
+    for figure in ("avl_model.png", "loading.png", "coefficients.png"):
+        assert (run_dir / "figures" / figure).is_file()
+    for artifact in ("AGM-84_HARPOON.avl", "fuselage_body.dat", "sweep.csv", "controls.csv"):
+        assert (run_dir / "artifacts" / artifact).is_file()
+    assert (run_dir / "results.json").is_file()
+    assert any("slender-body source line" in w for w in run.warnings)
+    headline = {name for name, _, _ in _avl_descriptor().headline_outputs}
+    assert headline <= set(run.results.scalars()) | {"alpha_trim"}
+
+
+def _openvsp_descriptor() -> SolverDescriptor:
+    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "openvsp_model")
+
+
+def test_openvsp_compatibility_says_whether_openvsp_builds_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harpoon = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    monkeypatch.setattr(openvsp, "openvsp_status", lambda: ("3.57.1", None))
+    assert check_solver_compatibility(_openvsp_descriptor(), harpoon) == (
+        True,
+        "Ready (fuselage, aft_control_fins, mid_body_wings; OpenVSP 3.57.1)",
+    )
+    monkeypatch.setattr(openvsp, "openvsp_status", lambda: (None, openvsp.MISSING_MESSAGE))
+    is_ready, msg = check_solver_compatibility(_openvsp_descriptor(), harpoon)
+    assert is_ready and msg.startswith("Ready (fuselage, aft_control_fins, mid_body_wings), script only")
+
+    is_ready, msg = check_solver_compatibility(_openvsp_descriptor(), BaseVehicleConfig(name="Glider"))
+    assert not is_ready
+
+
+def test_execute_openvsp_without_openvsp_writes_the_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(openvsp, "openvsp_status", lambda: (None, openvsp.MISSING_MESSAGE))
+
+    run = execute_solver(_openvsp_descriptor(), vehicle)
+
+    assert isinstance(run.results, OpenVSPExportResults)
+    assert run.results.model_file is None
+    assert run.output_dir is not None
+    assert (tmp_path / run.output_dir / "artifacts" / "ALVRJ.vspscript").is_file()
+    assert not (tmp_path / run.output_dir / "figures" / "openvsp_model.png").exists()
+    assert openvsp.MISSING_MESSAGE in run.warnings
+
+
+@pytest.mark.skipif(openvsp.openvsp_status()[1] is not None, reason="OpenVSP is not available")
+def test_execute_openvsp_builds_and_draws_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+
+    run = execute_solver(_openvsp_descriptor(), vehicle, {"surfaces": "aft_control_fins"})
+
+    assert isinstance(run.results, OpenVSPExportResults)
+    assert run.results.surfaces == ("aft_control_fins",)
+    assert run.results.n_geoms == 5
+    assert run.output_dir is not None
+    run_dir = tmp_path / run.output_dir
+    for artifact in ("AGM-84_HARPOON.vspscript", "AGM-84_HARPOON.vsp3", "AGM-84_HARPOON.stl"):
+        assert (run_dir / "artifacts" / artifact).is_file()
+    assert (run_dir / "figures" / "openvsp_model.png").is_file()
+    assert (run_dir / "results.json").is_file()

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore.propulsion import RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.powerplant.containers import ConicalInletResults
@@ -99,7 +101,7 @@ def test_detached_recovery_is_the_normal_shock_bound() -> None:
     assert recovery == pytest.approx(normal_shock(1.5, 1.4)[1] * 0.97)
 
 
-def _run(**settings: float) -> ConicalInletResults:
+def _run(**settings: Any) -> ConicalInletResults:
     analysis = ConicalInletAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(ALVRJ_PATH), enable_logging=False, **settings)
     return analysis.execute()
@@ -128,7 +130,9 @@ def test_analysis_reports_detachment() -> None:
 def test_analysis_reads_the_spike_from_the_vehicle() -> None:
     """spike_half_angle on the ramjet is used when no setting is given."""
     vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
-    vehicle.propulsion["sustainer"].spike_half_angle = 15.0
+    sustainer = vehicle.propulsion["sustainer"]
+    assert isinstance(sustainer, RamjetEngine)
+    sustainer.spike_half_angle = 15.0
     analysis = ConicalInletAnalysis()
     analysis.setup(vehicle, enable_logging=False)
     assert analysis.execute().cone_half_angle == 15.0
