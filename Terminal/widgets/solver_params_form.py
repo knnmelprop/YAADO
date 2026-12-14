@@ -91,6 +91,9 @@ class SolverParamsForm(VerticalScroll):
         ) -> None:
             super().__init__()
             self.form = form
+            # The solver the form showed when the value changed. The form can be
+            # remounted for another solver before this message is handled.
+            self.descriptor = form.descriptor
             self.name = name
             self.value = value
             self.is_valid = is_valid

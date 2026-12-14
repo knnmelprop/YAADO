@@ -26,3 +26,21 @@ For example:
 4. The optimized parameters are returned to the user.
 
 In short: **OpenMDAO provides the horsepower, SUAVE provides the pilot, and YAADO provides the steering wheel.**
+
+## Launch Angle Optimizer
+
+* **Module**: [`launch_angle_optimizer.py`](launch_angle_optimizer.py)
+* **Status**: First OpenMDAO loop in FlightDeck.
+
+`optimize_launch_angle(vehicle, ...)` finds the launch angle that maximizes the ground range of the 3-DOF point-mass flight (`PointMass3DOFBoostAnalysis` with `stop_at_burnout=False`). It returns a frozen `LaunchAngleOptimum` with the optimal angle, the maximum range and the number of simulations. The OpenMDAO `Problem` is hidden: the caller never builds one.
+
+* One design variable (`launch_angle_deg`, default bounds 5-85 deg) and one objective (`flight_range`, maximized).
+* The simulation has no analytic derivatives, so the component uses forward finite differences with a 0.5 deg step (so the upper bound is at most 89.5 deg), and the driver is SciPy SLSQP. A flight that does not reach the ground within `t_max_s` raises an error instead of giving a truncated range. SLSQP needs fewer simulations than a gradient-free method such as COBYLA for one smooth variable.
+* `om.Problem(reports=False)`: no `reports/` folder is written.
+* Each simulation takes a few seconds, and a run needs about 20 to 30 simulations, finite-difference ones included (a minute or two). The search starts at 30 deg by default, below the usual optimum.
+
+The optimum is flat: the range changes by less than 0.1% within about 1 deg of the optimum, so the angle is known to roughly 0.1-0.3 deg, not better.
+
+### Running the launch angle optimizer from the Flight Deck and bare mode
+
+`LaunchAngleOptimizerAnalysis` runs `optimize_launch_angle()` through the common analysis interface, so it appears in the Flight Deck as "Launch Angle Optimizer" and runs from `yaado -b --vehicle <toml> --solver launch_angle_optimizer`. Options: `initial_angle_deg`, `lower_bound_deg`, `upper_bound_deg`, `altitude_m`, `ground_altitude_m`, `t_max_s`, and the same wind, rail and thrust-direction options as the 3-DOF run (`wind_speed_ms`, `wind_ref_height_m`, `wind_shear_exponent`, `rail_length_m`, `thrust_direction`, `pitch_over_time_s`, `burnout_elevation_deg`), so the optimizer flies the same vehicle as the main run. It cannot be cancelled in the middle of a run (each of the 20 to 30 simulations finishes first).

@@ -17,6 +17,12 @@ from YAADO_Core.ComponentStore import (
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
 )
+from YAADO_Core.FlightDeck.launch_angle_optimizer import (
+    DEFAULT_ANGLE_BOUNDS_DEG,
+    DEFAULT_FD_STEP_DEG,
+    DEFAULT_INITIAL_ANGLE_DEG,
+    LaunchAngleOptimizerAnalysis,
+)
 from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysis,
     BaseAnalysisResults,
@@ -355,7 +361,11 @@ def _body_param(description: str) -> SolverParam:
 
 
 # Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
-_FLIGHT_SOLVER_IDS: tuple[str, ...] = ("point_mass_3dof_boost", "parachute_descent")
+_FLIGHT_SOLVER_IDS: tuple[str, ...] = (
+    "point_mass_3dof_boost",
+    "parachute_descent",
+    "launch_angle_optimizer",
+)
 
 
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
@@ -394,6 +404,83 @@ def thrust_direction_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
 def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """CAD axes a vehicle can lie along."""
     return tuple(Choice(axis, f"{axis} axis") for axis in gmsh_slicer.AXES)
+
+
+# Form fields for the options above, shared by the 3-DOF run and the launch angle optimizer.
+_BOOST_ENVIRONMENT_SOLVER_PARAMS: tuple[SolverParam, ...] = (
+    SolverParam(
+        name="wind_speed_ms",
+        label="Wind Speed",
+        symbol="v_w",
+        unit="m/s",
+        param_type=float,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+        description="Horizontal wind at the reference height; positive is a tailwind",
+    ),
+    SolverParam(
+        name="wind_ref_height_m",
+        label="Wind Reference Height",
+        symbol="h_w",
+        unit="m",
+        param_type=float,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+        description="Height above ground at which the wind speed is given",
+        min_value=0.1,
+    ),
+    SolverParam(
+        name="wind_shear_exponent",
+        label="Wind Shear Exponent",
+        symbol="α_w",
+        unit="-",
+        param_type=float,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+        description="Power-law exponent of the wind profile; 0 is a constant wind",
+        min_value=0.0,
+    ),
+    SolverParam(
+        name="rail_length_m",
+        label="Launch Rail Length",
+        symbol="L_rail",
+        unit="m",
+        param_type=float,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+        description="Rail that holds the launch angle; 0 means no rail",
+        min_value=0.0,
+    ),
+    SolverParam(
+        name="thrust_direction",
+        label="Thrust Direction",
+        symbol="dir",
+        unit="",
+        param_type=str,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+        description="Where the thrust points after the rail",
+        choices=thrust_direction_choices,
+        preselect=True,
+    ),
+    SolverParam(
+        name="pitch_over_time_s",
+        label="Pitch-Over Start",
+        symbol="t_po",
+        unit="s",
+        param_type=float,
+        default=PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+        description="Start of the pitch-over schedule, after ignition",
+        min_value=0.0,
+    ),
+    SolverParam(
+        name="burnout_elevation_deg",
+        label="Burnout Elevation",
+        symbol="γ_bo",
+        unit="deg",
+        param_type=float,
+        default=None,
+        description="Thrust elevation at burnout; needed for the pitch-over schedule",
+        min_value=0.0,
+        max_value=90.0,
+        placeholder="none",
+    ),
+)
 
 
 REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
@@ -471,78 +558,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 default=True,
                 description="Terminate integration at motor burnout",
             ),
-            SolverParam(
-                name="wind_speed_ms",
-                label="Wind Speed",
-                symbol="v_w",
-                unit="m/s",
-                param_type=float,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
-                description="Horizontal wind at the reference height; positive is a tailwind",
-            ),
-            SolverParam(
-                name="wind_ref_height_m",
-                label="Wind Reference Height",
-                symbol="h_w",
-                unit="m",
-                param_type=float,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
-                description="Height above ground at which the wind speed is given",
-                min_value=0.1,
-            ),
-            SolverParam(
-                name="wind_shear_exponent",
-                label="Wind Shear Exponent",
-                symbol="α_w",
-                unit="-",
-                param_type=float,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
-                description="Power-law exponent of the wind profile; 0 is a constant wind",
-                min_value=0.0,
-            ),
-            SolverParam(
-                name="rail_length_m",
-                label="Launch Rail Length",
-                symbol="L_rail",
-                unit="m",
-                param_type=float,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
-                description="Rail that holds the launch angle; 0 means no rail",
-                min_value=0.0,
-            ),
-            SolverParam(
-                name="thrust_direction",
-                label="Thrust Direction",
-                symbol="dir",
-                unit="",
-                param_type=str,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
-                description="Where the thrust points after the rail",
-                choices=thrust_direction_choices,
-                preselect=True,
-            ),
-            SolverParam(
-                name="pitch_over_time_s",
-                label="Pitch-Over Start",
-                symbol="t_po",
-                unit="s",
-                param_type=float,
-                default=PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
-                description="Start of the pitch-over schedule, after ignition",
-                min_value=0.0,
-            ),
-            SolverParam(
-                name="burnout_elevation_deg",
-                label="Burnout Elevation",
-                symbol="γ_bo",
-                unit="deg",
-                param_type=float,
-                default=None,
-                description="Thrust elevation at burnout; needed for the pitch-over schedule",
-                min_value=0.0,
-                max_value=90.0,
-                placeholder="none",
-            ),
+            *_BOOST_ENVIRONMENT_SOLVER_PARAMS,
         ),
     ),
     SolverDescriptor(
@@ -2292,6 +2308,89 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.0,
                 placeholder="TOML",
             ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="launch_angle_optimizer",
+        name="Launch Angle Optimizer",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=LaunchAngleOptimizerAnalysis.fidelity,
+        solver_cls=LaunchAngleOptimizerAnalysis,
+        description=(
+            "Finds the launch angle for maximum ground range with OpenMDAO: a gradient-based "
+            "search that runs the full 3-DOF flight about 20 to 30 times, so it takes a minute or two."
+        ),
+        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        headline_outputs=(
+            ("launch_angle_deg", "deg", "Best Launch Angle"),
+            ("flight_range", "m", "Maximum Range"),
+            ("n_simulations", "-", "Simulations Run"),
+        ),
+        parameters=(
+            SolverParam(
+                name="initial_angle_deg",
+                label="Starting Angle",
+                symbol="γ_start",
+                unit="deg",
+                param_type=float,
+                default=DEFAULT_INITIAL_ANGLE_DEG,
+                description="Angle the search starts from. The best angle is flat, so it is found to about 0.1-0.3 deg",
+                min_value=0.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="lower_bound_deg",
+                label="Lowest Angle",
+                symbol="γ_min",
+                unit="deg",
+                param_type=float,
+                default=DEFAULT_ANGLE_BOUNDS_DEG[0],
+                description="Lowest launch angle searched",
+                min_value=0.0,
+                max_value=89.0,
+            ),
+            SolverParam(
+                name="upper_bound_deg",
+                label="Highest Angle",
+                symbol="γ_max",
+                unit="deg",
+                param_type=float,
+                default=DEFAULT_ANGLE_BOUNDS_DEG[1],
+                description="Highest launch angle searched",
+                min_value=1.0,
+                max_value=90.0 - DEFAULT_FD_STEP_DEG,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Launch Altitude",
+                symbol="h₀",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+                description="Launch pad altitude above MSL",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="ground_altitude_m",
+                label="Ground Altitude",
+                symbol="h_g",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_GROUND_ALTITUDE_M,
+                description="Ground elevation for the ballistic impact",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="t_max_s",
+                label="Max Flight Time",
+                symbol="t_max",
+                unit="s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+                description="Longest simulated flight",
+                min_value=1.0,
+            ),
+            *_BOOST_ENVIRONMENT_SOLVER_PARAMS,
         ),
     ),
 )
