@@ -169,8 +169,9 @@ class ParachuteDescentResults(BaseAnalysisResults):
         descent_time: Time from apogee to landing [s].
         main_deployment_time: Time from apogee to main opening [s].
         landing_x: Downrange position at landing [m].
-        peak_deceleration: Largest parachute drag deceleration ``D / m``, which occurs
-            when the main opens [m/s^2].
+        peak_deceleration: Largest parachute drag deceleration ``D / m`` over the descent,
+            usually at main opening, or at drogue opening after a fast apogee [m/s^2].
+            With instant opening this is an upper bound, not an opening-shock load.
         landing_speed_within_limit: Whether the touchdown speed is within the user's
             limit; None if no limit was given.
         samples: Dense time history of the descent.

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
+from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.containers import (
     ParachuteConfig,
@@ -77,7 +78,7 @@ def test_steady_speed_formula() -> None:
     """v = sqrt(2 m g / (rho Cd A)) with the ISA density at the altitude."""
     rho = isa_atmosphere(1500.0).density
     area = math.pi / 4.0 * 1.2**2
-    expected = math.sqrt(2.0 * 15.0 * 9.80665 / (rho * 1.8 * area))
+    expected = math.sqrt(2.0 * 15.0 * G0 / (rho * 1.8 * area))
     assert steady_descent_speed(15.0, 1.8, 1.2, 1500.0) == pytest.approx(
         expected, rel=1e-12
     )
@@ -107,7 +108,7 @@ def test_sizing_round_trip(
 def test_sizing_formula_and_validation() -> None:
     """D = sqrt(8 m g / (pi rho Cd v^2)); invalid inputs raise ValueError."""
     rho = isa_atmosphere(0.0).density
-    expected = math.sqrt(8.0 * 12.0 * 9.80665 / (math.pi * rho * 2.2 * 6.0**2))
+    expected = math.sqrt(8.0 * 12.0 * G0 / (math.pi * rho * 2.2 * 6.0**2))
     assert size_main_diameter(12.0, 6.0, 2.2) == pytest.approx(expected, rel=1e-12)
     assert size_main_diameter(12.0, 3.0, 2.2) == pytest.approx(
         2.0 * expected, rel=1e-12
@@ -162,7 +163,7 @@ def test_peak_deceleration_at_main_opening(
     area = math.pi / 4.0 * main_diameter**2
     expected = 0.5 * rho * float(samples.speed_ms[i]) ** 2 * MAIN_CD * area / MASS
     assert descent.peak_deceleration == pytest.approx(expected, rel=1e-3)
-    assert descent.peak_deceleration > 9.80665
+    assert descent.peak_deceleration > G0
 
 
 def test_limit_flag_in_results(

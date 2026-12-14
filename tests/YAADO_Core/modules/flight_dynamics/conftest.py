@@ -8,6 +8,7 @@ from YAADO_Core.ComponentStore import MassProperties
 from YAADO_Core.ComponentStore.aero_surfaces import Fins
 from YAADO_Core.ComponentStore.body import AxisymmetricBody
 from YAADO_Core.ComponentStore.propulsion import SolidMotor
+from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.containers import PointMassBoostResults
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
@@ -22,8 +23,8 @@ def build_generic_rocket() -> BaseVehicleConfig:
         isp_vacuum=210.0,
         propellant_mass=8.0,
         burn_time=4.0,
-        thrust_mean=180.0 * (8.0 / 4.0) * 9.80665,
-        thrust_peak=180.0 * (8.0 / 4.0) * 9.80665 * 1.2,
+        thrust_mean=180.0 * (8.0 / 4.0) * G0,
+        thrust_peak=180.0 * (8.0 / 4.0) * G0 * 1.2,
         propellant_density=1750.0,
     )
     body = AxisymmetricBody(

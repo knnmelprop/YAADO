@@ -143,7 +143,7 @@ results = analysis.execute()
 
 * **Method class**: `ParachuteDescentAnalysis` in [`parachute_descent.py`](parachute_descent.py)
 * **Fidelity**: Level 0 (planar point mass)
-* **Status**: New. It is not connected to the Terminal yet.
+* **Status**: New. Runs from the Flight Deck and bare mode as the solver "Parachute Descent".
 
 This analysis starts at the apogee of a full 3-DOF flight (`stop_at_burnout=False`) and does not change `boost_dynamics()`. The vehicle has its burnout mass. The drogue opens at apogee and the main opens at `main_deployment_altitude` above the ground. Both open instantly: there is no opening-shock or inflation model. The horizontal speed at apogee is the start speed, and drag opposes the velocity relative to the air with the ISA density (no wind).
 

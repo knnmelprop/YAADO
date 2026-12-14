@@ -322,16 +322,17 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             burnout_mass_kg = resolve_booster_params_from_vehicle(
                 vehicle, motor_name=motor_name, body_name=body_name, fins_name=fins_name
             ).burnout_mass_kg
+            ground_m = flight.samples.ground_altitude_m if flight.samples is not None else 0.0
             if drogue_diameter_m is None:
                 drogue_diameter_m = size_main_diameter(
                     burnout_mass_kg,
                     drogue_speed_target_ms,
                     drogue_cd,
-                    altitude_m=main_deployment_altitude_m,
+                    altitude_m=ground_m + main_deployment_altitude_m,
                 )
             if main_diameter_m is None:
                 main_diameter_m = size_main_diameter(
-                    burnout_mass_kg, landing_speed_target_ms, main_cd
+                    burnout_mass_kg, landing_speed_target_ms, main_cd, altitude_m=ground_m
                 )
             parachutes = ParachuteConfig(
                 drogue_cd=drogue_cd,
