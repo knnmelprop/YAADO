@@ -40,6 +40,7 @@ The solver steps the web from 0 to `(Do - Di) / 2` and converts it to time with 
 * The ambient pressure is constant over the burn. Tail-off after burnout and ignition transients are not modelled.
 * The grain is not eroded, and the burn-rate law is the same for the whole burn.
 * Flow separation is not modelled. `solve_bates_burn()` raises a `ValueError` when the exit pressure falls below 0.4 of the ambient pressure at any step (Summerfield criterion, `SEPARATION_PRESSURE_RATIO`), because the ideal `C_F` is not valid there and can even turn negative. Use a smaller throat or area ratio, or a lower ambient pressure. `nozzle_exit_pressure_ratio(area_ratio, gamma)` gives `pe / Pc`.
+* The throat must be smaller than the initial core (port); otherwise the core, not the throat, would choke the flow, and `BatesGrainConfig` raises a `ValueError`. Erosive burning at a small port-to-throat ratio is not modelled.
 
 ### Tests
 

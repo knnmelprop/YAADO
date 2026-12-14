@@ -246,16 +246,25 @@ def test_thrust_is_positive_for_the_default_motor() -> None:
 
 
 def test_solver_rejects_separated_nozzle_flow() -> None:
-    """A large throat drops the chamber pressure so far that the nozzle would separate.
+    """A vacuum-sized nozzle (area ratio 40) at sea level would separate.
 
-    With a 50 mm throat the chamber pressure is about 2.8 bar and the ideal C_F turns
-    negative; the solver must refuse instead of returning a negative thrust.
+    Its exit pressure is about 0.13 of the ambient pressure, below the Summerfield
+    limit, where the ideal C_F is not valid; the solver must refuse.
     """
+    config = make_config(nozzle_area_ratio=40.0)
+    pe = nozzle_exit_pressure_ratio(40.0, 1.22) * solve_bates_burn(make_config()).chamber_pressure.min()
+    assert pe < SEPARATION_PRESSURE_RATIO * 101325.0
     with pytest.raises(ValueError, match="separate"):
-        solve_bates_burn(make_config(throat_area=math.pi / 4.0 * 0.05**2))
+        solve_bates_burn(config)
 
 
 def test_overexpanded_nozzle_is_accepted_in_vacuum() -> None:
-    """The same motor is valid without ambient pressure, where the nozzle always flows full."""
-    profile = solve_bates_burn(make_config(throat_area=math.pi / 4.0 * 0.05**2, ambient_pressure=0.0))
+    """The same nozzle is valid without ambient pressure, where it always flows full."""
+    profile = solve_bates_burn(make_config(nozzle_area_ratio=40.0, ambient_pressure=0.0))
     assert np.all(profile.thrust > 0.0)
+
+
+def test_config_rejects_throat_larger_than_core() -> None:
+    """A throat as large as the core would choke in the core, not at the nozzle."""
+    with pytest.raises(ValueError, match="core"):
+        make_config(throat_area=math.pi / 4.0 * 0.03**2)

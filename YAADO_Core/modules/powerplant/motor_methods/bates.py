@@ -31,7 +31,7 @@ from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysisResults,
     FidelityLevel,
 )
-from YAADO_Core.Foundation.constants import G0
+from YAADO_Core.Foundation.constants import G0, P0_ISA
 from YAADO_Core.Foundation.units import (
     Dimensionless,
     Kilograms,
@@ -119,6 +119,15 @@ class BatesGrainConfig:
                 raise ValueError(f"{name} must be positive.")
         if self.ambient_pressure < 0.0:
             raise ValueError("ambient_pressure must not be negative.")
+        if self.throat_area >= 0.25 * math.pi * self.core_diameter**2:
+            raise ValueError(
+                "throat_area must be smaller than the initial core (port) area; otherwise the "
+                "core, not the nozzle throat, chokes the flow."
+            )
+        if self.nozzle_area_ratio <= 1.0:
+            raise ValueError("nozzle_area_ratio must be greater than 1.")
+        if self.gamma <= 1.0:
+            raise ValueError("gamma must be greater than 1.")
 
     @property
     def web(self) -> Meters:
@@ -236,7 +245,8 @@ def nozzle_thrust_coefficient(
     Eq. 80), then the exit pressure ratio (Eq. 44), the momentum part of ``C_F``, and
     adds the pressure term. The cone loss ``(1 + cos(alpha)) / 2`` (NASA TM-105176,
     Eq. 7) applies to the momentum part only. Viscous losses and flow separation are
-    not included.
+    not included, so for a strongly overexpanded nozzle the result is not physical and
+    can even be negative; :func:`solve_bates_burn` refuses such cases.
 
     Args:
         area_ratio: Exit-to-throat area ratio ``epsilon`` (> 1).
@@ -455,7 +465,7 @@ class BatesGrainAnalysis(BaseAnalysis[BatesGrainResults]):
     DEFAULT_AREA_RATIO: ClassVar[float] = 6.0
     DEFAULT_HALF_ANGLE_DEG: ClassVar[float] = 12.0
     DEFAULT_GAMMA: ClassVar[float] = 1.22
-    DEFAULT_AMBIENT_PRESSURE_PA: ClassVar[float] = 101325.0
+    DEFAULT_AMBIENT_PRESSURE_PA: ClassVar[float] = P0_ISA
 
     def __init__(self, name: str = "bates_grain") -> None:
         super().__init__(name)
