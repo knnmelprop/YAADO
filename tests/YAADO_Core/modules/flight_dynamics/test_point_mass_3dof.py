@@ -714,7 +714,7 @@ def test_format_sweep_csv_preserves_columns_for_both_modes(
 def _full_flight(vehicle: BaseVehicleConfig, **setup_kwargs: Any) -> PointMassBoostResults:
     """Run a full flight (``stop_at_burnout=False``) with the given setup overrides."""
     analysis = PointMass3DOFBoostAnalysis()
-    analysis.setup(vehicle, stop_at_burnout=False, **setup_kwargs)
+    analysis.setup(vehicle, stop_at_burnout=False, enable_logging=False, **setup_kwargs)
     return analysis.execute()
 
 
@@ -781,6 +781,7 @@ def test_wind_and_rail_settings_are_validated(vehicle: BaseVehicleConfig) -> Non
         {"pitch_over_time_s": -1.0},
         {"thrust_direction": "spiral"},
         {"thrust_direction": "pitch_schedule"},
+        {"thrust_direction": "pitch_schedule", "burnout_elevation_deg": 40.0, "pitch_over_time_s": 100.0},
     ):
         with pytest.raises(ValueError):
             resolve_booster_params_from_vehicle(vehicle, **bad)  # type: ignore[arg-type]
@@ -820,7 +821,7 @@ def test_vehicle_stays_on_rail_line_until_departure(vehicle: BaseVehicleConfig) 
     """On the rail the velocity direction equals the launch angle; the vehicle never moves back."""
     angle_deg = 70.0
     analysis = PointMass3DOFBoostAnalysis()
-    analysis.setup(vehicle, rail_length_m=8.0, launch_angle_deg=angle_deg)
+    analysis.setup(vehicle, rail_length_m=8.0, launch_angle_deg=angle_deg, enable_logging=False)
     results = analysis.execute()
     assert results.samples is not None
     s = results.samples
@@ -879,10 +880,28 @@ def test_thrust_direction_modes(vehicle: BaseVehicleConfig) -> None:
     assert thrust_elevation_rad(2.0, velocity, sched, on_rail=True) == pytest.approx(launch)
 
 
+def test_gravity_turn_follows_the_air_relative_velocity(vehicle: BaseVehicleConfig) -> None:
+    """With wind, the gravity turn points the thrust along the velocity relative to the air."""
+    params = resolve_booster_params_from_vehicle(
+        vehicle,
+        launch_angle_deg=80.0,
+        thrust_direction="gravity_turn",
+        wind_speed_ms=-15.0,
+        wind_shear_exponent=0.0,
+        cd_body_subsonic=0.0,
+        cd_body_transonic=0.0,
+        cd_body_supersonic=0.0,
+        cd_wave_per_fin=0.0,
+    )
+    vx, vh = 30.0, 40.0
+    _, _, ax, ah = boost_dynamics(0.5, np.array([50.0, 300.0, vx, vh]), params)
+    assert math.atan2(ah + G0, ax) == pytest.approx(math.atan2(vh, vx + 15.0), rel=1e-9)
+
+
 def test_gravity_turn_curves_the_trajectory(vehicle: BaseVehicleConfig) -> None:
     """After the rail, the gravity turn flattens the flight path angle monotonically during boost."""
     analysis = PointMass3DOFBoostAnalysis()
-    analysis.setup(vehicle, rail_length_m=6.0, thrust_direction="gravity_turn", launch_angle_deg=80.0)
+    analysis.setup(vehicle, rail_length_m=6.0, thrust_direction="gravity_turn", launch_angle_deg=80.0, enable_logging=False)
     results = analysis.execute()
     assert results.samples is not None
     s = results.samples

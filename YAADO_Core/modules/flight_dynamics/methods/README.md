@@ -45,7 +45,7 @@ The wind effect shows in `flight_range`, `apogee_altitude` and the burnout state
 | Setting | Default | Meaning |
 | :--- | :---: | :--- |
 | `rail_length_m` | 0 (no rail) | While the distance from the launch point is below this length, the motion is constrained to the rail at $`\theta_{launch}`$: $`dv/dt = (T - D_{\parallel})/m - g_0 \sin\theta_{launch}`$. The vehicle cannot slide back down the rail. |
-| `thrust_direction` | `"fixed"` | After the rail: `"fixed"` keeps $`\theta_{launch}`$; `"gravity_turn"` aligns thrust with the inertial velocity, $`\theta = \operatorname{atan2}(v_h, v_x)`$; `"pitch_schedule"` changes $`\theta`$ with a smoothstep from $`\theta_{launch}`$ at `pitch_over_time_s` to `burnout_elevation_deg` at burnout. |
+| `thrust_direction` | `"fixed"` | After the rail: `"fixed"` keeps $`\theta_{launch}`$; `"gravity_turn"` aligns thrust with the velocity relative to the air (a stable vehicle weathercocks into the wind), $`\theta = \operatorname{atan2}(v_h, v_x - v_w(h))`$, which is $`\operatorname{atan2}(v_h, v_x)`$ without wind; `"pitch_schedule"` changes $`\theta`$ with a smoothstep from $`\theta_{launch}`$ at `pitch_over_time_s` (before burnout) to `burnout_elevation_deg` at burnout. |
 | `pitch_over_time_s` | 0 | Start of the pitch schedule [s]. |
 | `burnout_elevation_deg` | none | Required for `"pitch_schedule"`. |
 

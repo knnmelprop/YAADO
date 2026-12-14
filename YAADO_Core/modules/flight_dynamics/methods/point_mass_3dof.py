@@ -338,8 +338,8 @@ class BoosterParams:
             0 gives a constant wind.
         rail_length_m: Launch rail length [m]; 0 means no rail.
         thrust_direction: Thrust direction once the vehicle has left the rail:
-            ``"fixed"`` (launch angle), ``"gravity_turn"`` (along the inertial
-            velocity) or ``"pitch_schedule"`` (smooth change to
+            ``"fixed"`` (launch angle), ``"gravity_turn"`` (along the velocity
+            relative to the air) or ``"pitch_schedule"`` (smooth change to
             ``burnout_elevation_deg``, starting at ``pitch_over_time_s``).
         pitch_over_time_s: Start of the pitch schedule [s after ignition].
         burnout_elevation_deg: Thrust elevation at burnout for ``"pitch_schedule"`` [deg].
@@ -392,6 +392,11 @@ class BoosterParams:
             )
         if self.thrust_direction == "pitch_schedule" and self.burnout_elevation_deg is None:
             raise ValueError("burnout_elevation_deg is required for the 'pitch_schedule' mode.")
+        if self.thrust_direction == "pitch_schedule" and self.pitch_over_time_s >= self.burn_time_s:
+            raise ValueError(
+                f"pitch_over_time_s ({self.pitch_over_time_s:g} s) must be before burnout "
+                f"({self.burn_time_s:g} s) for the 'pitch_schedule' mode."
+            )
 
     @property
     def burnout_mass_kg(self) -> float:
@@ -649,14 +654,15 @@ def thrust_elevation_rad(
     """Thrust elevation angle above horizontal [rad].
 
     On the rail, or in the ``"fixed"`` mode, it is the launch angle. After the rail:
-    ``"gravity_turn"`` aligns thrust with the inertial velocity (the launch angle is kept
-    while the speed is below ``VELOCITY_EPS_MS``), and ``"pitch_schedule"`` changes the
+    ``"gravity_turn"`` aligns thrust with the velocity relative to the air, as a stable
+    vehicle at zero angle of attack weathercocks into the wind; without wind this is
+    ``atan2(vh, vx)`` (the launch angle is kept while the speed is below ``VELOCITY_EPS_MS``), and ``"pitch_schedule"`` changes the
     angle from the launch angle to ``burnout_elevation_deg`` with a smoothstep between
     ``pitch_over_time_s`` and the burn time.
 
     Args:
         t_s: Time since ignition [s].
-        velocity_ms: Inertial velocity ``(vx, vh)`` [m/s].
+        velocity_ms: Velocity relative to the air ``(vx - v_w(h), vh)`` [m/s].
         params: Booster parameters.
         on_rail: True while the vehicle is still on the launch rail.
 
@@ -725,7 +731,7 @@ def boost_dynamics(t_s: float, state: np.ndarray, params: BoosterParams) -> list
 
     mass_kg = mass_at_time(t_s, params)
     on_rail = params.rail_length_m > 0.0 and rail_distance_m(x, h, params) < params.rail_length_m
-    angle_rad = thrust_elevation_rad(t_s, (vx, vh), params, on_rail)
+    angle_rad = thrust_elevation_rad(t_s, (vx_rel, vh), params, on_rail)
 
     if on_rail:
         rail_x, rail_h = math.cos(angle_rad), math.sin(angle_rad)
