@@ -29,6 +29,7 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
     BoosterParams,
     PointMass3DOFBoostAnalysis,
+    ThrustDirectionMode,
     derive_trajectory_metrics,
     integrate_boost_phase,
     resolve_booster_params_from_vehicle,
@@ -150,6 +151,13 @@ def optimize_launch_angle(
     motor_name: str | None = None,
     body_name: str | None = None,
     t_max_s: float = PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
+    wind_speed_ms: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+    wind_ref_height_m: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+    wind_shear_exponent: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+    rail_length_m: float = PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+    thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+    pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+    burnout_elevation_deg: float | None = None,
     fd_step_deg: float = DEFAULT_FD_STEP_DEG,
     tolerance: float = DEFAULT_TOLERANCE,
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -166,6 +174,13 @@ def optimize_launch_angle(
         motor_name: Optional motor name.
         body_name: Optional body name.
         t_max_s: Maximum flight duration [s].
+        wind_speed_ms: Wind at the reference height, positive is a tailwind [m/s].
+        wind_ref_height_m: Height above ground of the reference wind [m].
+        wind_shear_exponent: Power-law exponent of the wind profile.
+        rail_length_m: Launch rail length [m]; 0 means no rail.
+        thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
+        pitch_over_time_s: Start of the pitch schedule [s after ignition].
+        burnout_elevation_deg: Thrust elevation at burnout for the pitch schedule [deg].
         fd_step_deg: Finite-difference step of the gradient [deg].
         tolerance: SLSQP convergence tolerance (on the scaled range).
         max_iterations: Maximum number of SLSQP iterations.
@@ -199,6 +214,13 @@ def optimize_launch_angle(
         body_name=body_name,
         stop_at_burnout=False,
         t_max_s=t_max_s,
+        wind_speed_ms=wind_speed_ms,
+        wind_ref_height_m=wind_ref_height_m,
+        wind_shear_exponent=wind_shear_exponent,
+        rail_length_m=rail_length_m,
+        thrust_direction=thrust_direction,
+        pitch_over_time_s=pitch_over_time_s,
+        burnout_elevation_deg=burnout_elevation_deg,
     )
     return optimize_launch_angle_for_params(params, search)
 
@@ -296,6 +318,13 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
         fins_name: str | None = None,
         motor_name: str | None = None,
         body_name: str | None = None,
+        wind_speed_ms: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+        wind_ref_height_m: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+        wind_shear_exponent: float = PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+        rail_length_m: float = PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+        thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+        pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+        burnout_elevation_deg: float | None = None,
         **kwargs: Any,
     ) -> None:
         """Resolve the booster parameters and the search settings.
@@ -311,6 +340,13 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             fins_name: Optional fin set name.
             motor_name: Optional motor name.
             body_name: Optional body name.
+            wind_speed_ms: Wind at the reference height, positive is a tailwind [m/s].
+            wind_ref_height_m: Height above ground of the reference wind [m].
+            wind_shear_exponent: Power-law exponent of the wind profile.
+            rail_length_m: Launch rail length [m]; 0 means no rail.
+            thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
+            pitch_over_time_s: Start of the pitch schedule [s after ignition].
+            burnout_elevation_deg: Thrust elevation at burnout for the pitch schedule [deg].
             **kwargs: Not used.
 
         Raises:
@@ -330,6 +366,13 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             body_name=body_name,
             stop_at_burnout=False,
             t_max_s=t_max_s,
+            wind_speed_ms=wind_speed_ms,
+            wind_ref_height_m=wind_ref_height_m,
+            wind_shear_exponent=wind_shear_exponent,
+            rail_length_m=rail_length_m,
+            thrust_direction=thrust_direction,
+            pitch_over_time_s=pitch_over_time_s,
+            burnout_elevation_deg=burnout_elevation_deg,
         )
 
     def _compute(self) -> LaunchAngleOptimizerResults:

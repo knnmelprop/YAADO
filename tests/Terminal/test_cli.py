@@ -324,3 +324,18 @@ def test_bare_launch_angle_optimizer_run(capsys: pytest.CaptureFixture[str]) -> 
     assert 35.0 < results["launch_angle_deg"] < 55.0
     assert results["flight_range"] > 1000.0
     assert results["n_simulations"] >= 1
+
+
+def test_bare_launch_angle_optimizer_takes_wind_and_rail(capsys: pytest.CaptureFixture[str]) -> None:
+    """Wind and rail options reach the optimizer: a tailwind gives a longer best range than a headwind."""
+    base = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "launch_angle_optimizer",
+        "--no-log", "--json", "--set", "rail_length_m=8",
+    ]
+    ranges = []
+    for wind in ("10", "-10"):
+        assert _exit_code([*base, "--set", f"wind_speed_ms={wind}"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["params"]["wind_speed_ms"] == float(wind)
+        ranges.append(payload["results"]["flight_range"])
+    assert ranges[0] > ranges[1]
