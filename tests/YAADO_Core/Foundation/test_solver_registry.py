@@ -86,7 +86,15 @@ def test_solver_registry_query_methods(monkeypatch: pytest.MonkeyPatch):
     assert registry.available() == ["tool_a", "tool_b"]
 
 
-def test_default_registry_initially_empty():
-    """Verify DEFAULT_REGISTRY is initialized empty until methods are verified."""
-    assert DEFAULT_REGISTRY.all_solvers() == []
-    assert DEFAULT_REGISTRY.available() == []
+def test_default_registry_holds_only_verified_external_solvers():
+    """Verified methods register their solvers: AVL (a Python package), OpenVSP, SU2, XFOIL."""
+    import YAADO_Core.modules.airframe.generator_methods.openvsp
+    import YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner
+    import YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler
+    import YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner  # noqa: F401
+
+    assert DEFAULT_REGISTRY.all_solvers() == ["avl", "openvsp", "su2", "xfoil"]
+    assert DEFAULT_REGISTRY.get("avl").executable == ""
+    assert DEFAULT_REGISTRY.get("openvsp").executable == "vspscript"
+    assert DEFAULT_REGISTRY.get("xfoil").executable == "xfoil"
+    assert DEFAULT_REGISTRY.get("su2").executable == "SU2_CFD"

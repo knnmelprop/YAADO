@@ -21,11 +21,72 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Gmsh's system library and XFOIL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglu1-mesa xfoil
+          # The packaged XFOIL stops on harmless floating-point exceptions; this is the
+          # wrapper from YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md.
+          mkdir -p "$HOME/.local/lib" "$HOME/.local/bin"
+          echo 'void _gfortran_set_fpe(int v) { (void)v; }' | gcc -shared -fPIC -x c - -o "$HOME/.local/lib/xfoil_nofpe.so"
+          printf '#!/bin/sh\nLD_PRELOAD="$HOME/.local/lib/xfoil_nofpe.so" exec /usr/bin/xfoil "$@"\n' > "$HOME/.local/bin/xfoil"
+          chmod +x "$HOME/.local/bin/xfoil"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install SU2 v8.5.0
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/su2.zip" https://github.com/su2code/SU2/releases/download/v8.5.0/SU2-v8.5.0-linux64-omp.zip
+          echo "aadc800cd9df34deff99d4725f5897f620c9f2979f62ab235313311bf501f09b  $RUNNER_TEMP/su2.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/su2.zip" -d "$RUNNER_TEMP/su2-release"
+          unzip -q "$RUNNER_TEMP/su2-release/linux64-omp.zip" -d "$RUNNER_TEMP/su2"
+          chmod +x "$RUNNER_TEMP/su2/bin/SU2_CFD"
+          echo "SU2_RUN=$RUNNER_TEMP/su2/bin" >> "$GITHUB_ENV"
+
+      - name: Install OpenVSP 3.57.1
+        run: |
+          # The archived Ubuntu 26.04 package; apt also installs its libraries. Its install
+          # script calls desktop-file-install, which the runner image lacks.
+          curl -sSL -o "$RUNNER_TEMP/openvsp.deb" \
+            "https://openvsp.org/download.php?file=zips/old/linux/OpenVSP-3.57.1-Ubuntu-26.04_amd64.deb"
+          echo "201f940f3baaadeea3de832c20b10a440be2608ee79218676c97d0996b7383a7  $RUNNER_TEMP/openvsp.deb" | sha256sum -c -
+          sudo apt-get install -y desktop-file-utils
+          sudo apt-get install -y "$RUNNER_TEMP/openvsp.deb"
+
       - name: Install core runtime deps
         run: uv sync
 
-      - name: Bootstrap submodules and install SUAVE
-        run: ./external/bootstrap_submodules.sh
+      - name: Check that Gmsh, SU2, XFOIL and OpenVSP load, so that their tests run
+        run: |
+          uv run python -c "
+          from YAADO_Core.modules.airframe.generator_methods.openvsp import openvsp_status
+          from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
+          from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
+          from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import xfoil_problem
+          problems = [p for p in (gmsh_problem(), su2_problem(), xfoil_problem(), openvsp_status()[1]) if p]
+          assert not problems, problems
+          "
 
       - name: Run fast + cfd_smoke tiers
         run: uv run pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install core runtime deps
+        run: uv sync
+
+      - name: Ruff
+        run: uv run ruff check
+
+      - name: Mypy
+        run: uv run mypy

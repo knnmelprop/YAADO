@@ -7,9 +7,12 @@ hierarchy.
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import itertools
 import json
 import logging
+import shutil
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -149,6 +152,8 @@ class FlightLogger:
         # Folder layout: FlightLogs/{vehicle_name}/{analysis_name}_{datetime}/
         self.run_folder_name = f"{analysis_name}_{self.timestamp_str}"
         self.output_dir = Path("FlightLogs") / vehicle_name / self.run_folder_name
+        if self.enabled:
+            self._claim_run_folder()
         self.figures_dir = self.output_dir / "figures"
         self.artifacts_dir = self.output_dir / "artifacts"
         self.log_file_path = self.output_dir / "execution.log"
@@ -157,12 +162,30 @@ class FlightLogger:
         self._setup_directories()
         self._setup_logging()
 
+    def _claim_run_folder(self) -> None:
+        """Create a run folder no other run owns.
+
+        Two runs that start in the same second would otherwise share a folder, and
+        :meth:`discard` of one would delete the other's results. A clash gets ``-2``,
+        ``-3``, ... after the time, which keeps the name readable as a timestamp.
+        """
+        base = self.output_dir
+        base.parent.mkdir(parents=True, exist_ok=True)
+        for number in itertools.count(1):
+            candidate = base if number == 1 else base.with_name(f"{base.name}-{number}")
+            try:
+                candidate.mkdir()
+            except FileExistsError:
+                continue
+            self.output_dir = candidate
+            self.run_folder_name = candidate.name
+            return
+
     def _setup_directories(self) -> None:
-        """Create output, figures, and artifacts directories if logging is enabled."""
+        """Create the figures and artifacts folders of the run folder if logging is enabled."""
         if not self.enabled:
             return
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
         self.figures_dir.mkdir(parents=True, exist_ok=True)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
 
@@ -444,6 +467,20 @@ class FlightLogger:
 
         self.info("Saved results checkpoint to %s", target_path)
         return target_path
+
+    def discard(self) -> None:
+        """Delete this run's directory, e.g. after the run was cancelled.
+
+        Closes the run's log file first. The vehicle folder is removed too if the run
+        left it empty.
+        """
+        if not self.enabled:
+            return
+        self._file_handler.close()
+        self.logger.removeHandler(self._file_handler)
+        shutil.rmtree(self.output_dir, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            self.output_dir.parent.rmdir()
 
     def load_checkpoint(
         self,

@@ -1,7 +1,7 @@
 """Pydantic v2 configuration schemas for YAADO vehicles."""
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from .aero_surfaces import AnyAeroComponent, Fins, Wings
 from .body import AnyBodyComponent, AxisymmetricBody
@@ -21,13 +21,15 @@ AnyComponent = Annotated[
 ]
 
 # Standard tuples for runtime isinstance() checks and CLI menu generation
-AERO_COMPONENTS = (Fins, Wings)
+AERO_COMPONENTS: tuple[type[Fins | Wings], ...] = (Fins, Wings)
 BODY_COMPONENTS = (AxisymmetricBody,)
 FIN_COMPONENTS = (Fins,)
 PROPULSION_COMPONENTS = (SolidMotor, RamjetEngine, TurbojetEngine)
 BOOSTER_COMPONENTS = (SolidMotor,)
 RAMJET_COMPONENTS = (RamjetEngine,)
-ALL_COMPONENTS = (MassProperties,) + AERO_COMPONENTS + BODY_COMPONENTS + PROPULSION_COMPONENTS
+ALL_COMPONENTS: tuple[type[BaseModel], ...] = (
+    (MassProperties,) + AERO_COMPONENTS + BODY_COMPONENTS + PROPULSION_COMPONENTS
+)
 
 __all__ = [
     "AERO_COMPONENTS",

@@ -1,5 +1,7 @@
 import pytest
-from YAADO_Core.ComponentStore.aero_surfaces import Fins, ControlSurface
+
+from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, Fins
+
 
 def test_fins_with_nested_control_surfaces():
     """Test that Pydantic correctly parses nested control surfaces from a raw dictionary."""

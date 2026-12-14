@@ -6,6 +6,7 @@ single run routine that executes a solver and saves its FlightLogs artifacts.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,22 @@ from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysisResults,
     FidelityLevel,
 )
+from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.constants import LHV_KEROSENE
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.airframe.containers import (
+    GmshMeshResults,
+    GmshSliceResults,
+    OpenVSPExportResults,
+)
+from YAADO_Core.modules.airframe.generator_methods import openvsp
+from YAADO_Core.modules.airframe.generator_methods.openvsp import OpenVSPExporter
+from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
+from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import GmshMeshAnalysis
+from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
+from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
+from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
     LaunchAngleSweepPoint,
     PointMassBoostResults,
@@ -83,9 +97,37 @@ from YAADO_Core.modules.stability_control.methods.datcom import datcom_class_swe
 from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep import (
     DatcomStabilityAnalysis,
 )
+from YAADO_Core.modules.wind_tunnel.containers import (
+    AvlResults,
+    SU2ConfigResults,
+    SU2EulerResults,
+    XfoilPolarResults,
+)
+from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
+from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
+    SU2ConfigGeneration,
+)
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import SU2EulerAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
+from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import XFOILAnalysis
 
 _TRUE_STRINGS = frozenset({"true", "1", "yes"})
 _FALSE_STRINGS = frozenset({"false", "0", "no"})
+
+
+@dataclass(frozen=True)
+class Choice:
+    """One entry of a choice parameter's list.
+
+    Attributes:
+        value: Value passed to the solver.
+        label: Text shown in the list.
+    """
+
+    value: str
+    label: str
 
 
 @dataclass(frozen=True)
@@ -104,6 +146,9 @@ class SolverParam:
         min_value: Optional minimum numerical bound.
         max_value: Optional maximum numerical bound.
         placeholder: Source of the value while an optional parameter is blank.
+        choices: Values a ``str`` parameter may take on a given vehicle, offered as a list.
+        preselect: Whether the form fills a blank choice with the first entry. Otherwise
+            blank stays a valid choice that means ``placeholder``.
     """
 
     name: str
@@ -116,6 +161,8 @@ class SolverParam:
     min_value: float | None = None
     max_value: float | None = None
     placeholder: str = ""
+    choices: Callable[[BaseVehicleConfig], tuple[Choice, ...]] | None = None
+    preselect: bool = False
 
     def parse(self, raw: str) -> Any:
         """Convert text input to this parameter's type and check its bounds.
@@ -220,6 +267,101 @@ class SolverRun:
     params: dict[str, Any]
     output_dir: Path | None
     warnings: tuple[str, ...] = ()
+
+
+#: Folder whose ``.dat`` coordinate files the airfoil list offers.
+AIRFOIL_LIBRARY = Path("Hangar") / "airfoils"
+#: STEP file endings the STEP file list offers.
+STEP_SUFFIXES = frozenset({".step", ".stp"})
+#: Sections the airfoil list offers for every vehicle.
+COMMON_AIRFOILS: tuple[str, ...] = (
+    "NACA0006", "NACA0008", "NACA0009", "NACA0010", "NACA0012", "NACA0015",
+    "NACA2412", "NACA2415", "NACA4412", "NACA4415", "NACA23012", "NACA23015",
+)
+
+
+def aero_surface_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The vehicle's wings and fin sets with their airfoils, those with an airfoil first."""
+    surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
+    names = sorted(surfaces, key=lambda name: surfaces[name].section_airfoil is None)
+    return tuple(
+        Choice(name, f"{name}: {surfaces[name].section_airfoil or 'no airfoil'}") for name in names
+    )
+
+
+def airfoil_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """Airfoils on the vehicle, common NACA sections, and coordinate files in Hangar/airfoils."""
+    surfaces = vehicle.get_components_by_type(AERO_COMPONENTS).values()
+    on_vehicle = sorted({s.section_airfoil for s in surfaces if s.section_airfoil})
+    names = [*on_vehicle, *(name for name in COMMON_AIRFOILS if name not in on_vehicle)]
+    files = (
+        sorted(p for p in AIRFOIL_LIBRARY.iterdir() if p.suffix.lower() == ".dat")
+        if AIRFOIL_LIBRARY.is_dir()
+        else []
+    )
+    return (*(Choice(name, name) for name in names), *(Choice(str(p), p.name) for p in files))
+
+
+def step_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """STEP files in the Hangar, and those saved by the vehicle's runs, newest run first."""
+    hangar = sorted(p for p in Path("Hangar").rglob("*") if p.suffix.lower() in STEP_SUFFIXES)
+    logs = Path("FlightLogs") / vehicle.name
+    runs = sorted(logs.glob("*/artifacts/*.step"), reverse=True) if logs.is_dir() else []
+    return (
+        *(Choice(str(p), str(p.relative_to("Hangar"))) for p in hangar),
+        *(Choice(str(p), str(p.relative_to(logs))) for p in runs),
+    )
+
+
+def mesh_surface_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The body alone, or the body with one lifting surface."""
+    names = vehicle.get_components_by_type(AERO_COMPONENTS)
+    return (Choice("none", "body only"), *(Choice(name, f"body + {name}") for name in names))
+
+
+def mesh_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """SU2 meshes saved by the vehicle's runs, newest run first."""
+    logs = Path("FlightLogs") / vehicle.name
+    meshes = sorted(logs.glob("*/artifacts/*.su2"), reverse=True) if logs.is_dir() else []
+    return tuple(Choice(str(path), str(path.relative_to(logs))) for path in meshes)
+
+
+def body_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The vehicle's bodies, with their diameters."""
+    bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
+    return tuple(Choice(name, f"{name}: {body.diameter:g} m") for name, body in bodies.items())
+
+
+def _body_param(description: str) -> SolverParam:
+    """The body to use when a vehicle has several."""
+    return SolverParam(
+        name="body_name",
+        label="Body",
+        symbol="body",
+        unit="",
+        param_type=str,
+        default=None,
+        description=description,
+        placeholder="only body",
+        choices=body_choices,
+        preselect=True,
+    )
+
+
+def _first_body(vehicle: BaseVehicleConfig) -> str | None:
+    """Name of the body the form preselects, or None without one."""
+    return next(iter(vehicle.get_components_by_type(BODY_COMPONENTS)), None)
+
+
+def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """How much of the vehicle to mesh."""
+    labels = {"auto": "auto: half if symmetric", "half": "half vehicle", "full": "full vehicle"}
+    return tuple(Choice(domain, labels[domain]) for domain in GmshMeshAnalysis.DOMAINS)
+
+
+def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """CAD axes a vehicle can lie along."""
+    return tuple(Choice(axis, f"{axis} axis") for axis in gmsh_slicer.AXES)
 
 
 REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
@@ -880,6 +1022,801 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="xfoil_polar",
+        name="XFOIL Section Polar",
+        discipline="AERODYNAMICS",
+        fidelity=XFOILAnalysis.fidelity,
+        solver_cls=XFOILAnalysis,
+        description=(
+            "Viscous 2-D polar of the section of one wing or fin set with XFOIL: lift, drag "
+            "and moment against angle of attack at the Reynolds number of the surface's mean "
+            "chord. Also runs the section at other Reynolds numbers. A finite surface has a "
+            "lower lift slope and adds induced drag."
+        ),
+        required_components_desc=(
+            "A wing (Wings) or fin set (Fins with chord_root and chord_tip), an airfoil on it "
+            "or set below, and the xfoil executable on PATH."
+        ),
+        headline_outputs=(
+            ("cl_max", "-", "Max Lift Coefficient CLmax"),
+            ("alpha_cl_max", "deg", "Angle at CLmax"),
+            ("max_lift_to_drag", "-", "Max Lift-to-Drag (L/D)max"),
+            ("alpha_max_lift_to_drag", "deg", "Angle at (L/D)max"),
+            ("cd_min", "-", "Min Drag Coefficient"),
+            ("cl_alpha", "1/rad", "Lift Slope"),
+            ("alpha_zero_lift", "deg", "Zero-Lift Angle"),
+            ("cm_zero_lift", "-", "Pitching Moment at Zero Lift"),
+            ("reynolds", "-", "Reynolds Number"),
+            ("velocity", "m/s", "Flight Speed"),
+            ("chord", "m", "Chord"),
+            ("thickness_to_chord", "-", "Thickness t/c"),
+            ("surface", "-", "Surface"),
+            ("airfoil", "-", "Airfoil"),
+            ("n_converged", "-", "Converged Angles"),
+        ),
+        parameters=(
+            SolverParam(
+                name="surface",
+                label="Surface",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Wing or fin set to analyse. The list shows each one's airfoil",
+                placeholder="only one",
+                choices=aero_surface_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="airfoil",
+                label="Airfoil",
+                symbol="foil",
+                unit="",
+                param_type=str,
+                default=None,
+                description=(
+                    "Blank uses the surface's airfoil; pick one for a surface without. "
+                    "Lists NACA sections and .dat files in Hangar/airfoils"
+                ),
+                placeholder="surface's own",
+                choices=airfoil_choices,
+            ),
+            SolverParam(
+                name="mach",
+                label="Flight Mach",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_MACH,
+                description="Flight Mach number; 0.06 is 20 m/s at sea level",
+                min_value=0.0,
+                max_value=XFOILAnalysis.MAX_MACH,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Flight Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA flight altitude above MSL",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="alpha_start_deg",
+                label="First Angle",
+                symbol="α₁",
+                unit="deg",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALPHA_START_DEG,
+                description="First angle of attack of the sweep",
+                min_value=-XFOILAnalysis.MAX_ALPHA_DEG,
+                max_value=XFOILAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="alpha_end_deg",
+                label="Last Angle",
+                symbol="α₂",
+                unit="deg",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALPHA_END_DEG,
+                description="Last angle of attack; past stall to find CLmax",
+                min_value=-XFOILAnalysis.MAX_ALPHA_DEG,
+                max_value=XFOILAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="alpha_step_deg",
+                label="Angle Step",
+                symbol="Δα",
+                unit="deg",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALPHA_STEP_DEG,
+                description="Step between angles; small steps help XFOIL converge",
+                min_value=0.05,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="n_crit",
+                label="Transition Ncrit",
+                symbol="Ncrit",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_N_CRIT,
+                description="e^n transition exponent: 9 average wind tunnel, 11-13 clean free flight, 4-8 turbulent air",
+                min_value=0.1,
+                max_value=20.0,
+            ),
+            SolverParam(
+                name="chord",
+                label="Chord",
+                symbol="c",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Chord of the Reynolds number. Blank uses the mean aerodynamic chord",
+                min_value=0.0,
+                placeholder="MAC",
+            ),
+            SolverParam(
+                name="reynolds",
+                label="Reynolds Number",
+                symbol="Re",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Set for a wind tunnel case. Blank uses chord, Mach and altitude",
+                min_value=XFOILAnalysis.MIN_REYNOLDS,
+                placeholder="flight",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="avl_vortex_lattice",
+        name="AVL Vortex Lattice",
+        discipline="AERODYNAMICS",
+        fidelity=AVLAnalysis.fidelity,
+        solver_cls=AVLAnalysis,
+        description=(
+            "Builds an AVL model of the body, fins and placed wings and solves it with the "
+            "vortex-lattice method (OptVL) over a sweep of angles of attack. Gives lift and "
+            "moment slopes, the neutral point and static margin, damping and control "
+            "derivatives, and pictures of the lattice and its loading. Subsonic: Mach below 0.6."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root "
+            "and chord_tip; wings need root_le_from_nose to be modeled."
+        ),
+        headline_outputs=(
+            ("static_margin", "cal", "Static Margin"),
+            ("neutral_point", "m", "Neutral Point from Nose"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("cl_alpha", "1/rad", "Lift Slope CLα"),
+            ("cm_alpha", "1/rad", "Pitching Moment Slope Cmα"),
+            ("yaw_beta", "1/rad", "Yaw Stiffness Cnβ"),
+            ("pitch_damping", "1/rad", "Pitch Damping Cmq"),
+            ("roll_damping", "1/rad", "Roll Damping Clp"),
+            ("cl_design", "-", "CL at the Design Angle"),
+            ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
+            ("alpha_trim", "deg", "Trim Angle"),
+            ("n_vortices", "-", "Vortices"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach",
+                label="Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_MACH,
+                description="Freestream Mach number for the Prandtl-Glauert correction, below 0.6",
+                min_value=0.0,
+                max_value=AVLAnalysis.MAX_MACH - 1e-6,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=AVLAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated angles of the sweep",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="alpha_design_deg",
+                label="Design Angle",
+                symbol="α_d",
+                unit="deg",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_ALPHA_DESIGN_DEG,
+                description="Angle of the derivatives and the loading picture",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="include_body",
+                label="Model the Body",
+                symbol="body",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Slender-body source line for nose lift and the body's moment",
+            ),
+            SolverParam(
+                name="carry_through",
+                label="Fins through the Body",
+                symbol="carry",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Fins continue inside the body to the axis, for the lift it carries",
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="chordwise_vortices",
+                label="Chordwise Vortices",
+                symbol="N_c",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_CHORDWISE_VORTICES,
+                description="Vortices along the chord of every surface",
+                min_value=1,
+                max_value=AVLAnalysis.MAX_CHORDWISE_VORTICES,
+            ),
+            SolverParam(
+                name="spanwise_vortices",
+                label="Spanwise Vortices",
+                symbol="N_s",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_SPANWISE_VORTICES,
+                description="Vortices along the longest fin or wing half; shorter ones get fewer",
+                min_value=4,
+                max_value=AVLAnalysis.MAX_SPANWISE_VORTICES,
+            ),
+            SolverParam(
+                name="ref_area",
+                label="Reference Area",
+                symbol="S_ref",
+                unit="m^2",
+                param_type=float,
+                default=None,
+                description="Blank uses the body's frontal area",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="ref_length",
+                label="Reference Length",
+                symbol="c_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Chord and span of the moments; blank uses the body diameter (calibers)",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip, e.g. the CG. Blank uses mass_properties",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+            _body_param("Body to model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="su2_euler_decks",
+        name="SU2 Euler Config Decks",
+        discipline="AERODYNAMICS",
+        fidelity=SU2ConfigGeneration.fidelity,
+        solver_cls=SU2ConfigGeneration,
+        description=(
+            "Writes one SU2 Euler deck per Mach number and angle of attack, with the ISA "
+            "freestream and the body's frontal area and diameter as references. Decks only: "
+            "mesh the vehicle with the Gmsh mesher and run SU2_CFD on each deck yourself."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody), or a reference area and length set below."
+        ),
+        headline_outputs=(
+            ("n_configs", "-", "Decks Written"),
+            ("ref_area", "m^2", "Reference Area"),
+            ("ref_length", "m", "Reference Length"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("freestream_pressure", "Pa", "Freestream Pressure"),
+            ("freestream_temperature", "K", "Freestream Temperature"),
+            ("freestream_density", "kg/m^3", "Freestream Density"),
+            ("mesh_filename", "-", "Mesh File Expected"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach_list",
+                label="Mach Numbers",
+                symbol="M",
+                unit="-",
+                param_type=tuple,
+                default=SU2ConfigGeneration.DEFAULT_MACH_LIST,
+                description="Comma-separated freestream Mach numbers",
+                min_value=0.01,
+                max_value=10.0,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=SU2ConfigGeneration.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated angles; every Mach gets every angle",
+                min_value=-30.0,
+                max_value=30.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=SU2ConfigGeneration.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the freestream pressure and temperature",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="domain",
+                label="Mesh Domain",
+                symbol="dom",
+                unit="",
+                param_type=str,
+                default=SU2ConfigGeneration.DEFAULT_DOMAIN,
+                description="Half or full model mesh; auto decides as the mesher does",
+                choices=mesh_domain_choices,
+                preselect=True,
+            ),
+            _body_param("Body of the references, if the vehicle has several"),
+            SolverParam(
+                name="ref_area",
+                label="Reference Area",
+                symbol="A_ref",
+                unit="m^2",
+                param_type=float,
+                default=None,
+                description="Force reference, e.g. a wing area. Blank uses the body frontal area",
+                min_value=0.0,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="ref_length",
+                label="Reference Length",
+                symbol="L_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment reference, e.g. a mean chord. Blank uses the body diameter",
+                min_value=0.0,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip. Blank uses the vehicle CG",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="su2_euler",
+        name="SU2 Euler Flow",
+        discipline="AERODYNAMICS",
+        fidelity=SU2EulerAnalysis.fidelity,
+        solver_cls=SU2EulerAnalysis,
+        description=(
+            "Meshes the vehicle (or takes a saved mesh), runs SU2's compressible Euler solver "
+            "at every Mach number and angle of attack, and reads back drag, lift and pitching "
+            "moment. Fits the normal-force slope and the aerodynamic center per Mach number."
+        ),
+        required_components_desc=(
+            "SU2_CFD v8 on PATH. One axisymmetric body with nose_length, as for the Gmsh mesher, "
+            "or a saved mesh."
+        ),
+        headline_outputs=(
+            ("cd0", "-", "Drag Coefficient near 0 deg"),
+            ("cd0_forebody", "-", "Drag Coefficient without Base"),
+            ("cn_alpha", "1/rad", "Normal-Force Slope"),
+            ("x_ac", "m", "Aerodynamic Center from Nose"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("n_converged", "-", "Converged Cases"),
+            ("n_tetrahedra", "-", "Mesh Cells"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach_list",
+                label="Mach Numbers",
+                symbol="M",
+                unit="-",
+                param_type=tuple,
+                default=SU2EulerAnalysis.DEFAULT_MACH_LIST,
+                description="Comma-separated freestream Mach numbers, 0.3 to 10",
+                min_value=SU2EulerAnalysis.MIN_MACH,
+                max_value=SU2EulerAnalysis.MAX_MACH,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=SU2EulerAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated; two or more give the normal-force slope",
+                min_value=-30.0,
+                max_value=30.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=SU2EulerAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the freestream",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="mesh_file",
+                label="Mesh",
+                symbol="mesh",
+                unit="",
+                param_type=str,
+                default=None,
+                description="A mesh saved by the Gmsh mesher. Blank meshes the vehicle first",
+                placeholder="mesh now",
+                choices=mesh_file_choices,
+            ),
+            SolverParam(
+                name="cells_per_diameter",
+                label="Cells per Diameter",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=SU2EulerAnalysis.DEFAULT_CELLS_PER_DIAMETER,
+                description="Resolution of a new mesh (12 coarse, 16 medium, 24 fine)",
+                min_value=GmshMeshAnalysis.MIN_CELLS_PER_DIAMETER,
+                max_value=GmshMeshAnalysis.MAX_CELLS_PER_DIAMETER,
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces of a new mesh. Blank takes every placed one",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            SolverParam(
+                name="iterations",
+                label="Iteration Limit",
+                symbol="N_it",
+                unit="-",
+                param_type=int,
+                default=SU2EulerAnalysis.DEFAULT_ITERATIONS,
+                description="Per case; a case stops earlier when its residual has converged",
+                min_value=10,
+                max_value=SU2EulerAnalysis.MAX_ITERATIONS,
+            ),
+            SolverParam(
+                name="threads",
+                label="Threads",
+                symbol="thr",
+                unit="-",
+                param_type=int,
+                default=None,
+                description="Processor threads for SU2. Blank uses half of them",
+                min_value=1,
+                placeholder="half",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip, e.g. the CG. Blank uses mass_properties",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+            _body_param("Body to mesh and of the references, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="gmsh_euler_mesh",
+        name="Gmsh Euler Mesh",
+        discipline="AIRFRAME",
+        fidelity=GmshMeshAnalysis.fidelity,
+        solver_cls=GmshMeshAnalysis,
+        description=(
+            "Builds the body, fins and wings from the vehicle as one solid and fills the air "
+            "around it with tetrahedra for inviscid flow. Saves the mesh in SU2 format with "
+            "the markers the SU2 decks use, and a STEP file of the vehicle."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root and "
+            "chord_tip; wings need root_le_from_nose to be meshed."
+        ),
+        headline_outputs=(
+            ("n_tetrahedra", "-", "Tetrahedra"),
+            ("n_nodes", "-", "Nodes"),
+            ("n_wall_triangles", "-", "Triangles on the Vehicle"),
+            ("min_quality", "-", "Worst Cell Quality"),
+            ("wetted_area", "m^2", "Wetted Area"),
+            ("base_area", "m^2", "Base Area"),
+            ("volume", "m^3", "Vehicle Volume"),
+            ("farfield_radius", "m", "Far-Field Radius"),
+        ),
+        parameters=(
+            SolverParam(
+                name="cells_per_diameter",
+                label="Cells per Diameter",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=GmshMeshAnalysis.DEFAULT_CELLS_PER_DIAMETER,
+                description="Cells across the body; sets the whole mesh (12 coarse, 16 medium, 24 fine)",
+                min_value=GmshMeshAnalysis.MIN_CELLS_PER_DIAMETER,
+                max_value=GmshMeshAnalysis.MAX_CELLS_PER_DIAMETER,
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces to mesh. Blank takes every placed one; bare mode takes a list",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="domain",
+                label="Domain",
+                symbol="dom",
+                unit="",
+                param_type=str,
+                default=GmshMeshAnalysis.DEFAULT_DOMAIN,
+                description="A half vehicle needs half the cells but allows no sideslip",
+                choices=mesh_domain_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            SolverParam(
+                name="farfield_lengths",
+                label="Far-Field Radius",
+                symbol="R_far",
+                unit="L",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_FARFIELD_LENGTHS,
+                description="Radius of the far field in body lengths",
+                min_value=GmshMeshAnalysis.MIN_FARFIELD_LENGTHS,
+                max_value=100.0,
+            ),
+            _body_param("Body to mesh, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="gmsh_step_slicer",
+        name="STEP Cross-Section Slicer",
+        discipline="AIRFRAME",
+        fidelity=GmshSliceAnalysis.fidelity,
+        solver_cls=GmshSliceAnalysis,
+        description=(
+            "Cuts a STEP model of the vehicle with planes along its axis and measures each "
+            "section: material area, area inside the outline, and largest radius. Compares "
+            "the model's length, diameter and span with the vehicle."
+        ),
+        required_components_desc=(
+            "A STEP file with solid bodies in Hangar/geometry (or any Hangar folder)."
+        ),
+        headline_outputs=(
+            ("length", "m", "Length"),
+            ("max_radius", "m", "Largest Radius"),
+            ("equivalent_diameter", "m", "Largest Equivalent Diameter"),
+            ("max_outline_area", "m^2", "Largest Section Area"),
+            ("volume", "m^3", "Material Volume"),
+            ("outline_volume", "m^3", "Outline Volume"),
+            ("n_solids", "-", "Solids"),
+        ),
+        parameters=(
+            SolverParam(
+                name="step_file",
+                label="STEP File",
+                symbol="file",
+                unit="",
+                param_type=str,
+                default=None,
+                description="STEP model in the Hangar, or saved by a mesher run of this vehicle",
+                placeholder="none found",
+                choices=step_file_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="axis",
+                label="Vehicle Axis",
+                symbol="axis",
+                unit="",
+                param_type=str,
+                default=GmshSliceAnalysis.DEFAULT_AXIS,
+                description="CAD axis that runs along the vehicle",
+                choices=slice_axis_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="reverse",
+                label="Nose at Positive End",
+                symbol="rev",
+                unit="bool",
+                param_type=bool,
+                default=False,
+                description="Set if the CAD axis points from the tail to the nose",
+            ),
+            SolverParam(
+                name="n_stations",
+                label="Stations",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=GmshSliceAnalysis.DEFAULT_N_STATIONS,
+                description="Number of sections along the model",
+                min_value=2,
+                max_value=GmshSliceAnalysis.MAX_STATIONS,
+            ),
+            SolverParam(
+                name="tolerance",
+                label="Tolerance",
+                symbol="tol",
+                unit="-",
+                param_type=float,
+                default=GmshSliceAnalysis.DEFAULT_TOLERANCE,
+                description="Relative difference from the vehicle that is still accepted",
+                min_value=0.001,
+                max_value=0.999,
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="openvsp_model",
+        name="OpenVSP Model",
+        discipline="AIRFRAME",
+        fidelity=OpenVSPExporter.fidelity,
+        solver_cls=OpenVSPExporter,
+        description=(
+            "Writes an OpenVSP script of the body, fins and placed wings, from the same shape as "
+            "the Gmsh mesher. With OpenVSP installed it builds the model (.vsp3), checks its "
+            "volume against YAADO's shape and draws it. Open the .vsp3 in OpenVSP to edit the "
+            "vehicle or analyse it there."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root and "
+            "chord_tip; wings need root_le_from_nose. OpenVSP's vspscript on PATH builds the "
+            "model; without it only the script is written."
+        ),
+        headline_outputs=(
+            ("n_geoms", "-", "OpenVSP Geoms"),
+            ("volume", "m^3", "Volume in OpenVSP"),
+            ("expected_volume", "m^3", "Volume of YAADO's Shape"),
+            ("volume_error", "-", "Volume Difference"),
+            ("wetted_area", "m^2", "Wetted Area"),
+            ("openvsp_version", "-", "OpenVSP Version"),
+            ("model_file", "-", "Model File"),
+            ("script_file", "-", "Script File"),
+        ),
+        parameters=(
+            SolverParam(
+                name="build_model",
+                label="Build the Model",
+                symbol="build",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Run OpenVSP to build the .vsp3, if it is installed",
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces of the model. Blank takes every placed one",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=OpenVSPExporter.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            _body_param("Body of the model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="barrowman_stability",
         name="Barrowman Static Stability",
         discipline="STABILITY & CONTROL",
@@ -1210,6 +2147,89 @@ def check_solver_compatibility(
             return True, f"Ready ({ramjet_name}); no spike_half_angle, so set it below"
         return True, f"Ready ({ramjet_name}, {ramjet.spike_half_angle:g} deg spike)"
 
+    if descriptor.solver_id == "su2_euler_decks":
+        bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
+        if not bodies:
+            return True, "Ready; no body, so set the reference area and length"
+        if len(bodies) > 1:
+            return True, f"Ready; pick the body of the references among {', '.join(bodies)}"
+        body_name, body = next(iter(bodies.items()))
+        return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
+
+    if descriptor.solver_id == "su2_euler":
+        version, problem = su2_euler.su2_status()
+        if problem is not None:
+            return False, problem
+        saved = len(mesh_file_choices(vehicle))
+        mesh_problem = gmsh_problem()
+        if mesh_problem is None:
+            try:
+                outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+            except (KeyError, TypeError, ValueError) as exc:
+                mesh_problem = str(exc)
+        if mesh_problem is not None:
+            # A mesh file can still be given, so the run itself says what is missing.
+            return True, f"Ready (SU2 v{version}) with a saved mesh only: {mesh_problem}"
+        return True, f"Ready (SU2 v{version}; {saved} saved mesh{'es' if saved != 1 else ''})"
+
+    if descriptor.solver_id == "gmsh_euler_mesh":
+        problem = gmsh_problem()
+        if problem is not None:
+            return False, problem
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        meshed = sorted({panel.surface for panel in shape.panels})
+        listed = f"Ready ({', '.join([shape.body.name, *meshed])})"
+        return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
+
+    if descriptor.solver_id == "openvsp_model":
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        parts = ", ".join([shape.body.name, *sorted({panel.surface for panel in shape.panels})])
+        vsp_version, vsp_problem = openvsp.openvsp_status()
+        if vsp_problem is not None:
+            return True, f"Ready ({parts}), script only: {vsp_problem}"
+        return True, f"Ready ({parts}; OpenVSP {vsp_version})"
+
+    if descriptor.solver_id == "gmsh_step_slicer":
+        problem = gmsh_problem()
+        if problem is not None:
+            return False, problem
+        n_files = len(step_file_choices(vehicle))
+        if not n_files:
+            return True, "Ready; no STEP file found, so put one in Hangar/geometry"
+        return True, f"Ready ({n_files} STEP file{'s' if n_files > 1 else ''})"
+
+    if descriptor.solver_id == "avl_vortex_lattice":
+        problem = avl_runner.avl_problem()
+        if problem is not None:
+            return False, problem
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        modeled = sorted({panel.surface for panel in shape.panels})
+        if not modeled:
+            return False, "AVL needs at least one fin set or a wing with root_le_from_nose"
+        listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
+        return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
+
+    if descriptor.solver_id == "xfoil_polar":
+        surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
+        if not surfaces:
+            return False, "Missing aerodynamic surface (Wings or Fins)"
+        problem = xfoil_runner.xfoil_problem()
+        if problem is not None:
+            return False, problem
+        bare = [name for name, surface in surfaces.items() if surface.section_airfoil is None]
+        ready = [name for name in surfaces if name not in bare]
+        listed = f"Ready ({', '.join(ready)})" if ready else "Ready"
+        return True, f"{listed}; pick an airfoil for {', '.join(bare)}" if bare else listed
+
     if descriptor.solver_id in (
         "barrowman_stability",
         "barrowman_extended",
@@ -1251,6 +2271,7 @@ def execute_solver(
     *,
     enable_logging: bool = True,
     run_sweep: bool = True,
+    cancel_token: CancelToken | None = None,
 ) -> SolverRun:
     """Execute a solver on a vehicle and save its FlightLogs artifacts.
 
@@ -1261,12 +2282,15 @@ def execute_solver(
         enable_logging: Whether FlightLogger writes results, figures and artifacts to disk.
         run_sweep: Whether a logged run also computes and saves the solver's sweep (launch
             angle, Mach number).
+        cancel_token: Lets another thread stop the run. A cancelled run deletes its
+            FlightLogs directory.
 
     Returns:
         The typed results, the parameters used, and the run directory.
 
     Raises:
         ValueError: If the vehicle does not satisfy the solver's prerequisites.
+        RunCancelledError: If the run was cancelled.
     """
     is_ready, msg = check_solver_compatibility(descriptor, vehicle)
     if not is_ready:
@@ -1278,41 +2302,80 @@ def execute_solver(
         if fins_name:
             exec_params["fins_name"] = fins_name
 
+    token = cancel_token or CancelToken()
     solver = descriptor.solver_cls(descriptor.solver_id)
-    solver.setup(vehicle, enable_logging=enable_logging, **exec_params)
-    results = solver.execute()
-
-    warnings = _run_warnings(results)
-    if not solver.logger.enabled:
-        return SolverRun(results=results, params=exec_params, output_dir=None, warnings=warnings)
-
-    if isinstance(results, PointMassBoostResults):
-        _save_point_mass_artifacts(solver.logger, vehicle, results, exec_params, run_sweep)
-    elif isinstance(results, HeiserPrattResults):
-        _save_ramjet_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, ConicalInletResults):
-        _save_inlet_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, MultiShockInletResults):
-        _save_multi_shock_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, RamjetCycleResults):
-        _save_cycle_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, GrzywkaCycleResults):
-        _save_nozzle_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, BarrowmanStabilityResults):
-        _save_stability_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, AckeretFinResults):
-        _save_ackeret_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, DatcomStabilityResults):
-        _save_datcom_artifacts(solver.logger, results, run_sweep)
-    elif isinstance(results, BarrowmanExtendedResults):
-        _save_extended_artifacts(solver.logger, results, run_sweep)
-    solver.logger.save_results(results)
+    solver.setup(vehicle, enable_logging=enable_logging, cancel_token=token, **exec_params)
+    try:
+        results = solver.execute()
+        warnings = _run_warnings(results)
+        if not solver.logger.enabled:
+            return SolverRun(
+                results=results, params=exec_params, output_dir=None, warnings=warnings
+            )
+        _save_run_artifacts(solver.logger, vehicle, results, exec_params, run_sweep, token)
+        token.raise_if_cancelled()
+        solver.logger.save_results(results)
+    except RunCancelledError:
+        solver.logger.discard()
+        raise
     return SolverRun(
         results=results,
         params=exec_params,
         output_dir=solver.logger.output_dir,
         warnings=warnings,
     )
+
+
+def _save_run_artifacts(
+    logger: FlightLogger,
+    vehicle: BaseVehicleConfig,
+    results: BaseAnalysisResults,
+    exec_params: dict[str, Any],
+    run_sweep: bool,
+    cancel_token: CancelToken,
+) -> None:
+    """Save the figures, CSVs and sweeps of one solver's results."""
+    if isinstance(results, PointMassBoostResults):
+        _save_point_mass_artifacts(logger, vehicle, results, exec_params, run_sweep)
+    elif isinstance(results, HeiserPrattResults):
+        _save_ramjet_artifacts(logger, results, run_sweep)
+    elif isinstance(results, ConicalInletResults):
+        _save_inlet_artifacts(logger, results, run_sweep)
+    elif isinstance(results, MultiShockInletResults):
+        _save_multi_shock_artifacts(logger, results, run_sweep)
+    elif isinstance(results, RamjetCycleResults):
+        _save_cycle_artifacts(logger, results, run_sweep)
+    elif isinstance(results, GrzywkaCycleResults):
+        _save_nozzle_artifacts(logger, results, run_sweep)
+    elif isinstance(results, BarrowmanStabilityResults):
+        _save_stability_artifacts(logger, results, run_sweep)
+    elif isinstance(results, AckeretFinResults):
+        _save_ackeret_artifacts(logger, results, run_sweep)
+    elif isinstance(results, DatcomStabilityResults):
+        _save_datcom_artifacts(logger, results, run_sweep)
+    elif isinstance(results, BarrowmanExtendedResults):
+        _save_extended_artifacts(logger, results, run_sweep)
+    elif isinstance(results, XfoilPolarResults):
+        _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, AvlResults):
+        logger.save_figure(avl_runner.plot_model(results), "avl_model.png", show=False)
+        logger.save_figure(avl_runner.plot_loading(results), "loading.png", show=False)
+        logger.save_figure(avl_runner.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_artifact("sweep.csv", avl_runner.format_sweep_csv(results))
+        if results.controls:
+            logger.save_artifact("controls.csv", avl_runner.format_controls_csv(results))
+    elif isinstance(results, SU2EulerResults):
+        logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
+        logger.save_artifact("coefficients.csv", su2_euler.format_points_csv(results))
+    elif isinstance(results, OpenVSPExportResults) and results.stl_file is not None:
+        stl = (logger.artifacts_dir / results.stl_file).read_text(encoding="utf-8")
+        logger.save_figure(
+            openvsp.plot_model(openvsp.read_stl(stl), results), "openvsp_model.png", show=False
+        )
+    elif isinstance(results, GmshSliceResults):
+        logger.save_figure(gmsh_slicer.plot_sections(results), "sections.png", show=False)
+        logger.save_artifact("sections.csv", gmsh_slicer.format_sections_csv(results))
 
 
 def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
@@ -1338,6 +2401,26 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
                 "today's reaches the required margin."
             )
         return tuple(warnings)
+    if isinstance(results, AvlResults):
+        warnings = list(results.assumptions)
+        if results.static_margin < 0.0:
+            warnings.append(
+                f"Statically unstable at Mach {results.mach:g}: the neutral point is ahead of "
+                "the moment reference."
+            )
+        return tuple(warnings)
+    if isinstance(
+        results,
+        (
+            XfoilPolarResults,
+            SU2ConfigResults,
+            SU2EulerResults,
+            GmshSliceResults,
+            GmshMeshResults,
+            OpenVSPExportResults,
+        ),
+    ):
+        return results.assumptions
     if isinstance(results, AckeretFinResults):
         warnings = list(results.assumptions)
         if abs(results.tail_fin_cp_difference) > AckeretFinAnalysis.CP_DIFFERENCE_WARNING:
@@ -1365,6 +2448,26 @@ def _margin_warnings(
             )
         ]
     return []
+
+
+def _save_xfoil_artifacts(
+    logger: FlightLogger,
+    results: XfoilPolarResults,
+    run_sweep: bool,
+    cancel_token: CancelToken,
+) -> None:
+    """Save the polar figure and CSV, and optionally the Reynolds number sweep."""
+    logger.save_figure(xfoil_runner.plot_polar(results), "polar.png", show=False)
+    logger.save_artifact("polar.csv", xfoil_runner.format_polar_csv(results.polar))
+    if not run_sweep:
+        return
+    points = xfoil_runner.run_reynolds_sweep(results, cancel_token=cancel_token)
+    logger.save_figure(
+        xfoil_runner.plot_reynolds_sweep(points, results), "polar_vs_reynolds.png", show=False
+    )
+    logger.save_artifact(
+        "polar_vs_reynolds.csv", xfoil_runner.format_reynolds_sweep_csv(points)
+    )
 
 
 def _save_inlet_artifacts(

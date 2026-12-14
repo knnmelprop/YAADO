@@ -5,12 +5,14 @@ from __future__ import annotations
 import csv
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
+from YAADO_Core.Foundation import flight_logger
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults, FidelityLevel
 from YAADO_Core.Foundation.flight_logger import (
     CheckpointPayload,
@@ -314,3 +316,36 @@ def test_context_manager_protocol(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     # Handlers flushed and removed on exit
     assert len(logger.logger.handlers) == 0
+
+
+def test_runs_in_the_same_second_get_their_own_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discarding a cancelled run must not delete an earlier run of the same second."""
+    monkeypatch.chdir(tmp_path)
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> FrozenClock:
+            return cls(2026, 11, 29, 1, 2, 3)
+
+    monkeypatch.setattr(flight_logger, "datetime", FrozenClock)
+    done = FlightLogger("Rocket", "barrowman_stability")
+    (done.output_dir / "results.json").write_text("{}", encoding="utf-8")
+    cancelled = FlightLogger("Rocket", "barrowman_stability")
+    third = FlightLogger("Rocket", "barrowman_stability")
+
+    assert done.output_dir.name == "barrowman_stability_2026-11-29_010203"
+    assert cancelled.output_dir.name == "barrowman_stability_2026-11-29_010203-2"
+    assert third.output_dir.name == "barrowman_stability_2026-11-29_010203-3"
+    cancelled.discard()
+    assert (done.output_dir / "results.json").is_file()
+    assert not cancelled.output_dir.exists()
+    for logger in (done, third):
+        logger.close()
+
+
+def test_a_disabled_logger_claims_no_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    FlightLogger("Rocket", "barrowman_stability", enabled=False)
+    assert not (tmp_path / "FlightLogs").exists()
