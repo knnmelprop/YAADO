@@ -35,12 +35,51 @@ from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
 )
 
 DEFAULT_ANGLE_BOUNDS_DEG: tuple[float, float] = (5.0, 85.0)
-DEFAULT_INITIAL_ANGLE_DEG: float = 45.0
+DEFAULT_INITIAL_ANGLE_DEG: float = 30.0
+"""Start below the usual optimum (about 35-50 deg): at 45 deg the gradient is often
+already near zero and SLSQP stops at once."""
 DEFAULT_FD_STEP_DEG: float = 0.5
 DEFAULT_TOLERANCE: float = 1e-6
 DEFAULT_MAX_ITERATIONS: int = 50
 RANGE_SCALER: float = 1.0e-4
 """Scales the range [m] to order 1 for the optimizer (the sign is set by the maximization)."""
+
+
+@dataclass(frozen=True)
+class LaunchAngleSearch:
+    """Settings of the launch-angle search.
+
+    Attributes:
+        bounds_deg: Lower and upper bound of the launch angle [deg].
+        initial_angle_deg: Starting angle for the optimizer [deg], inside the bounds.
+        fd_step_deg: Forward finite-difference step of the gradient [deg].
+        tolerance: SLSQP convergence tolerance (on the scaled range).
+        max_iterations: Maximum number of SLSQP iterations.
+    """
+
+    bounds_deg: tuple[float, float] = DEFAULT_ANGLE_BOUNDS_DEG
+    initial_angle_deg: float = DEFAULT_INITIAL_ANGLE_DEG
+    fd_step_deg: float = DEFAULT_FD_STEP_DEG
+    tolerance: float = DEFAULT_TOLERANCE
+    max_iterations: int = DEFAULT_MAX_ITERATIONS
+
+    def __post_init__(self) -> None:
+        """Validate the bounds, the starting angle and the step.
+
+        Raises:
+            ValueError: If the bounds are not ordered inside 0-90 deg (the forward
+                difference step included), or the initial angle is outside them.
+        """
+        lower, upper = self.bounds_deg
+        if self.fd_step_deg <= 0.0:
+            raise ValueError("fd_step_deg must be positive.")
+        if not 0.0 <= lower < upper <= 90.0 - self.fd_step_deg:
+            raise ValueError(
+                f"bounds_deg must satisfy 0 <= lower < upper <= {90.0 - self.fd_step_deg:g} "
+                "(90 deg minus the finite-difference step)."
+            )
+        if not lower <= self.initial_angle_deg <= upper:
+            raise ValueError("initial_angle_deg must lie inside bounds_deg.")
 
 
 @dataclass(frozen=True)
@@ -90,6 +129,12 @@ class LaunchAngleRangeComponent(om.ExplicitComponent):  # type: ignore[misc]
         )
         solution = integrate_boost_phase(params)
         metrics, _, _ = derive_trajectory_metrics(solution, params)
+        if not metrics.ground_impact:
+            raise RuntimeError(
+                f"The flight at {params.launch_angle_deg:.2f} deg does not reach the ground "
+                f"within t_max_s = {params.t_max_s:g} s, so its range is not known. "
+                "Increase t_max_s."
+            )
         outputs["flight_range"] = metrics.final_x
         self.n_simulations += 1
 
@@ -131,18 +176,19 @@ def optimize_launch_angle(
     Raises:
         TypeError: If ``vehicle`` is not a :class:`BaseVehicleConfig`.
         ValueError: If the bounds are not ordered or the initial angle is outside them.
-        RuntimeError: If the optimizer fails.
+        RuntimeError: If the optimizer fails or a flight does not reach the ground.
     """
     if not isinstance(vehicle, BaseVehicleConfig):
         raise TypeError(
             f"vehicle must be a BaseVehicleConfig, got {type(vehicle).__name__}"
         )
-    lower, upper = bounds_deg
-    if not 0.0 <= lower < upper <= 90.0:
-        raise ValueError("bounds_deg must satisfy 0 <= lower < upper <= 90.")
-    if not lower <= initial_angle_deg <= upper:
-        raise ValueError("initial_angle_deg must lie inside bounds_deg.")
-
+    search = LaunchAngleSearch(
+        bounds_deg=bounds_deg,
+        initial_angle_deg=initial_angle_deg,
+        fd_step_deg=fd_step_deg,
+        tolerance=tolerance,
+        max_iterations=max_iterations,
+    )
     params = resolve_booster_params_from_vehicle(
         vehicle,
         launch_angle_deg=initial_angle_deg,
@@ -154,20 +200,39 @@ def optimize_launch_angle(
         stop_at_burnout=False,
         t_max_s=t_max_s,
     )
+    return optimize_launch_angle_for_params(params, search)
 
-    component = LaunchAngleRangeComponent(params=params, fd_step_deg=fd_step_deg)
+
+def optimize_launch_angle_for_params(
+    params: BoosterParams, search: LaunchAngleSearch
+) -> LaunchAngleOptimum:
+    """Find the launch angle for maximum range from already resolved booster parameters.
+
+    Args:
+        params: Booster parameters (``stop_at_burnout=False``); the launch angle is varied.
+        search: Bounds, starting angle and driver settings.
+
+    Returns:
+        The optimal angle, the maximum range and the number of simulations run.
+
+    Raises:
+        RuntimeError: If the optimizer fails or a flight does not reach the ground.
+    """
+    lower, upper = search.bounds_deg
+    params = replace(params, launch_angle_deg=search.initial_angle_deg, stop_at_burnout=False)
+    component = LaunchAngleRangeComponent(params=params, fd_step_deg=search.fd_step_deg)
     problem = om.Problem(reports=False)
     problem.model.add_subsystem("range", component, promotes=["*"])
     problem.model.add_design_var("launch_angle_deg", lower=lower, upper=upper)
     problem.model.add_objective("flight_range", scaler=-RANGE_SCALER)
     problem.driver = om.ScipyOptimizeDriver(
         optimizer="SLSQP",
-        tol=tolerance,
-        maxiter=max_iterations,
+        tol=search.tolerance,
+        maxiter=search.max_iterations,
         disp=False,
     )
     problem.setup(check=False)
-    problem.set_val("launch_angle_deg", initial_angle_deg)
+    problem.set_val("launch_angle_deg", search.initial_angle_deg)
     driver_result = problem.run_driver()
     if not driver_result.success:
         raise RuntimeError("Launch angle optimization did not converge.")
@@ -215,8 +280,8 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
 
     def __init__(self, name: str = "launch_angle_optimizer") -> None:
         super().__init__(name)
-        self._vehicle: BaseVehicleConfig | None = None
-        self._options: dict[str, Any] = {}
+        self._params: BoosterParams | None = None
+        self._search: LaunchAngleSearch | None = None
 
     def _setup(
         self,
@@ -233,7 +298,7 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
         body_name: str | None = None,
         **kwargs: Any,
     ) -> None:
-        """Keep the vehicle and the options for :func:`optimize_launch_angle`.
+        """Resolve the booster parameters and the search settings.
 
         Args:
             vehicle: Validated vehicle configuration.
@@ -247,24 +312,31 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             motor_name: Optional motor name.
             body_name: Optional body name.
             **kwargs: Not used.
+
+        Raises:
+            ValueError: If the bounds or the starting angle are invalid.
         """
-        self._vehicle = vehicle
-        self._options = {
-            "bounds_deg": (lower_bound_deg, upper_bound_deg),
-            "initial_angle_deg": initial_angle_deg,
-            "altitude_m": altitude_m,
-            "ground_altitude_m": ground_altitude_m,
-            "t_max_s": t_max_s,
-            "fins_name": fins_name,
-            "motor_name": motor_name,
-            "body_name": body_name,
-        }
+        self._search = LaunchAngleSearch(
+            bounds_deg=(lower_bound_deg, upper_bound_deg),
+            initial_angle_deg=initial_angle_deg,
+        )
+        self._params = resolve_booster_params_from_vehicle(
+            vehicle,
+            launch_angle_deg=initial_angle_deg,
+            altitude_m=altitude_m,
+            ground_altitude_m=ground_altitude_m,
+            fins_name=fins_name,
+            motor_name=motor_name,
+            body_name=body_name,
+            stop_at_burnout=False,
+            t_max_s=t_max_s,
+        )
 
     def _compute(self) -> LaunchAngleOptimizerResults:
         """Run the optimizer and return typed results."""
-        if self._vehicle is None:
+        if self._params is None or self._search is None:
             raise RuntimeError(f"Analysis '{self.name}' must be setup before computation.")
-        optimum = optimize_launch_angle(self._vehicle, **self._options)
+        optimum = optimize_launch_angle_for_params(self._params, self._search)
         return LaunchAngleOptimizerResults(
             name=self.name,
             fidelity=self.fidelity,

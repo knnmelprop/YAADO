@@ -114,6 +114,7 @@ def test_creates_no_reports_folder(
         {"bounds_deg": (60.0, 10.0)},
         {"bounds_deg": (-5.0, 80.0)},
         {"bounds_deg": (10.0, 95.0)},
+        {"bounds_deg": (10.0, 90.0)},
         {"initial_angle_deg": 89.0},
     ],
 )
@@ -129,3 +130,9 @@ def test_rejects_non_vehicle() -> None:
     """A non-vehicle argument raises TypeError."""
     with pytest.raises(TypeError):
         optimize_launch_angle("not a vehicle")  # type: ignore[arg-type]
+
+
+def test_flight_that_does_not_land_raises(vehicle: BaseVehicleConfig) -> None:
+    """A flight cut by t_max_s before ground impact has no range, so the search stops."""
+    with pytest.raises(RuntimeError, match="t_max_s"):
+        optimize_launch_angle(vehicle, t_max_s=5.0)

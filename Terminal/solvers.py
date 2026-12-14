@@ -19,6 +19,8 @@ from YAADO_Core.ComponentStore import (
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
+    DEFAULT_FD_STEP_DEG,
+    DEFAULT_INITIAL_ANGLE_DEG,
     LaunchAngleOptimizerAnalysis,
 )
 from YAADO_Core.Foundation.analysis_base import (
@@ -2078,7 +2080,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         solver_cls=LaunchAngleOptimizerAnalysis,
         description=(
             "Finds the launch angle for maximum ground range with OpenMDAO: a gradient-based "
-            "search that runs the full 3-DOF flight about 20 to 30 times, so it takes about a minute."
+            "search that runs the full 3-DOF flight about 20 to 30 times, so it takes a minute or two."
         ),
         required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
         headline_outputs=(
@@ -2093,8 +2095,8 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 symbol="γ_start",
                 unit="deg",
                 param_type=float,
-                default=30.0,
-                description="Angle the search starts from. The best angle is flat, so it is found to about 0.3 deg",
+                default=DEFAULT_INITIAL_ANGLE_DEG,
+                description="Angle the search starts from. The best angle is flat, so it is found to about 0.1-0.3 deg",
                 min_value=0.0,
                 max_value=90.0,
             ),
@@ -2118,7 +2120,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 default=DEFAULT_ANGLE_BOUNDS_DEG[1],
                 description="Highest launch angle searched",
                 min_value=1.0,
-                max_value=90.0,
+                max_value=90.0 - DEFAULT_FD_STEP_DEG,
             ),
             SolverParam(
                 name="altitude_m",

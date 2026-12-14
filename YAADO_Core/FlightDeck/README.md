@@ -35,11 +35,11 @@ In short: **OpenMDAO provides the horsepower, SUAVE provides the pilot, and YAAD
 `optimize_launch_angle(vehicle, ...)` finds the launch angle that maximizes the ground range of the 3-DOF point-mass flight (`PointMass3DOFBoostAnalysis` with `stop_at_burnout=False`). It returns a frozen `LaunchAngleOptimum` with the optimal angle, the maximum range and the number of simulations. The OpenMDAO `Problem` is hidden: the caller never builds one.
 
 * One design variable (`launch_angle_deg`, default bounds 5-85 deg) and one objective (`flight_range`, maximized).
-* The simulation has no analytic derivatives, so the component uses finite differences with a 0.5 deg step, and the driver is SciPy SLSQP. SLSQP needs fewer simulations than a gradient-free method such as COBYLA for one smooth variable.
+* The simulation has no analytic derivatives, so the component uses forward finite differences with a 0.5 deg step (so the upper bound is at most 89.5 deg), and the driver is SciPy SLSQP. A flight that does not reach the ground within `t_max_s` raises an error instead of giving a truncated range. SLSQP needs fewer simulations than a gradient-free method such as COBYLA for one smooth variable.
 * `om.Problem(reports=False)`: no `reports/` folder is written.
-* Each simulation takes a few seconds, so a run takes about 20 simulations (a minute or two).
+* Each simulation takes a few seconds, and a run needs about 20 to 30 simulations, finite-difference ones included (a minute or two). The search starts at 30 deg by default, below the usual optimum.
 
-The optimum is flat: the range changes by less than 0.1% within about 1 deg of the optimum, so the angle is known to roughly 0.1 deg, not better.
+The optimum is flat: the range changes by less than 0.1% within about 1 deg of the optimum, so the angle is known to roughly 0.1-0.3 deg, not better.
 
 ### Running the launch angle optimizer from the Flight Deck and bare mode
 
