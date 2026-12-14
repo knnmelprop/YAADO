@@ -306,7 +306,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         """
         if (flight is None) != (parachutes is None):
             raise ValueError("Give both 'flight' and 'parachutes', or neither.")
-        if flight is None:
+        if flight is None or parachutes is None:
             flight = self._fly(
                 vehicle,
                 launch_angle_deg=launch_angle_deg,
