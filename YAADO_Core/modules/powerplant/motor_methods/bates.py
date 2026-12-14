@@ -51,6 +51,12 @@ if TYPE_CHECKING:
 #: Number of web steps used by :func:`solve_bates_burn` when the caller gives none.
 DEFAULT_WEB_STEPS: int = 400
 
+#: Summerfield criterion: the flow separates in the divergent part of the nozzle when the
+#: exit pressure falls below about 0.25-0.4 of the ambient pressure (Sutton and Biblarz,
+#: *Rocket Propulsion Elements*, Ch. 3). The upper bound is used, so the ideal ``C_F`` is
+#: only trusted where the nozzle surely flows full.
+SEPARATION_PRESSURE_RATIO: float = 0.4
+
 
 @dataclass(frozen=True)
 class BatesGrainConfig:
@@ -181,6 +187,43 @@ class SolidMotorBurnProfile:
         return self.total_impulse / (float(self.propellant_mass[0]) * G0)
 
 
+def nozzle_exit_pressure_ratio(area_ratio: float, gamma: float) -> float:
+    """Exit-to-chamber pressure ratio ``pe / Pc`` of an ideal nozzle flowing full.
+
+    Finds the supersonic exit Mach number ``Me`` from the area ratio (NACA 1135, Eq. 80)
+    and returns the isentropic pressure ratio (Eq. 44).
+
+    Args:
+        area_ratio: Exit-to-throat area ratio ``epsilon`` (> 1).
+        gamma: Ratio of specific heats (> 1).
+
+    Returns:
+        The pressure ratio ``pe / Pc``.
+
+    Raises:
+        ValueError: If ``area_ratio`` or ``gamma`` is 1 or less.
+    """
+    if area_ratio <= 1.0:
+        raise ValueError("area_ratio must be greater than 1.")
+    if gamma <= 1.0:
+        raise ValueError("gamma must be greater than 1.")
+
+    gm1 = gamma - 1.0
+    gp1 = gamma + 1.0
+
+    def area_ratio_residual(mach: float) -> float:
+        """Isentropic area ratio at ``mach`` minus the nozzle area ratio."""
+        return (1.0 / mach) * (2.0 / gp1 * (1.0 + 0.5 * gm1 * mach * mach)) ** (
+            0.5 * gp1 / gm1
+        ) - area_ratio
+
+    upper = 2.0
+    while area_ratio_residual(upper) < 0.0:
+        upper *= 2.0
+    exit_mach = brentq(area_ratio_residual, 1.0 + 1e-12, upper, xtol=1e-14)
+    return float((1.0 + 0.5 * gm1 * exit_mach * exit_mach) ** (-gamma / gm1))
+
+
 def nozzle_thrust_coefficient(
     area_ratio: float,
     half_angle_rad: float,
@@ -219,19 +262,7 @@ def nozzle_thrust_coefficient(
 
     gm1 = gamma - 1.0
     gp1 = gamma + 1.0
-
-    def area_ratio_residual(mach: float) -> float:
-        """Isentropic area ratio at ``mach`` minus the nozzle area ratio."""
-        return (1.0 / mach) * (2.0 / gp1 * (1.0 + 0.5 * gm1 * mach * mach)) ** (
-            0.5 * gp1 / gm1
-        ) - area_ratio
-
-    upper = 2.0
-    while area_ratio_residual(upper) < 0.0:
-        upper *= 2.0
-    exit_mach = brentq(area_ratio_residual, 1.0 + 1e-12, upper, xtol=1e-14)
-
-    pe_over_pc = (1.0 + 0.5 * gm1 * exit_mach * exit_mach) ** (-gamma / gm1)
+    pe_over_pc = nozzle_exit_pressure_ratio(area_ratio, gamma)
     momentum = math.sqrt(
         2.0
         * gamma**2
@@ -288,6 +319,11 @@ def solve_bates_burn(
     thrust is ``F = C_F Pc At``, with ``C_F`` recomputed at each step because
     ``pa / Pc`` changes with ``Pc``. Tail-off after burnout is not modelled.
 
+    The ideal ``C_F`` assumes that the nozzle flows full. If the exit pressure falls
+    below ``SEPARATION_PRESSURE_RATIO`` times the ambient pressure at any step, the flow
+    would separate and the ideal ``C_F`` (which can then even turn negative) is not
+    valid, so the solver raises instead of returning a wrong thrust.
+
     Args:
         config: Grain, propellant and nozzle data.
         n_steps: Number of web intervals (>= 2).
@@ -296,7 +332,8 @@ def solve_bates_burn(
         The burn profile, from ignition to burnout.
 
     Raises:
-        ValueError: If ``n_steps`` is less than 2.
+        ValueError: If ``n_steps`` is less than 2, or if the nozzle is so overexpanded
+            that the flow would separate (Summerfield criterion).
     """
     if n_steps < 2:
         raise ValueError("n_steps must be at least 2.")
@@ -311,6 +348,15 @@ def solve_bates_burn(
         * area
         / config.throat_area
     ) ** (1.0 / (1.0 - n))
+    pe_over_pc = nozzle_exit_pressure_ratio(config.nozzle_area_ratio, config.gamma)
+    lowest_exit_pressure = pe_over_pc * float(chamber.min())
+    if lowest_exit_pressure < SEPARATION_PRESSURE_RATIO * config.ambient_pressure:
+        raise ValueError(
+            f"Nozzle flow would separate: the exit pressure falls to {lowest_exit_pressure:.0f} Pa "
+            f"(chamber {float(chamber.min()):.0f} Pa), below {SEPARATION_PRESSURE_RATIO:g} x the "
+            f"ambient {config.ambient_pressure:.0f} Pa (Summerfield criterion). Use a smaller "
+            "throat or area ratio, or a lower ambient pressure."
+        )
     burn_rate = config.burn_rate_coefficient * chamber**n
     dt = np.diff(web) / (0.5 * (burn_rate[1:] + burn_rate[:-1]))
     time = np.concatenate(([0.0], np.cumsum(dt)))

@@ -296,3 +296,4 @@ def test_bare_bates_grain_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert _exit_code([*argv, "--set", "throat_diameter_m=0.016"]) == 0
     smaller_throat = json.loads(capsys.readouterr().out)["results"]
     assert smaller_throat["peak_chamber_pressure"] > base["peak_chamber_pressure"]
+    assert _exit_code([*argv, "--set", "throat_diameter_m=0.05"]) not in (0, None)

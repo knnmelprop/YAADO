@@ -15,9 +15,11 @@ import pytest
 
 from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.modules.powerplant.motor_methods.bates import (
+    SEPARATION_PRESSURE_RATIO,
     BatesGrainConfig,
     bates_burn_area,
     neutral_segment_length,
+    nozzle_exit_pressure_ratio,
     nozzle_thrust_coefficient,
     solve_bates_burn,
 )
@@ -233,3 +235,27 @@ def test_solver_rejects_too_few_steps() -> None:
     """At least two web intervals are needed."""
     with pytest.raises(ValueError):
         solve_bates_burn(make_config(), n_steps=1)
+
+
+def test_thrust_is_positive_for_the_default_motor() -> None:
+    """The reference motor flows full at sea level, so its thrust is positive at every step."""
+    profile = solve_bates_burn(make_config())
+    pe_over_pc = nozzle_exit_pressure_ratio(6.0, 1.22)
+    assert pe_over_pc * profile.chamber_pressure.min() >= SEPARATION_PRESSURE_RATIO * 101325.0
+    assert np.all(profile.thrust > 0.0)
+
+
+def test_solver_rejects_separated_nozzle_flow() -> None:
+    """A large throat drops the chamber pressure so far that the nozzle would separate.
+
+    With a 50 mm throat the chamber pressure is about 2.8 bar and the ideal C_F turns
+    negative; the solver must refuse instead of returning a negative thrust.
+    """
+    with pytest.raises(ValueError, match="separate"):
+        solve_bates_burn(make_config(throat_area=math.pi / 4.0 * 0.05**2))
+
+
+def test_overexpanded_nozzle_is_accepted_in_vacuum() -> None:
+    """The same motor is valid without ambient pressure, where the nozzle always flows full."""
+    profile = solve_bates_burn(make_config(throat_area=math.pi / 4.0 * 0.05**2, ambient_pressure=0.0))
+    assert np.all(profile.thrust > 0.0)
