@@ -3,8 +3,8 @@
  * Input: the output of BaseVehicleConfig.from_toml(path).model_dump_json(indent=2).
  * All lengths are meters. s is the axial distance from the nose tip, r the radial distance.
  * In the scene the nose points to +X and a point at axial position s sits at x = -s.
- * The schemas have no component positions yet (issue #43), so positions are assumptions
- * that are listed on the page.
+ * Fins and wings may give root_le_from_nose; any other position is an assumption, listed
+ * on the page (full component placement: issue #43).
  */
 "use strict";
 
@@ -73,8 +73,12 @@ function wingHalfOutline(wing, anchorS) {
   };
 }
 
-/** Pick the wing anchor: vehicle CG, then the wing's own CG, then mid-body. */
+/** Pick the wing anchor: its root_le_from_nose, then vehicle CG, the wing's own CG, mid-body. */
 function wingAnchor(vehicle, wing, bodyLength) {
+  if (wing.root_le_from_nose != null) {
+    const cr = (2 * wing.span) / (wing.aspect_ratio * (1 + wing.taper_ratio));
+    return { s: wing.root_le_from_nose + 0.25 * cr, note: "wings placed at root_le_from_nose" };
+  }
   const cg = vehicle.mass_properties?.cg_from_nose;
   if (cg != null) return { s: cg, note: "wings placed with the root quarter chord at the vehicle CG" };
   const own = wing.mass?.cg_from_nose;
@@ -271,7 +275,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     const al = $("assumptions");
     al.replaceChildren();
     const lines = [
-      "The schemas have no component positions yet (issue #43); positions below are assumptions.",
+      "Positions that the vehicle file does not give are assumptions (full placement: issue #43).",
       ...plan.assumptions,
     ];
     for (const t of lines) { const li = document.createElement("li"); li.textContent = t; al.append(li); }
@@ -279,6 +283,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
 
   async function loadFile(file) {
     try {
+      await threeReady; // a file picked while Three.js is still loading waits for it
       if (!THREE) throw new Error("Three.js is not loaded.");
       show(JSON.parse(await file.text()));
     } catch (e) {
@@ -294,5 +299,5 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     $("drop").classList.remove("over");
     if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
   });
-  init();
+  const threeReady = init();
 }

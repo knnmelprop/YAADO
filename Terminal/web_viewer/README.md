@@ -25,10 +25,10 @@ Three.js 0.160.0 is loaded from the jsDelivr CDN, so the first load needs intern
 
 ## Assumptions
 
-The schemas have no component positions yet (issue #43), so:
+Only fins and wings can give a position (`root_le_from_nose`); full component placement is issue #43. So:
 
 - fins sit at `root_le_from_nose`, or flush with the aft end of the body when it is not set;
-- the root quarter chord of a wing sits at the vehicle CG, else at the wing's own CG, else at mid-body;
+- a wing sits at its `root_le_from_nose`; when it is not set, its root quarter chord sits at the vehicle CG, else at the wing's own CG, else at mid-body;
 - the motor casing is flush with the aft end of the body;
 - missing `nose_length` is 3 body diameters (0.5 for a hemisphere), missing `chord_root` is the fin span and missing `chord_tip` is 0.4 of the root chord.
 

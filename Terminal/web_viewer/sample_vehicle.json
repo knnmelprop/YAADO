@@ -50,6 +50,8 @@
       "chord_root": 0.65,
       "chord_tip": 0.15,
       "root_le_from_nose": null,
+      "airfoil": null,
+      "thickness_ratio": null,
       "control_surfaces": [
         {
           "name": "aft_elevon_actuator",
@@ -76,6 +78,7 @@
       "dihedral": 0.0,
       "airfoil_root": "NACA0004",
       "airfoil_tip": "NACA0004",
+      "root_le_from_nose": null,
       "control_surfaces": [],
       "mass": {
         "type": "mass",
