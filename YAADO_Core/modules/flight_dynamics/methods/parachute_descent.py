@@ -244,7 +244,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
     # drogue-and-main set for a sounding rocket, to be replaced by the user's own.
     DEFAULT_LAUNCH_ANGLE_DEG: float = 83.0
     DEFAULT_DROGUE_CD: float = 1.5
-    DEFAULT_DROGUE_DIAMETER_M: float = 0.6
+    DEFAULT_DROGUE_SPEED_TARGET_MS: float = 25.0
     DEFAULT_MAIN_CD: float = 2.2
     DEFAULT_LANDING_SPEED_TARGET_MS: float = 6.0
     DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M: float = 300.0
@@ -268,7 +268,8 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         altitude_m: float = PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
         t_max_s: float = PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S,
         drogue_cd: float = DEFAULT_DROGUE_CD,
-        drogue_diameter_m: float = DEFAULT_DROGUE_DIAMETER_M,
+        drogue_diameter_m: float | None = None,
+        drogue_speed_target_ms: float = DEFAULT_DROGUE_SPEED_TARGET_MS,
         main_cd: float = DEFAULT_MAIN_CD,
         main_diameter_m: float | None = None,
         landing_speed_target_ms: float = DEFAULT_LANDING_SPEED_TARGET_MS,
@@ -293,7 +294,9 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             altitude_m: Launch altitude of that flight [m].
             t_max_s: Longest time of that flight [s].
             drogue_cd: Drogue drag coefficient.
-            drogue_diameter_m: Drogue diameter [m].
+            drogue_diameter_m: Drogue diameter [m]; ``None`` sizes it for ``drogue_speed_target_ms``.
+            drogue_speed_target_ms: Drogue descent speed at the main deployment altitude that
+                the drogue is sized for [m/s].
             main_cd: Main parachute drag coefficient.
             main_diameter_m: Main diameter [m]; ``None`` sizes it for ``landing_speed_target_ms``.
             landing_speed_target_ms: Landing speed the main is sized for [m/s].
@@ -319,6 +322,13 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             burnout_mass_kg = resolve_booster_params_from_vehicle(
                 vehicle, motor_name=motor_name, body_name=body_name, fins_name=fins_name
             ).burnout_mass_kg
+            if drogue_diameter_m is None:
+                drogue_diameter_m = size_main_diameter(
+                    burnout_mass_kg,
+                    drogue_speed_target_ms,
+                    drogue_cd,
+                    altitude_m=main_deployment_altitude_m,
+                )
             if main_diameter_m is None:
                 main_diameter_m = size_main_diameter(
                     burnout_mass_kg, landing_speed_target_ms, main_cd

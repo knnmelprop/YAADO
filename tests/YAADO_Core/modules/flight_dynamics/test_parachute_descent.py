@@ -254,6 +254,19 @@ def test_setup_flies_and_sizes_main_from_scalar_options(generic_rocket: BaseVehi
     assert results.main_descent_speed == pytest.approx(5.0, rel=0.02)
 
 
+def test_setup_sizes_drogue_from_scalar_options(generic_rocket: BaseVehicleConfig) -> None:
+    """A blank drogue diameter is sized so that the drogue speed at the main altitude is the target."""
+    analysis = ParachuteDescentAnalysis()
+    analysis.setup(
+        generic_rocket,
+        enable_logging=False,
+        drogue_speed_target_ms=20.0,
+        main_deployment_altitude_m=300.0,
+    )
+    results = analysis.execute()
+    assert results.drogue_descent_speed == pytest.approx(20.0, rel=0.02)
+
+
 def test_execute_before_setup_raises() -> None:
     """Executing without setup raises RuntimeError."""
     with pytest.raises(RuntimeError):
