@@ -1,12 +1,18 @@
-[submodule "external/suave"]
-	path = external/suave
-	url = https://github.com/suavecode/SUAVE
-	ignore = untracked
-[submodule "external/pycycle"]
-	path = external/pycycle
-	url = https://github.com/OpenMDAO/pyCycle
-	ignore = untracked
-[submodule "external/openvsp"]
-	path = external/openvsp
-	url = https://github.com/OpenVSP/OpenVSP
-	ignore = untracked
+# SUAVE is not used now: only YAADO_Core/Foundation/vehicle_factory.py would use it, and
+# no solver calls that. It stays here, commented out, for future multi-fidelity work.
+# To bring it back:
+#   1. Uncomment the block below.
+#   2. git submodule add https://github.com/suavecode/SUAVE external/suave
+#      git -C external/suave checkout 6554d2b3d1e7c2f1d4ba572aec99e1fd69d34a93   # tag 2.5.2
+#   3. Uncomment the SUAVE part of external/bootstrap_submodules.sh and run it.
+#
+# [submodule "external/suave"]
+# 	path = external/suave
+# 	url = https://github.com/suavecode/SUAVE
+# 	ignore = untracked
+#
+# Removed because YAADO uses packages or installed programs instead:
+#   external/pycycle  (pyCycle comes from the om-pycycle package in pyproject.toml)
+#   external/openvsp  (the OpenVSP Model runs an installed OpenVSP, see
+#                      YAADO_Core/modules/airframe/generator_methods/README.md)
+#   external/su2      (removed in #160; SU2 is an installed program)

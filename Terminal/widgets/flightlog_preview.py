@@ -30,10 +30,12 @@ ANALYSIS_DISPLAY_NAMES: dict[str, str] = {
     "datcom_class_stability": "DATCOM-Class Supersonic Stability",
     "ackeret_fin_check": "Ackeret Supersonic Fin Check",
     "xfoil_polar": "XFOIL Section Polar",
+    "avl_vortex_lattice": "AVL Vortex Lattice",
     "su2_euler_decks": "SU2 Euler Config Decks",
     "su2_euler": "SU2 Euler Flow",
     "gmsh_euler_mesh": "Gmsh Euler Mesh",
     "gmsh_step_slicer": "STEP Cross-Section Slicer",
+    "openvsp_model": "OpenVSP Model",
     "aero_polar": "Aero Polars",
     "mass_estimation": "Mass & Inertia",
 }

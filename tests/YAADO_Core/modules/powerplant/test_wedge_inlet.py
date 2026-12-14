@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -112,7 +113,7 @@ def test_more_shocks_recover_more() -> None:
     assert all(b > a for a, b in itertools.pairwise(recoveries))
 
 
-def _run(**settings: object) -> MultiShockInletResults:
+def _run(**settings: Any) -> MultiShockInletResults:
     analysis = MultiShockInletAnalysis()
     analysis.setup(BaseVehicleConfig.from_toml(ALVRJ_PATH), enable_logging=False, **settings)
     return analysis.execute()

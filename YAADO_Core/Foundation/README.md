@@ -44,7 +44,9 @@ A central registry declaring which external binaries a workflow requires. It che
 The universal blueprint for all vehicles, validated via Pydantic v2 schemas. It manages reading from and serializing to declarative TOML vehicle definitions in the `Hangar/` workspace.
 
 ### 2.2 `VehicleFactory` & SUAVE Integration
-Users define their vehicles declaratively without touching SUAVE code. `vehicle_factory.py` validates the configuration and automatically synthesizes a fully wired `SUAVE.Vehicle` object in the background.
+Users define their vehicles declaratively without touching SUAVE code. `vehicle_factory.py` validates the configuration and synthesizes a fully wired `SUAVE.Vehicle` object.
+
+SUAVE is not installed with YAADO now, and no solver uses the factory. Its submodule is commented out in `.gitmodules`, which says how to bring it back. The factory imports SUAVE only when it builds a vehicle, so the rest of `Foundation` works without it, and its tests skip themselves.
 
 ## 3. Telemetry & Checkpointing (`flight_logger.py`)
 
