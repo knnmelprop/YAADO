@@ -915,6 +915,40 @@ def test_ramjet_full_workflow_through_the_app(
     assert sum(name.startswith("point_mass_3dof_boost_") for name in runs) == 1
 
 
+def test_param_change_from_previous_solver_is_ignored() -> None:
+    """A change queued by the old form must not leak into the next solver's params."""
+    import asyncio
+
+    from textual.app import App, ComposeResult
+
+    vehicle = BaseVehicleConfig.from_toml(ALVRJ_TOML)
+
+    class TestApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield FlightDeckView(active_vehicle=vehicle, id="flightdeck")
+
+    async def _test() -> None:
+        app = TestApp()
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.2)
+            fd = app.query_one("#flightdeck", FlightDeckView)
+            form = fd.query_one("#flightdeck-params-form", SolverParamsForm)
+            tiles = [fd.query_one(f"#tile-solver-{s.solver_id}", SolverTile) for s in REPAIRED_SOLVERS]
+            old, new = tiles[0], tiles[1]
+            old.post_message(SolverTile.SolverHighlighted(old.descriptor, old.is_ready, old.status_msg))
+            await pilot.pause(0.3)
+            assert form.descriptor is old.descriptor
+            stale = SolverParamsForm.ParamChanged(form, old.descriptor.parameters[0].name, 1.0, is_valid=True)
+            new.post_message(SolverTile.SolverHighlighted(new.descriptor, new.is_ready, new.status_msg))
+            await pilot.pause(0.3)
+            fd.post_message(stale)
+            await pilot.pause(0.1)
+            assert set(fd._active_params) == {p.name for p in new.descriptor.parameters}
+            assert fd._active_params == new.descriptor.default_params
+
+    asyncio.run(_test())
+
+
 def test_form_keeps_controls_when_highlight_events_arrive_together() -> None:
     """A click sends focus and click highlights at once; the form must still fill.
 
