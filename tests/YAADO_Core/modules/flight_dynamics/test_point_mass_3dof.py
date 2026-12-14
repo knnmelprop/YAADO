@@ -14,6 +14,7 @@ from YAADO_Core.ComponentStore.aero_surfaces import Fins
 from YAADO_Core.ComponentStore.body import AxisymmetricBody
 from YAADO_Core.ComponentStore.propulsion import SolidMotor
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
+from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig, ComponentNotFoundError
 from YAADO_Core.modules.flight_dynamics.containers import (
@@ -798,8 +799,8 @@ def test_rail_departure_speed_matches_analytic_solution(vehicle: BaseVehicleConf
         cd_wave_per_fin=0.0,
     )
     params = resolve_booster_params_from_vehicle(vehicle, launch_angle_deg=angle_deg)
-    thrust = params.isp_sl_s * params.mdot_kg_s * 9.80665
-    g_along = 9.80665 * math.sin(math.radians(angle_deg))
+    thrust = params.isp_sl_s * params.mdot_kg_s * G0
+    g_along = G0 * math.sin(math.radians(angle_deg))
 
     def speed(t: float) -> float:
         return -(thrust / params.mdot_kg_s) * math.log(1.0 - params.mdot_kg_s * t / params.launch_mass_kg) - g_along * t
