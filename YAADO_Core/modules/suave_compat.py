@@ -1,8 +1,9 @@
 """Compatibility layer for importing SUAVE on modern Python/SciPy stacks.
 
 SUAVE 2.5.2 was written for ~2021-era Python environments and relies on several
-standard library and SciPy functions that have since been removed. Because SUAVE
-is included as a pinned git submodule, we cannot edit its source code directly.
+standard library and SciPy functions that have since been removed. SUAVE is used
+unmodified (as a pinned submodule, now commented out in ``.gitmodules``), so its source
+is not edited.
 
 This module applies runtime monkeypatches to inject the deleted functions back
 into memory *before* SUAVE is imported.

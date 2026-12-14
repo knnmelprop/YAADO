@@ -29,14 +29,12 @@ cd YAADO
 ```
 
 ### Step 3: Initialize the project
-YAADO relies on heavily integrated physics engines (like SUAVE). You must pull these submodules and install the Python environment:
+Install the Python environment:
 ```bash
 # Create a virtual environment and install all core dependencies using uv
 uv sync
-
-# Initialize submodules and install legacy physics engines (e.g., SUAVE)
-./external/bootstrap_submodules.sh
 ```
+Programs such as SU2, XFOIL and OpenVSP are installed on their own; the [README](README.md#1-installation) links their guides.
 > **MELProp Members:** If needed, you can copy the internal folders (containing the Science-Club-specific data) from the shared network drive directly into this repository. If you get any project specific results, make sure to upload them to the shared network drive and NEVER upload them to GitHub.
 
 ### Step 4: Verify your installation
@@ -77,5 +75,5 @@ When developing, it is crucial to know where things belong. The repository is di
 ├── tests/                   # Pytest unit suite mirroring repository structure
 ├── Hangar/                  # User workspace: Declarative vehicle TOML configs
 ├── FlightLogs/              # User workspace: Output data, logs, and custom study scripts
-└── external/                # Git submodules (SUAVE, pyCycle, OpenVSP)
+└── external/                # Former submodules; SUAVE is commented out in .gitmodules
 ```

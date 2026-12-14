@@ -11,7 +11,8 @@ import pytest
 import YAADO_Core.modules.suave_compat  # noqa: F401
 
 # isort: split
-import SUAVE
+# SUAVE is not installed with YAADO now (its submodule is commented out in .gitmodules).
+SUAVE = pytest.importorskip("SUAVE")
 
 from YAADO_Core.ComponentStore.aero_surfaces import Wings
 from YAADO_Core.ComponentStore.body import AxisymmetricBody
