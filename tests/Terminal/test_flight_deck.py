@@ -169,6 +169,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
     ids = [s.solver_id for s in REPAIRED_SOLVERS]
     assert ids == [
         "point_mass_3dof_boost",
+        "parachute_descent",
         "heiser_pratt_cycle",
         "mattingly_cycle",
         "grzywka_nozzle",
@@ -943,7 +944,9 @@ def test_form_keeps_controls_when_highlight_events_arrive_together() -> None:
                 await pilot.pause(0.3)
                 assert form.descriptor is tile.descriptor
                 assert len(form.query("#solver-form-header")) == 1
-                numeric = [p for p in tile.descriptor.parameters if p.param_type is not bool]
+                numeric = [
+                    p for p in tile.descriptor.parameters if p.param_type is not bool and p.choices is None
+                ]
                 assert len(form.query(Input)) == len(numeric)
                 assert set(fd._active_params) == {p.name for p in tile.descriptor.parameters}
 

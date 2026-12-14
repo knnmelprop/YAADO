@@ -46,9 +46,15 @@ from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
     LaunchAngleSweepPoint,
+    ParachuteDescentResults,
     PointMassBoostResults,
 )
+from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
+    ParachuteDescentAnalysis,
+    plot_descent,
+)
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
+    THRUST_DIRECTION_MODES,
     PointMass3DOFBoostAnalysis,
     format_sweep_csv,
     plot_boost_phase,
@@ -355,7 +361,11 @@ def _body_param(description: str) -> SolverParam:
 
 
 # Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
-_FLIGHT_SOLVER_IDS: tuple[str, ...] = ("point_mass_3dof_boost", "launch_angle_optimizer")
+_FLIGHT_SOLVER_IDS: tuple[str, ...] = (
+    "point_mass_3dof_boost",
+    "parachute_descent",
+    "launch_angle_optimizer",
+)
 
 
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
@@ -367,6 +377,28 @@ def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """How much of the vehicle to mesh."""
     labels = {"auto": "auto: half if symmetric", "half": "half vehicle", "full": "full vehicle"}
     return tuple(Choice(domain, labels[domain]) for domain in GmshMeshAnalysis.DOMAINS)
+
+
+# Wind, rail and thrust-direction options the launch angle sweep shares with the main run.
+_BOOST_ENVIRONMENT_PARAMS: tuple[str, ...] = (
+    "wind_speed_ms",
+    "wind_ref_height_m",
+    "wind_shear_exponent",
+    "rail_length_m",
+    "thrust_direction",
+    "pitch_over_time_s",
+    "burnout_elevation_deg",
+)
+
+
+def thrust_direction_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """Ways the thrust can point once the vehicle has left the launch rail."""
+    labels = {
+        "fixed": "fixed at the launch angle",
+        "gravity_turn": "along the velocity (gravity turn)",
+        "pitch_schedule": "pitch-over schedule",
+    }
+    return tuple(Choice(mode, labels[mode]) for mode in THRUST_DIRECTION_MODES)
 
 
 def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -396,6 +428,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("range_at_burnout", "m", "Burnout Range"),
             ("final_x", "m", "Final Range"),
             ("flight_time", "s", "Flight Time"),
+            ("rail_departure_velocity", "m/s", "Rail Departure Speed"),
         ),
         parameters=(
             SolverParam(
@@ -447,6 +480,205 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=bool,
                 default=True,
                 description="Terminate integration at motor burnout",
+            ),
+            SolverParam(
+                name="wind_speed_ms",
+                label="Wind Speed",
+                symbol="v_w",
+                unit="m/s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SPEED_MS,
+                description="Horizontal wind at the reference height; positive is a tailwind",
+            ),
+            SolverParam(
+                name="wind_ref_height_m",
+                label="Wind Reference Height",
+                symbol="h_w",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_REF_HEIGHT_M,
+                description="Height above ground at which the wind speed is given",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="wind_shear_exponent",
+                label="Wind Shear Exponent",
+                symbol="α_w",
+                unit="-",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_WIND_SHEAR_EXPONENT,
+                description="Power-law exponent of the wind profile; 0 is a constant wind",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="rail_length_m",
+                label="Launch Rail Length",
+                symbol="L_rail",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_RAIL_LENGTH_M,
+                description="Rail that holds the launch angle; 0 means no rail",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="thrust_direction",
+                label="Thrust Direction",
+                symbol="dir",
+                unit="",
+                param_type=str,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
+                description="Where the thrust points after the rail",
+                choices=thrust_direction_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="pitch_over_time_s",
+                label="Pitch-Over Start",
+                symbol="t_po",
+                unit="s",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
+                description="Start of the pitch-over schedule, after ignition",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="burnout_elevation_deg",
+                label="Burnout Elevation",
+                symbol="γ_bo",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="Thrust elevation at burnout; needed for the pitch-over schedule",
+                min_value=0.0,
+                max_value=90.0,
+                placeholder="none",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="parachute_descent",
+        name="Parachute Descent",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=ParachuteDescentAnalysis.fidelity,
+        solver_cls=ParachuteDescentAnalysis,
+        description=(
+            "Flies the vehicle to apogee with the 3-DOF analysis, then integrates the drogue and "
+            "main parachute descent to the ground. The parachute values are starting points: "
+            "replace them with your own. Blank main diameter sizes it for the landing speed."
+        ),
+        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        headline_outputs=(
+            ("drogue_descent_speed", "m/s", "Drogue Descent Speed"),
+            ("main_descent_speed", "m/s", "Landing Speed"),
+            ("descent_time", "s", "Descent Time"),
+            ("main_deployment_time", "s", "Main Opens After"),
+            ("landing_x", "m", "Landing Range"),
+            ("peak_deceleration", "m/s^2", "Peak Deceleration"),
+        ),
+        parameters=(
+            SolverParam(
+                name="launch_angle_deg",
+                label="Launch Angle",
+                symbol="γ₀",
+                unit="deg",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_LAUNCH_ANGLE_DEG,
+                description="Launch angle of the flight to apogee",
+                min_value=0.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Launch Altitude",
+                symbol="h₀",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+                description="Launch pad altitude above MSL",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="drogue_cd",
+                label="Drogue Cd",
+                symbol="Cd_d",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_CD,
+                description="Drogue drag coefficient on its reference area",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="drogue_diameter_m",
+                label="Drogue Diameter",
+                symbol="D_d",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Drogue reference diameter. Blank sizes it for the drogue speed below",
+                min_value=0.01,
+                placeholder="sized",
+            ),
+            SolverParam(
+                name="drogue_speed_target_ms",
+                label="Sizing Drogue Speed",
+                symbol="v_drogue",
+                unit="m/s",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_SPEED_TARGET_MS,
+                description="Descent speed under the drogue at the main altitude, if its diameter is blank",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="main_cd",
+                label="Main Cd",
+                symbol="Cd_m",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_CD,
+                description="Main parachute drag coefficient",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="main_diameter_m",
+                label="Main Diameter",
+                symbol="D_m",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Main reference diameter. Blank sizes it for the landing speed below",
+                min_value=0.01,
+                placeholder="sized",
+            ),
+            SolverParam(
+                name="landing_speed_target_ms",
+                label="Sizing Landing Speed",
+                symbol="v_land",
+                unit="m/s",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_LANDING_SPEED_TARGET_MS,
+                description="Landing speed the main is sized for, if its diameter is blank",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="main_deployment_altitude_m",
+                label="Main Opens At",
+                symbol="h_main",
+                unit="m",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
+                description="Altitude above ground where the main opens",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="descent_speed_limit_ms",
+                label="Landing Speed Limit",
+                symbol="v_max",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="Limit the landing speed is checked against. Blank checks none",
+                min_value=0.1,
+                placeholder="none",
             ),
         ),
     ),
@@ -2429,6 +2661,9 @@ def _save_run_artifacts(
     """Save the figures, CSVs and sweeps of one solver's results."""
     if isinstance(results, PointMassBoostResults):
         _save_point_mass_artifacts(logger, vehicle, results, exec_params, run_sweep)
+    elif isinstance(results, ParachuteDescentResults):
+        if results.samples is not None:
+            logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
     elif isinstance(results, HeiserPrattResults):
         _save_ramjet_artifacts(logger, results, run_sweep)
     elif isinstance(results, ConicalInletResults):
@@ -2732,6 +2967,7 @@ def _save_point_mass_artifacts(
         body_name=exec_params.get("body_name"),
         stop_at_burnout=stop_at_burnout,
         t_max_s=exec_params.get("t_max_s", PointMass3DOFBoostAnalysis.DEFAULT_T_MAX_S),
+        **{key: exec_params[key] for key in _BOOST_ENVIRONMENT_PARAMS if key in exec_params},
     )
     sweep_fig = plot_launch_angle_sweep(sweep_results, ground_altitude_m=ground_alt)
     logger.save_figure(sweep_fig, "launch_angle_sweep.png", show=False)
