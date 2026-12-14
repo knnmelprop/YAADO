@@ -187,6 +187,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "datcom_class_stability",
         "ackeret_fin_check",
         "launch_angle_optimizer",
+        "bates_grain",
     ], "Only repaired solvers must be in catalog"
 
     trajectory = REPAIRED_SOLVERS[0]

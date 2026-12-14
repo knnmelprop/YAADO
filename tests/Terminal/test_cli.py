@@ -339,3 +339,15 @@ def test_bare_launch_angle_optimizer_takes_wind_and_rail(capsys: pytest.CaptureF
         assert payload["params"]["wind_speed_ms"] == float(wind)
         ranges.append(payload["results"]["flight_range"])
     assert ranges[0] > ranges[1]
+
+
+def test_bare_bates_grain_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the BATES grain runs from bare mode and --set changes the motor."""
+    argv = ["-b", "--vehicle", str(HARPOON_PATH), "--solver", "bates_grain", "--no-log", "--json"]
+    assert _exit_code(argv) == 0
+    base = json.loads(capsys.readouterr().out)["results"]
+    assert base["burn_time"] > 0.0 and base["peak_thrust"] > base["average_thrust"] > 0.0
+    assert _exit_code([*argv, "--set", "throat_diameter_m=0.016"]) == 0
+    smaller_throat = json.loads(capsys.readouterr().out)["results"]
+    assert smaller_throat["peak_chamber_pressure"] > base["peak_chamber_pressure"]
+    assert _exit_code([*argv, "--set", "throat_diameter_m=0.05"]) not in (0, None)
