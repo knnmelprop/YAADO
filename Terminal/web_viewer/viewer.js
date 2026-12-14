@@ -233,7 +233,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     }
     if (plan.cg != null) {
       const cg = new THREE.Mesh(new THREE.SphereGeometry(plan.radius * 0.18, 16, 12),
-        new THREE.MeshBasicMaterial({ color: 0xe03a3a }));
+        new THREE.MeshBasicMaterial({ color: 0xe03a3a, depthTest: false }));
+      cg.renderOrder = 1; // drawn on top, so the marker shows through the body
       cg.position.x = -plan.cg;
       const group = new THREE.Group();
       group.add(cg);
