@@ -862,6 +862,8 @@ def test_ramjet_full_workflow_through_the_app(
             await pilot.pause(0.2)
 
             tile = fd.query_one("#tile-solver-heiser_pratt_cycle", SolverTile)
+            tile.scroll_visible(animate=False)
+            await pilot.pause(0.1)
             await pilot.click(tile)
             await pilot.pause(0.3)
             form = fd.query_one("#flightdeck-params-form", SolverParamsForm)
@@ -1474,6 +1476,8 @@ def test_solver_runs_in_the_background_and_keeps_the_ui_responsive(
             fd.set_active_vehicle(BaseVehicleConfig.from_toml(ALVRJ_TOML), ALVRJ_TOML)
             await pilot.pause(0.2)
             tile = fd.query_one("#tile-solver-heiser_pratt_cycle", SolverTile)
+            tile.scroll_visible(animate=False)
+            await pilot.pause(0.1)
             await pilot.click(tile)
             await pilot.pause(0.3)
 
@@ -1597,6 +1601,8 @@ def test_cancel_key_stops_a_background_run_and_the_ui_recovers(
             app.set_active_vehicle(ALVRJ_TOML, BaseVehicleConfig.from_toml(ALVRJ_TOML))
             await pilot.pause(0.2)
             tile = fd.query_one("#tile-solver-heiser_pratt_cycle", SolverTile)
+            tile.scroll_visible(animate=False)
+            await pilot.pause(0.1)
             await pilot.click(tile)
             await pilot.pause(0.3)
 
