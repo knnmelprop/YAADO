@@ -31,7 +31,9 @@ def test_prefill_component_values_valid(comp_cls: type[BaseModel]) -> None:
     for field_name, field_info in comp_cls.model_fields.items():
         if field_name == "type":
             continue
-        assert getattr(comp, field_name) is not None or field_info.examples[0] is None
+        assert getattr(comp, field_name) is not None or (
+            field_info.examples is not None and field_info.examples[0] is None
+        )
 
 
 @pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface,))

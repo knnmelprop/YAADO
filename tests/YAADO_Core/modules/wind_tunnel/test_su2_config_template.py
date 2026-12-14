@@ -6,6 +6,7 @@ import json
 import math
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -153,6 +154,7 @@ def test_analysis_on_the_harpoon_builds_a_mach_alpha_grid() -> None:
     # Harpoon body diameter 0.343 m; CG 2.05 m from mass_properties
     assert results.ref_area == pytest.approx(math.pi / 4.0 * 0.343**2)
     assert results.ref_length == 0.343
+    assert vehicle.mass_properties is not None
     assert results.moment_origin_x == pytest.approx(vehicle.mass_properties.cg_from_nose)
     assert results.freestream_density == pytest.approx(0.41351, rel=1e-4)
     assert results.units()["ref_area"] == "m^2"
@@ -191,7 +193,7 @@ def test_a_vehicle_without_body_or_cg_needs_references() -> None:
         ({"bogus": 1}, "Unknown settings"),
     ],
 )
-def test_setup_rejects_bad_settings(settings: dict[str, object], message: str) -> None:
+def test_setup_rejects_bad_settings(settings: dict[str, Any], message: str) -> None:
     vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH)
     with pytest.raises((ValueError, TypeError), match=message):
         SU2ConfigGeneration().setup(vehicle, enable_logging=False, **settings)
@@ -211,7 +213,7 @@ def test_logged_run_writes_decks_and_manifest(tmp_path: Path, monkeypatch: pytes
     assert [entry["filename"] for entry in manifest] == [c.filename for c in results.cases]
 
 
-def _decks(vehicle: BaseVehicleConfig, **settings: object) -> dict[str, str]:
+def _decks(vehicle: BaseVehicleConfig, **settings: Any) -> dict[str, str]:
     analysis = SU2ConfigGeneration()
     analysis.setup(vehicle, enable_logging=False, mach_list=(2.0,), **settings)
     results = analysis.execute()

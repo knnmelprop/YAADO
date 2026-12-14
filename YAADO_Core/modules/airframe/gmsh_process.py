@@ -8,27 +8,18 @@ killed when a run is cancelled, and takes a Gmsh crash with it.
 from __future__ import annotations
 
 import functools
-import os
-import pickle
-import sys
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from YAADO_Core.Foundation.cancellation import CancelToken
 from YAADO_Core.Foundation.docs import readme_url
-from YAADO_Core.Foundation.processes import run_process
+from YAADO_Core.Foundation.processes import ChildOutcome, run_in_child
 
 TArgument = TypeVar("TArgument")
 TResult = TypeVar("TResult")
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_CHILD_COMMAND = "from YAADO_Core.modules.airframe.gmsh_process import _child; _child()"
-_LOG_TAIL_LINES = 8
 
 
 #: Installation instructions on GitHub, given in every message about a missing Gmsh.
@@ -37,19 +28,6 @@ INSTALL_URL = readme_url(Path(__file__).parent / "slicer_methods", "Installing G
 
 class GmshError(RuntimeError):
     """Gmsh failed to build, slice or mesh the geometry."""
-
-
-@dataclass(frozen=True)
-class GmshOutcome(Generic[TResult]):
-    """Return value of a function run by :func:`run_gmsh`.
-
-    Attributes:
-        value: What the function returned.
-        log: Gmsh and OpenCASCADE console output.
-    """
-
-    value: TResult
-    log: str
 
 
 @functools.lru_cache(maxsize=1)
@@ -97,7 +75,7 @@ def run_gmsh(
     *,
     cancel_token: CancelToken | None = None,
     timeout: float | None = None,
-) -> GmshOutcome[TResult]:
+) -> ChildOutcome[TResult]:
     """Call ``function(argument)`` in a child process.
 
     Args:
@@ -114,33 +92,11 @@ def run_gmsh(
         subprocess.TimeoutExpired: At the time limit.
         RunCancelledError: If the run was cancelled.
     """
-    with tempfile.TemporaryDirectory(prefix="yaado_gmsh_") as tmp:
-        job, outcome = Path(tmp) / "job.pickle", Path(tmp) / "outcome.pickle"
-        job.write_bytes(pickle.dumps((function, argument)))
-        path = os.pathsep.join(filter(None, [str(_REPO_ROOT), os.environ.get("PYTHONPATH")]))
-        completed = run_process(
-            [sys.executable, "-c", _CHILD_COMMAND, str(job), str(outcome)],
-            timeout=timeout,
-            cancel_token=cancel_token,
-            env={**os.environ, "PYTHONPATH": path},
-        )
-        log = completed.stdout + completed.stderr
-        if not outcome.is_file():
-            tail = "\n".join(log.strip().splitlines()[-_LOG_TAIL_LINES:])
-            raise GmshError(f"Gmsh stopped with status {completed.returncode}:\n{tail}")
-        error, value = pickle.loads(outcome.read_bytes())
-    if error is not None:
-        raise GmshError(error)
-    return GmshOutcome(value=value, log=log)
-
-
-def _child() -> None:
-    """Entry point of the child process: run the pickled job and save its outcome."""
-    function, argument = pickle.loads(Path(sys.argv[1]).read_bytes())
-    error: str | None = None
-    value = None
-    try:
-        value = function(argument)
-    except Exception as exc:  # noqa: BLE001 - reported to the parent, whatever Gmsh raises
-        error = str(exc) or type(exc).__name__
-    Path(sys.argv[2]).write_bytes(pickle.dumps((error, value)))
+    return run_in_child(
+        function,
+        argument,
+        error=GmshError,
+        tool="Gmsh",
+        cancel_token=cancel_token,
+        timeout=timeout,
+    )

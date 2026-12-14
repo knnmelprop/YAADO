@@ -26,7 +26,13 @@ from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.constants import LHV_KEROSENE
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
-from YAADO_Core.modules.airframe.containers import GmshMeshResults, GmshSliceResults
+from YAADO_Core.modules.airframe.containers import (
+    GmshMeshResults,
+    GmshSliceResults,
+    OpenVSPExportResults,
+)
+from YAADO_Core.modules.airframe.generator_methods import openvsp
+from YAADO_Core.modules.airframe.generator_methods.openvsp import OpenVSPExporter
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import GmshMeshAnalysis
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
@@ -93,10 +99,13 @@ from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep impo
     DatcomStabilityAnalysis,
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
+    AvlResults,
     SU2ConfigResults,
     SU2EulerResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
+from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
@@ -1259,6 +1268,158 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="avl_vortex_lattice",
+        name="AVL Vortex Lattice",
+        discipline="AERODYNAMICS",
+        fidelity=AVLAnalysis.fidelity,
+        solver_cls=AVLAnalysis,
+        description=(
+            "Builds an AVL model of the body, fins and placed wings and solves it with the "
+            "vortex-lattice method (OptVL) over a sweep of angles of attack. Gives lift and "
+            "moment slopes, the neutral point and static margin, damping and control "
+            "derivatives, and pictures of the lattice and its loading. Subsonic: Mach below 0.6."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root "
+            "and chord_tip; wings need root_le_from_nose to be modeled."
+        ),
+        headline_outputs=(
+            ("static_margin", "cal", "Static Margin"),
+            ("neutral_point", "m", "Neutral Point from Nose"),
+            ("moment_origin_x", "m", "Moment Reference from Nose"),
+            ("cl_alpha", "1/rad", "Lift Slope CLα"),
+            ("cm_alpha", "1/rad", "Pitching Moment Slope Cmα"),
+            ("yaw_beta", "1/rad", "Yaw Stiffness Cnβ"),
+            ("pitch_damping", "1/rad", "Pitch Damping Cmq"),
+            ("roll_damping", "1/rad", "Roll Damping Clp"),
+            ("cl_design", "-", "CL at the Design Angle"),
+            ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
+            ("alpha_trim", "deg", "Trim Angle"),
+            ("n_vortices", "-", "Vortices"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mach",
+                label="Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_MACH,
+                description="Freestream Mach number for the Prandtl-Glauert correction, below 0.6",
+                min_value=0.0,
+                max_value=AVLAnalysis.MAX_MACH - 1e-6,
+            ),
+            SolverParam(
+                name="alpha_list_deg",
+                label="Angles of Attack",
+                symbol="α",
+                unit="deg",
+                param_type=tuple,
+                default=AVLAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                description="Comma-separated angles of the sweep",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="alpha_design_deg",
+                label="Design Angle",
+                symbol="α_d",
+                unit="deg",
+                param_type=float,
+                default=AVLAnalysis.DEFAULT_ALPHA_DESIGN_DEG,
+                description="Angle of the derivatives and the loading picture",
+                min_value=-AVLAnalysis.MAX_ALPHA_DEG,
+                max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="include_body",
+                label="Model the Body",
+                symbol="body",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Slender-body source line for nose lift and the body's moment",
+            ),
+            SolverParam(
+                name="carry_through",
+                label="Fins through the Body",
+                symbol="carry",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Fins continue inside the body to the axis, for the lift it carries",
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="chordwise_vortices",
+                label="Chordwise Vortices",
+                symbol="N_c",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_CHORDWISE_VORTICES,
+                description="Vortices along the chord of every surface",
+                min_value=1,
+                max_value=AVLAnalysis.MAX_CHORDWISE_VORTICES,
+            ),
+            SolverParam(
+                name="spanwise_vortices",
+                label="Spanwise Vortices",
+                symbol="N_s",
+                unit="-",
+                param_type=int,
+                default=AVLAnalysis.DEFAULT_SPANWISE_VORTICES,
+                description="Vortices along the longest fin or wing half; shorter ones get fewer",
+                min_value=4,
+                max_value=AVLAnalysis.MAX_SPANWISE_VORTICES,
+            ),
+            SolverParam(
+                name="ref_area",
+                label="Reference Area",
+                symbol="S_ref",
+                unit="m^2",
+                param_type=float,
+                default=None,
+                description="Blank uses the body's frontal area",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="ref_length",
+                label="Reference Length",
+                symbol="c_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Chord and span of the moments; blank uses the body diameter (calibers)",
+                min_value=1e-9,
+                placeholder="body",
+            ),
+            SolverParam(
+                name="cg_from_nose",
+                label="Moment Reference",
+                symbol="x_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Moment point from the nose tip, e.g. the CG. Blank uses mass_properties",
+                min_value=0.0,
+                placeholder="TOML",
+            ),
+            _body_param("Body to model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="su2_euler_decks",
         name="SU2 Euler Config Decks",
         discipline="AERODYNAMICS",
@@ -1678,6 +1839,80 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="openvsp_model",
+        name="OpenVSP Model",
+        discipline="AIRFRAME",
+        fidelity=OpenVSPExporter.fidelity,
+        solver_cls=OpenVSPExporter,
+        description=(
+            "Writes an OpenVSP script of the body, fins and placed wings, from the same shape as "
+            "the Gmsh mesher. With OpenVSP installed it builds the model (.vsp3), checks its "
+            "volume against YAADO's shape and draws it. Open the .vsp3 in OpenVSP to edit the "
+            "vehicle or analyse it there."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root and "
+            "chord_tip; wings need root_le_from_nose. OpenVSP's vspscript on PATH builds the "
+            "model; without it only the script is written."
+        ),
+        headline_outputs=(
+            ("n_geoms", "-", "OpenVSP Geoms"),
+            ("volume", "m^3", "Volume in OpenVSP"),
+            ("expected_volume", "m^3", "Volume of YAADO's Shape"),
+            ("volume_error", "-", "Volume Difference"),
+            ("wetted_area", "m^2", "Wetted Area"),
+            ("openvsp_version", "-", "OpenVSP Version"),
+            ("model_file", "-", "Model File"),
+            ("script_file", "-", "Script File"),
+        ),
+        parameters=(
+            SolverParam(
+                name="build_model",
+                label="Build the Model",
+                symbol="build",
+                unit="bool",
+                param_type=bool,
+                default=True,
+                description="Run OpenVSP to build the .vsp3, if it is installed",
+            ),
+            SolverParam(
+                name="surfaces",
+                label="Surfaces",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Lifting surfaces of the model. Blank takes every placed one",
+                placeholder="all placed",
+                choices=mesh_surface_choices,
+            ),
+            SolverParam(
+                name="fin_roll_deg",
+                label="Fin Roll",
+                symbol="φ",
+                unit="deg",
+                param_type=float,
+                default=None,
+                description="First fin of every set from straight up. Blank: a cross for an even set",
+                min_value=-360.0,
+                max_value=360.0,
+                placeholder="auto",
+            ),
+            SolverParam(
+                name="fin_thickness_ratio",
+                label="Fin Thickness Ratio",
+                symbol="t/c",
+                unit="-",
+                param_type=float,
+                default=OpenVSPExporter.DEFAULT_FIN_THICKNESS_RATIO,
+                description="Double wedge for fins without airfoil or thickness_ratio in the TOML",
+                min_value=0.005,
+                max_value=0.49,
+            ),
+            _body_param("Body of the model, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="barrowman_stability",
         name="Barrowman Static Stability",
         discipline="STABILITY & CONTROL",
@@ -2045,6 +2280,17 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join([shape.body.name, *meshed])})"
         return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 
+    if descriptor.solver_id == "openvsp_model":
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        parts = ", ".join([shape.body.name, *sorted({panel.surface for panel in shape.panels})])
+        vsp_version, vsp_problem = openvsp.openvsp_status()
+        if vsp_problem is not None:
+            return True, f"Ready ({parts}), script only: {vsp_problem}"
+        return True, f"Ready ({parts}; OpenVSP {vsp_version})"
+
     if descriptor.solver_id == "gmsh_step_slicer":
         problem = gmsh_problem()
         if problem is not None:
@@ -2053,6 +2299,20 @@ def check_solver_compatibility(
         if not n_files:
             return True, "Ready; no STEP file found, so put one in Hangar/geometry"
         return True, f"Ready ({n_files} STEP file{'s' if n_files > 1 else ''})"
+
+    if descriptor.solver_id == "avl_vortex_lattice":
+        problem = avl_runner.avl_problem()
+        if problem is not None:
+            return False, problem
+        try:
+            shape = outer_shape_from_vehicle(vehicle, body_name=_first_body(vehicle))
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        modeled = sorted({panel.surface for panel in shape.panels})
+        if not modeled:
+            return False, "AVL needs at least one fin set or a wing with root_le_from_nose"
+        listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
+        return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
@@ -2193,10 +2453,22 @@ def _save_run_artifacts(
         _save_extended_artifacts(logger, results, run_sweep)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, AvlResults):
+        logger.save_figure(avl_runner.plot_model(results), "avl_model.png", show=False)
+        logger.save_figure(avl_runner.plot_loading(results), "loading.png", show=False)
+        logger.save_figure(avl_runner.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_artifact("sweep.csv", avl_runner.format_sweep_csv(results))
+        if results.controls:
+            logger.save_artifact("controls.csv", avl_runner.format_controls_csv(results))
     elif isinstance(results, SU2EulerResults):
         logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
         logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
         logger.save_artifact("coefficients.csv", su2_euler.format_points_csv(results))
+    elif isinstance(results, OpenVSPExportResults) and results.stl_file is not None:
+        stl = (logger.artifacts_dir / results.stl_file).read_text(encoding="utf-8")
+        logger.save_figure(
+            openvsp.plot_model(openvsp.read_stl(stl), results), "openvsp_model.png", show=False
+        )
     elif isinstance(results, GmshSliceResults):
         logger.save_figure(gmsh_slicer.plot_sections(results), "sections.png", show=False)
         logger.save_artifact("sections.csv", gmsh_slicer.format_sections_csv(results))
@@ -2225,9 +2497,24 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
                 "today's reaches the required margin."
             )
         return tuple(warnings)
+    if isinstance(results, AvlResults):
+        warnings = list(results.assumptions)
+        if results.static_margin < 0.0:
+            warnings.append(
+                f"Statically unstable at Mach {results.mach:g}: the neutral point is ahead of "
+                "the moment reference."
+            )
+        return tuple(warnings)
     if isinstance(
         results,
-        (XfoilPolarResults, SU2ConfigResults, SU2EulerResults, GmshSliceResults, GmshMeshResults),
+        (
+            XfoilPolarResults,
+            SU2ConfigResults,
+            SU2EulerResults,
+            GmshSliceResults,
+            GmshMeshResults,
+            OpenVSPExportResults,
+        ),
     ):
         return results.assumptions
     if isinstance(results, AckeretFinResults):

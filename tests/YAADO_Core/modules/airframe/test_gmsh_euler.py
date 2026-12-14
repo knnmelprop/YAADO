@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -46,7 +47,7 @@ def _vehicle(body: dict | None = None, **surfaces: dict) -> BaseVehicleConfig:
     )
 
 
-def _run(vehicle: BaseVehicleConfig, **settings: object) -> GmshMeshResults:
+def _run(vehicle: BaseVehicleConfig, **settings: Any) -> GmshMeshResults:
     analysis = GmshMeshAnalysis()
     analysis.setup(
         vehicle, enable_logging=False, **{"cells_per_diameter": 8, "farfield_lengths": 4.0, **settings}

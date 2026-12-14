@@ -896,6 +896,8 @@ class FlightDeckView(Container):
         """Format numerical value with appropriate precision and scaling."""
         if not isinstance(val, (int, float)) or isinstance(val, bool):
             return str(val)
+        if isinstance(val, int):
+            return f"{val:,}"
         num = float(val)
         if num == 0.0:
             return "0"
