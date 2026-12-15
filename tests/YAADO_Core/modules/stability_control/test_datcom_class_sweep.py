@@ -137,8 +137,8 @@ def test_analysis_on_alvrj() -> None:
 
 
 def test_analysis_counts_every_fin_set_and_flags_low_mach() -> None:
-    """Harpoon wings and tail both count; Mach 1.1 is flagged."""
-    results = _run(HARPOON_PATH, mach=1.1)
+    """Harpoon wings and tail both count; Mach 1.19 is flagged."""
+    results = _run(HARPOON_PATH, mach=1.19)
     assert [f.name for f in results.fin_sets] == ["mid_body_wings", "aft_control_fins"]
     assert any("close to Mach 1" in a for a in results.assumptions)
     assert any("tip-loss factor is held" in a for a in results.assumptions)

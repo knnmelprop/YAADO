@@ -192,7 +192,7 @@ def subsonic_fin_cn_alpha(
     s, cr, ct = fins.span, fins.root_chord, fins.tip_chord
     mid_chord_line = math.hypot(s, fins.sweep_length + 0.5 * ct - 0.5 * cr)
     beta = math.sqrt(1.0 - mach**2)
-    k_fb = 1.0 + body_radius / (s + body_radius)
+    k_fb = fin_body_factor(s, body_radius)
     return (
         k_fb
         * 4.0
@@ -200,6 +200,11 @@ def subsonic_fin_cn_alpha(
         * (s / d_ref) ** 2
         / (1.0 + math.sqrt(1.0 + (2.0 * beta * mid_chord_line / (cr + ct)) ** 2))
     )
+
+
+def fin_body_factor(span: float, body_radius: float) -> float:
+    """Fin-body interference factor ``K_fb = 1 + R / (s + R)`` of the fin slope."""
+    return 1.0 + body_radius / (span + body_radius)
 
 
 def supersonic_tip_loss(fins: FinSetGeometry, mach: float) -> float:
@@ -226,7 +231,7 @@ def supersonic_fin_cn_alpha(
     if mach <= 1.0:
         raise ValueError(f"Supersonic fin slope needs mach > 1, got {mach}")
     eta = max(BarrowmanStabilityAnalysis.TIP_LOSS_FLOOR, supersonic_tip_loss(fins, mach))
-    k_fb = 1.0 + body_radius / (fins.span + body_radius)
+    k_fb = fin_body_factor(fins.span, body_radius)
     slope_2d = 4.0 / math.sqrt(mach**2 - 1.0)
     return k_fb * (fins.count / 2.0) * slope_2d * eta * fins.panel_area / reference_area
 
