@@ -136,12 +136,20 @@ def test_analysis_on_alvrj() -> None:
     assert any("intake_strakes" in a for a in results.assumptions)
 
 
-def test_analysis_counts_every_fin_set_and_flags_low_mach() -> None:
-    """Harpoon wings and tail both count; Mach 1.19 is flagged."""
-    results = _run(HARPOON_PATH, mach=1.19)
+def test_analysis_counts_every_fin_set() -> None:
+    """Harpoon wings and tail both count, and the tail flies in the wing vortices."""
+    results = _run(HARPOON_PATH, mach=2.0)
     assert [f.name for f in results.fin_sets] == ["mid_body_wings", "aft_control_fins"]
+    assert any("trailing vortices" in a for a in results.assumptions)
+
+
+def test_low_mach_is_flagged_and_in_line_fin_sets_are_rejected() -> None:
+    """ALVRJ (one fin set) runs at Mach 1.1 with warnings; the Harpoon is refused."""
+    results = _run(ALVRJ_PATH, mach=1.1)
     assert any("close to Mach 1" in a for a in results.assumptions)
     assert any("tip-loss factor is held" in a for a in results.assumptions)
+    with pytest.raises(ValueError, match="below 1.6"):
+        _run(HARPOON_PATH, mach=1.1)
 
 
 def test_analysis_settings_and_errors() -> None:
