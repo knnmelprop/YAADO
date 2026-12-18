@@ -2213,8 +2213,10 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         solver_cls=DatcomStabilityAnalysis,
         description=(
             "Supersonic component build-up of the center of pressure and static margin: "
-            "slender-body nose, Ackeret fin slope with Puckett tip loss on every fin set, and "
-            "the fin CP at the planform centroid. For flight above Mach 1.2."
+            "slender-body nose, Ackeret fin slope with Puckett tip loss on every fin set, "
+            "the fin CP at the planform centroid, and the lift an aft fin set loses in the "
+            "vortices of a fin set ahead of it (NACA R-1307). For flight above Mach 1.2, "
+            "or 1.6 with fin sets one behind the other."
         ),
         required_components_desc=(
             "Same as Barrowman: one axisymmetric body with nose_length, at least one fin set "

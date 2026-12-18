@@ -20,6 +20,11 @@ The slope is the supersonic slope of the Barrowman build-up; this method differs
 by its supersonic fin CP and by staying in supersonic flow. The tip-loss factor
 is exact for a rectangular wing with ``beta AR >= 1``; for swept or tapered
 panels it is an approximation.
+
+Wing-tail interference: a fin set that starts behind another loses lift in its
+trailing vortices (NACA R-1307, see ``wing_tail_interference``). The loss is the
+secant slope at ``WING_VORTEX_ALPHA_DEG``, with the vortex height from eq. (41),
+and acts at the aft fin set's CP. Fin sets are taken to be in line.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from YAADO_Core.modules.stability_control.containers import (
 )
 from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
     BarrowmanStabilityAnalysis,
+    fin_body_factor,
     geometry_assumptions,
     geometry_from_vehicle,
     nose_cn_alpha_and_cp,
@@ -52,6 +58,27 @@ from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability 
     supersonic_tip_loss,
     transition_cn_alpha_and_cp,
 )
+from YAADO_Core.modules.stability_control.methods.datcom.wing_tail_interference import (
+    vortex_lateral_fraction,
+    wing_vortex_tail_cn_alpha,
+)
+
+#: Vortex lateral positions within this fraction of the aft fin tip get a warning.
+WING_VORTEX_TIP_BAND = 0.1
+
+#: Reference angle of attack of the wing-tail loss [deg]. The vortices stream back
+#: along the free stream from the front trailing edge, so they sit above the aft
+#: fins (NACA R-1307 eq. 41); at 0 deg they lie in the aft fin plane, where strip
+#: theory is singular at the fin tips.
+WING_VORTEX_ALPHA_DEG = 4.0
+
+#: Lowest Mach number of the wind-tunnel models the loss was validated on (1.62).
+#: Below it a vehicle with in-line fin sets is rejected: the loss is the product of
+#: two slopes that grow as ``1/beta`` and outgrows the whole vehicle's lift.
+WING_VORTEX_MIN_MACH = 1.6
+
+#: Fin sets with more fins than this shed more than two lifting vortices.
+WING_VORTEX_MAX_FIN_COUNT = 4
 
 
 def datcom_fin_set(
@@ -93,6 +120,80 @@ def datcom_fin_set(
     )
 
 
+def _wing_vortex_pairs(geometry: RocketGeometry) -> list[tuple[int, int]]:
+    """Index pairs ``(front, aft)`` of fin sets where ``aft`` starts behind ``front`` ends."""
+    sets = geometry.fin_sets
+    return [
+        (j, k)
+        for k in range(len(sets))
+        for j in range(k)
+        if sets[k].root_le_x >= sets[j].root_le_x + sets[j].root_chord
+    ]
+
+
+def wing_vortex_contributions(
+    geometry: RocketGeometry, fin_sets: tuple[DatcomFinSlope, ...]
+) -> tuple[ComponentContribution, ...]:
+    """Lift each fin set loses in the trailing vortices of every fin set ahead of it.
+
+    NACA R-1307, as the secant slope at ``WING_VORTEX_ALPHA_DEG``: the fin sets are
+    taken to be in line (same roll angle). The loss acts at the aft fin set's CP and
+    is named ``"<aft> in <front> vortices"``.
+
+    Raises:
+        ValueError: If a fin set of a pair has more than ``WING_VORTEX_MAX_FIN_COUNT`` fins.
+    """
+    r = geometry.body_radius
+    sin_alpha = math.sin(math.radians(WING_VORTEX_ALPHA_DEG))
+    contributions = []
+    for j, k in _wing_vortex_pairs(geometry):
+        front, aft = geometry.fin_sets[j], geometry.fin_sets[k]
+        for fins in (front, aft):
+            if fins.count > WING_VORTEX_MAX_FIN_COUNT:
+                raise ValueError(
+                    f"Fin set '{fins.name}' has {fins.count} fins. The wing-tail interference "
+                    f"between '{front.name}' and '{aft.name}' models one lifting pair of panels "
+                    f"and is defined for at most {WING_VORTEX_MAX_FIN_COUNT} fins per set."
+                )
+        vortex_height = (fin_sets[k].x_cp - (front.root_le_x + front.root_chord)) * sin_alpha
+        cn_alpha = wing_vortex_tail_cn_alpha(
+            wing_cn_alpha_alone=fin_sets[j].cn_alpha / fin_body_factor(front.span, r),
+            wing_span=front.span,
+            tail_cn_alpha_alone=fin_sets[k].cn_alpha / fin_body_factor(aft.span, r),
+            tail_span=aft.span,
+            tail_taper=aft.tip_chord / aft.root_chord,
+            body_radius=r,
+            reference_area=geometry.reference_area,
+            vortex_height=vortex_height,
+        )
+        contributions.append(
+            ComponentContribution(f"{aft.name} in {front.name} vortices", cn_alpha, fin_sets[k].x_cp)
+        )
+    return tuple(contributions)
+
+
+def wing_vortex_assumptions(geometry: RocketGeometry) -> list[str]:
+    """Warnings for the wing-vortex terms of a build-up."""
+    r = geometry.body_radius
+    notes = []
+    for j, k in _wing_vortex_pairs(geometry):
+        front, aft = geometry.fin_sets[j], geometry.fin_sets[k]
+        notes.append(
+            f"Fin set '{aft.name}' flies in the trailing vortices of '{front.name}' (NACA R-1307): "
+            "the two sets are taken to be in line (same roll angle), and the loss is the secant "
+            f"slope at alpha = {WING_VORTEX_ALPHA_DEG:g} deg."
+        )
+        f_over_s = (r + vortex_lateral_fraction(r / (r + front.span)) * front.span) / (r + aft.span)
+        if abs(f_over_s - 1.0) < WING_VORTEX_TIP_BAND:
+            notes.append(
+                f"The '{front.name}' vortices pass near the '{aft.name}' tips (f/s = "
+                f"{f_over_s:.2f}), where strip theory is least accurate and the lift lost there "
+                "depends strongly on the vortex height and so on the angle of attack: treat the "
+                "CP as approximate."
+            )
+    return notes
+
+
 def datcom_build_up(
     geometry: RocketGeometry, mach: float
 ) -> tuple[tuple[DatcomFinSlope, ...], tuple[ComponentContribution, ...]]:
@@ -107,6 +208,7 @@ def datcom_build_up(
     if cn_shoulder > 0.0:
         components.append(ComponentContribution("shoulder", cn_shoulder, x_shoulder))
     components.extend(ComponentContribution(f.name, f.cn_alpha, f.x_cp) for f in fin_sets)
+    components.extend(wing_vortex_contributions(geometry, fin_sets))
     return fin_sets, tuple(components)
 
 
@@ -116,15 +218,23 @@ def total_cp(components: tuple[ComponentContribution, ...]) -> tuple[float, floa
     return cn_alpha, sum(c.cn_alpha * c.x_cp for c in components) / cn_alpha
 
 
+def min_mach(geometry: RocketGeometry) -> float:
+    """Lowest Mach number of the CP sweep for this geometry."""
+    if _wing_vortex_pairs(geometry):
+        return max(DatcomStabilityAnalysis.SWEEP_MACH_MIN, WING_VORTEX_MIN_MACH)
+    return DatcomStabilityAnalysis.SWEEP_MACH_MIN
+
+
 def run_mach_sweep(geometry: RocketGeometry, mach_max: float) -> list[tuple[float, float, float]]:
-    """Total slope and CP from ``SWEEP_MACH_MIN`` to ``mach_max``.
+    """Total slope and CP from the lowest Mach number the vehicle allows to ``mach_max``.
+
+    The sweep starts at ``SWEEP_MACH_MIN``, or at ``WING_VORTEX_MIN_MACH`` for a
+    vehicle with in-line fin sets.
 
     Returns:
         ``(mach, cn_alpha, x_cp)`` per point.
     """
-    machs = np.linspace(
-        DatcomStabilityAnalysis.SWEEP_MACH_MIN, mach_max, DatcomStabilityAnalysis.SWEEP_POINTS
-    )
+    machs = np.linspace(min_mach(geometry), mach_max, DatcomStabilityAnalysis.SWEEP_POINTS)
     points = []
     for m in machs:
         cn_alpha, x_cp = total_cp(datcom_build_up(geometry, float(m))[1])
@@ -245,7 +355,9 @@ class DatcomStabilityAnalysis(BaseAnalysis[DatcomStabilityResults]):
 
         Raises:
             TypeError: If an unknown setting is passed.
-            ValueError: If ``mach <= 1`` or the vehicle lacks what the method needs.
+            ValueError: If ``mach <= 1``, if the vehicle has fin sets one behind the other
+                and ``mach < WING_VORTEX_MIN_MACH``, or if the vehicle lacks what the
+                method needs.
         """
         if kwargs:
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
@@ -253,12 +365,20 @@ class DatcomStabilityAnalysis(BaseAnalysis[DatcomStabilityResults]):
             raise ValueError(f"The DATCOM-class method needs a supersonic Mach number, got {mach}")
 
         geometry = geometry_from_vehicle(vehicle, body_name=body_name, cg_from_nose=cg_from_nose)
+        if mach < WING_VORTEX_MIN_MACH and _wing_vortex_pairs(geometry):
+            raise ValueError(
+                f"Mach {mach:g} is below {WING_VORTEX_MIN_MACH:g}, the lowest Mach number the "
+                "wing-tail interference is valid for. This vehicle has fin sets one behind the "
+                "other: run it at Mach >= "
+                f"{WING_VORTEX_MIN_MACH:g}, or check this Mach number with SU2."
+            )
         assumptions = geometry_assumptions(vehicle, geometry)
         if mach < self.MIN_RELIABLE_MACH:
             assumptions.append(
                 f"Mach {mach:g} is below {self.MIN_RELIABLE_MACH:g}: linear supersonic theory "
                 "is poor close to Mach 1."
             )
+        assumptions.extend(wing_vortex_assumptions(geometry))
         for fin in datcom_build_up(geometry, mach)[0]:
             if fin.tip_loss_limited:
                 assumptions.append(
@@ -325,7 +445,7 @@ class DatcomStabilityAnalysis(BaseAnalysis[DatcomStabilityResults]):
         """
         if not all(math.isfinite(value) for value in results.scalars().values()):
             return False
-        if any(c.cn_alpha < 0.0 for c in results.components) or results.cn_alpha <= 0.0:
+        if any(f.cn_alpha < 0.0 for f in results.fin_sets) or results.cn_alpha <= 0.0:
             return False
         aft_end = max(
             results.geometry.total_length,
