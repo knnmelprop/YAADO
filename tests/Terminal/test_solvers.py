@@ -307,7 +307,10 @@ def test_execute_ackeret_saves_comparison_and_flags_instability(
 def test_execute_datcom_saves_supersonic_cp_sweep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify a logged DATCOM-class run saves its CP sweep and reports a low margin."""
+    """Verify a logged DATCOM-class run saves its CP sweep and flags the unstable Harpoon.
+
+    The aft fins lose their lift in the wing vortices, so the CP lies ahead of the CG.
+    """
     vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
     monkeypatch.chdir(tmp_path)
     descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == "datcom_class_stability")
@@ -319,7 +322,8 @@ def test_execute_datcom_saves_supersonic_cp_sweep(
     run_dir = tmp_path / run.output_dir
     assert (run_dir / "figures" / "cp_vs_mach.png").is_file()
     assert (run_dir / "artifacts" / "cp_vs_mach.csv").is_file()
-    assert any("below the required" in w for w in run.warnings)
+    assert any("Statically unstable" in w for w in run.warnings)
+    assert any("trailing vortices" in w for w in run.warnings)
 
 
 def test_execute_extended_saves_span_sizing(
