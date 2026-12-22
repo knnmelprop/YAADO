@@ -194,6 +194,20 @@ def test_harpoon_mach_2_matches_su2() -> None:
     assert any("near the 'aft_control_fins' tips" in n for n in notes)
 
 
+#: SU2 Euler aerodynamic center of the Harpoon from Mach 1.6 to 3 (SU2 8.5.0, 12 cells per
+#: diameter, slopes fitted over 0, 2 and 4 deg).
+HARPOON_SU2_X_AC_BY_MACH = {1.6: 1.875, 2.0: 1.892, 2.5: 1.916, 3.0: 1.899}
+
+
+@pytest.mark.parametrize("mach", sorted(HARPOON_SU2_X_AC_BY_MACH))
+def test_harpoon_matches_su2_across_mach(mach: float) -> None:
+    """The Harpoon CP is within 0.02 body lengths of SU2 at each Mach number from 1.6 to 3."""
+    geometry = geometry_from_vehicle(BaseVehicleConfig.from_toml(HARPOON_PATH))
+    _, components = datcom_build_up(geometry, mach)
+    expected = HARPOON_SU2_X_AC_BY_MACH[mach]
+    assert total_cp(components)[1] == pytest.approx(expected, abs=HARPOON_TOLERANCE)
+
+
 def test_harpoon_cp_is_smooth_in_tail_span() -> None:
     """No spike when the vortices cross the tail tips: CP changes by < 2 cm per 2 % of span."""
     geometry = geometry_from_vehicle(BaseVehicleConfig.from_toml(HARPOON_PATH))
