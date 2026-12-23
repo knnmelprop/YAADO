@@ -1,0 +1,27 @@
+# Ducted-fan tail-sitter UAS, modelled on the public data of the Shield AI V-BAT.
+# Status of each number: PUBLISHED (manufacturer) or ESTIMATE (our assumption).
+# Sources are listed in README.md. All values are SI.
+name = "V-BAT"
+description = "Ducted-fan tail-sitter VTOL UAS, airframe template from public data"
+
+[mass_properties]
+type = "mass"
+cg_from_nose = 1.3  # ESTIMATE: not published
+cg_source = "estimate, about 45 % of body length"
+total_mass = 75.0  # PUBLISHED [1]: maximum gross takeoff weight
+
+[bodies.fuselage]
+type = "axisymmetric_body"
+length = 2.9  # PUBLISHED [1]: height of the vehicle standing on its tail
+diameter = 0.30  # ESTIMATE
+nose_length = 0.45  # ESTIMATE
+nose_diameter = 0.30  # ESTIMATE
+
+[aero_surfaces.main_wing]
+type = "wing"
+span = 3.8  # PUBLISHED [1]
+root_le_from_nose = 1.2  # ESTIMATE: wing position
+aspect_ratio = 12.7  # ESTIMATE: from an assumed mean chord of 0.30 m
+sweep = 0.0  # ESTIMATE
+taper_ratio = 1.0  # ESTIMATE
+airfoil_root = "NACA2412"  # ESTIMATE: placeholder section
