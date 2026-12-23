@@ -14,6 +14,7 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.methods.constraint_analysis.analysis import (
     ConstraintAnalysis,
     ConstraintResults,
+    Requirements,
     plot_constraints,
 )
 
@@ -103,3 +104,37 @@ def test_plot_marks_the_design_point() -> None:
     labels = [line.get_label() for line in figure.axes[0].get_lines()]
     assert "design point" in labels
     assert "takeoff" in labels
+
+
+def test_matches_adrpy() -> None:
+    """Cruise, turn and take-off against ADRpy 0.2.6 (A. Sobester, University of Southampton).
+
+    ADRpy is a separate implementation of the Gudmundsson constraint relations. The reference
+    values are its ``twrequired_crs``, ``thrusttoweight_sustainedturn`` and
+    ``thrusttoweight_takeoff`` at W/S = 1500 and 3000 Pa, with k = 0.05, C_Dmin = 0.02, 250 kt
+    cruise and 200 kt 2 g turn at 5000 m, and a 1200 m ground run with C_Lmax = 1.6. ADRpy
+    averages the ground friction and drag as 0.5 (C_D/C_L + mu), so only the inertial term of
+    the take-off is compared, with both set to zero here.
+    """
+    values = dict(ConstraintAnalysis.DEFAULTS)
+    values.update(
+        cd0=0.02,
+        oswald_efficiency=1.0 / (math.pi * 7.3 * 0.05),
+        cl_max_takeoff=1.6,
+        cruise_speed=128.6111,
+        cruise_altitude=5000.0,
+        turn_load_factor=2.0,
+        turn_speed=102.88888,
+        takeoff_distance=1200.0,
+        rolling_friction=0.0,
+        cd_takeoff=0.0,
+        thrust_lapse_exponent=0.0,
+    )
+    curves = Requirements(aspect_ratio=7.3, **values).thrust_to_weight(np.array([1500.0, 3000.0]))
+    adrpy_friction_and_drag = 0.5 * 0.04 / 0.9 + 0.5 * 0.02
+
+    assert curves["cruise"] == pytest.approx([0.09349237, 0.06522523], rel=1e-3)
+    assert curves["turn"] == pytest.approx([0.12894677, 0.17996745], rel=1e-3)
+    assert curves["takeoff"] == pytest.approx(
+        np.array([0.11091207, 0.18960191]) - adrpy_friction_and_drag, rel=1e-3
+    )

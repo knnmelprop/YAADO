@@ -51,8 +51,13 @@ $`q_r`$ is taken at $`V_{LOF}/\sqrt{2}`$. Cruise and turn are divided by the thr
 $`(\rho/\rho_0)^{n_T}`$ to refer them to sea-level static thrust.
 
 These are the usual preliminary-design relations (see S. Gudmundsson, *General Aviation
-Aircraft Design*, chapter 3). They were written from that standard form; the numbers have not
-been checked against a worked example of the book.
+Aircraft Design*, chapter 3).
+
+The tests compare cruise, turn and the inertial term of the take-off with
+[ADRpy](https://github.com/sobester/ADRpy) 0.2.6, a separate implementation of the same
+relations. The climb and the ground friction and drag terms are not compared: ADRpy adds a
+climb-angle correction and averages friction and drag differently. No worked example of the book
+has been reproduced.
 
 ## Not modelled
 
