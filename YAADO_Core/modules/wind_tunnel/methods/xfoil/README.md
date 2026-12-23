@@ -19,6 +19,8 @@ XFOIL solves the viscous flow around the 2-D section: lift, drag (friction and p
 | Altitude [m] | `altitude_m` | - | 0 |
 | Angles of attack [deg] | `alpha_start_deg`, `alpha_end_deg`, `alpha_step_deg` | - | -5 to 15 by 0.5 |
 | Transition exponent | `n_crit` | - | 9 (average wind tunnel); 11-13 for clean free flight, 4-8 for turbulent air |
+| Forced transition | `xtr_top`, `xtr_bottom` | - | 1 (free) |
+| NeuralFoil overlay | `compare_neuralfoil` | - | off |
 | Airfoil | `airfoil` | `airfoil_root` or `airfoil` | Required for a fin set without `airfoil` |
 | Chord [m] | `chord` | Planform | Mean aerodynamic chord |
 | Reynolds number | `reynolds` | - | From the flight condition |
@@ -31,6 +33,23 @@ A logged run saves:
 * `polar.png` and `polar.csv`: the section shape, the lift curve, the drag polar, $`C_L/C_D`$ and $`C_m`$;
 * `polar_vs_reynolds.png` and `polar_vs_reynolds.csv`: the same section at 0.25, 0.5, 2 and 4 times the run's Reynolds number, which shows how sensitive it is to speed and size;
 * `xfoil_input.txt`, `xfoil_output.log` and `xfoil_polar.txt`: the raw XFOIL input and output.
+
+### Forced transition (trip)
+
+By default the boundary layer turns turbulent where the $`e^n`$ criterion says (`n_crit`). `xtr_top` and `xtr_bottom` force it at a given $`x/c`$ instead, as a trip strip, a panel joint or insect residue does; transition can still happen earlier on its own. Run the section free and tripped (for example 0.05 on both sides) to see how much of its drag polar depends on keeping the flow laminar.
+
+### NeuralFoil comparison
+
+Tick **Compare NeuralFoil** (`compare_neuralfoil`) to overlay [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil) on the same section, angles, $`Re`$, `n_crit` and trips. It is optional: install it with `uv sync --extra neuralfoil`. The run reports the RMS differences in $`C_L`$ and $`C_D`$, saves `neuralfoil.csv`, and warns when NeuralFoil's own confidence drops below 0.7 (common for very thin sections).
+
+NeuralFoil is trained on XFOIL results, so agreement is not experimental validation. It has no Mach input; YAADO applies the Prandtl-Glauert factor to lift and moment, so compare at low Mach.
+
+For example, NACA 2412 at $`Re = 5 \times 10^5`$, $`M = 0`$, `n_crit` 9, -4 to 10 deg:
+
+| Transition | XFOIL $`C_{D,min}`$ | RMS $`C_L`$ difference | RMS $`C_D`$ difference |
+|---|---|---|---|
+| free | 0.0063 | 0.006 | 0.0001 |
+| tripped at 0.05 | 0.0127 | 0.004 | 0.0001 |
 
 **Limits:**
 * A 2-D section. A finite surface has a lower lift slope and an earlier stall, and it adds induced drag. Use a vortex-lattice method for the whole surface.

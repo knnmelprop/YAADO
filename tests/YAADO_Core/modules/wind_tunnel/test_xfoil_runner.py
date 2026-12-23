@@ -23,7 +23,7 @@ import pytest
 from YAADO_Core.ComponentStore import Fins, Wings
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
-from YAADO_Core.modules.wind_tunnel.containers import SectionPolar
+from YAADO_Core.modules.wind_tunnel.containers import AirfoilGeometry, SectionPolar
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import (
     AirfoilSource,
@@ -590,3 +590,65 @@ def test_real_diverging_run_stops_when_cancelled(harpoon: BaseVehicleConfig) -> 
     with pytest.raises(RunCancelledError):
         analysis.execute()
     assert time.monotonic() - start < 3.0
+
+
+@pytest.mark.parametrize(
+    ("trips", "expected"),
+    [((1.0, 1.0), []), ((0.05, 1.0), ["XTR", "0.05", "1"])],
+)
+def test_command_deck_trips_transition_only_when_asked(
+    trips: tuple[float, float], expected: list[str]
+) -> None:
+    deck = build_command_deck(
+        AirfoilSource(name="NACA 2412", naca_digits="2412"),
+        reynolds=5e5,
+        mach=0.0,
+        n_crit=9.0,
+        runs=[[0.0]],
+        max_iter=100,
+        xtr_top=trips[0],
+        xtr_bottom=trips[1],
+    ).splitlines()
+    start = deck.index("N 9") + 1
+    assert deck[start : deck.index("", start)] == expected
+
+
+@pytest.mark.usefixtures("fake_executable")
+@pytest.mark.parametrize("settings", [{"xtr_top": 0.0}, {"xtr_bottom": 1.5}])
+def test_setup_rejects_trips_off_the_chord(
+    harpoon: BaseVehicleConfig, settings: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="xtr_top and xtr_bottom"):
+        XFOILAnalysis().setup(harpoon, enable_logging=False, surface="planar_equivalent", **settings)
+
+
+@pytest.mark.usefixtures("fake_executable")
+def test_setup_reports_a_missing_neuralfoil(
+    harpoon: BaseVehicleConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        xfoil_runner.neuralfoil_comparison, "neuralfoil_installed", lambda: False
+    )
+    with pytest.raises(RuntimeError, match="NeuralFoil is not installed"):
+        XFOILAnalysis().setup(
+            harpoon, enable_logging=False, surface="planar_equivalent", compare_neuralfoil=True
+        )
+
+
+def test_neuralfoil_agrees_with_thin_airfoil_theory_on_a_naca_2412() -> None:
+    """Attached flow: lift slope near 2 pi/rad and zero lift near -2.1 deg."""
+    pytest.importorskip("neuralfoil")
+    from YAADO_Core.modules.wind_tunnel.methods.xfoil.neuralfoil_comparison import (
+        run_neuralfoil,
+    )
+
+    x, y = zip(*_naca00_coordinates(0.12), strict=True)
+    camber = [0.02 / 0.16 * (0.8 * xi - xi**2) if xi < 0.4 else 0.02 / 0.36 * (0.2 + 0.8 * xi - xi**2) for xi in x]
+    section = AirfoilGeometry("NACA 2412", x, tuple(a + b for a, b in zip(y, camber, strict=True)), 0.12)
+    reference = _polar([0.0, 4.0], [0.23, 0.67], [0.006, 0.008], [-0.05, -0.05])
+    result = run_neuralfoil(section, reference, n_crit=9.0, xtr_top=1.0, xtr_bottom=1.0)
+
+    slope = (result.cl[1] - result.cl[0]) / math.radians(4.0)
+    assert slope == pytest.approx(2.0 * math.pi, rel=0.12)
+    assert -result.cl[0] / slope == pytest.approx(math.radians(-2.1), abs=math.radians(0.5))
+    assert result.min_confidence > 0.7

@@ -49,6 +49,7 @@ from YAADO_Core.modules.wind_tunnel.containers import (
     SectionPolar,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.xfoil import neuralfoil_comparison
 
 DEFAULT_REGISTRY.register(
     SolverInfo(name="xfoil", executable="xfoil", description="MIT XFOIL subsonic airfoil analysis")
@@ -259,6 +260,8 @@ def build_command_deck(
     max_iter: int,
     polar_file: str = _POLAR_FILE,
     save_geometry: bool = True,
+    xtr_top: float = 1.0,
+    xtr_bottom: float = 1.0,
 ) -> str:
     """XFOIL keyboard input for one polar with plotting switched off.
 
@@ -271,6 +274,8 @@ def build_command_deck(
         max_iter: Viscous Newton iterations allowed per angle.
         polar_file: Polar file XFOIL appends converged points to.
         save_geometry: Whether to save the paneled coordinates.
+        xtr_top: Forced transition x/c on the upper surface; 1 leaves transition free.
+        xtr_bottom: Forced transition x/c on the lower surface; 1 leaves transition free.
 
     Returns:
         The command text, one command per line.
@@ -284,6 +289,7 @@ def build_command_deck(
         "OPER",
         "VPAR",
         f"N {n_crit:g}",
+        *(["XTR", f"{xtr_top:g}", f"{xtr_bottom:g}"] if min(xtr_top, xtr_bottom) < 1.0 else []),
         "",
         f"VISC {reynolds:.0f}",
         f"MACH {mach:.6g}",
@@ -429,6 +435,8 @@ def run_xfoil(
     timeout_s: float,
     retry: bool = True,
     cancel_token: CancelToken | None = None,
+    xtr_top: float = 1.0,
+    xtr_bottom: float = 1.0,
 ) -> XfoilRun:
     """Run one XFOIL polar in a temporary directory, retrying angles that fail.
 
@@ -446,6 +454,8 @@ def run_xfoil(
         timeout_s: Wall-clock limit of each XFOIL call [s].
         retry: Whether to retry the angles that fail, from a fresh boundary layer.
         cancel_token: Kills the running XFOIL call when cancelled.
+        xtr_top: Forced transition x/c on the upper surface; 1 leaves transition free.
+        xtr_bottom: Forced transition x/c on the lower surface; 1 leaves transition free.
 
     Returns:
         The polar at the requested angles that converged, the paneled geometry and
@@ -477,6 +487,7 @@ def run_xfoil(
             deck = build_command_deck(
                 source, reynolds, mach, n_crit, runs, max_iter,
                 polar_file=polar_file, save_geometry=index == 0,
+                xtr_top=xtr_top, xtr_bottom=xtr_bottom,
             )
             call_output, timed_out = _run_deck(executable, deck, workdir, timeout_s, cancel_token)
             commands += deck
@@ -605,6 +616,9 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
         self._velocity = 0.0
         self._reynolds = 0.0
         self._n_crit = self.DEFAULT_N_CRIT
+        self._xtr_top = 1.0
+        self._xtr_bottom = 1.0
+        self._compare_neuralfoil = False
         self._alphas: tuple[float, ...] = ()
 
     def _setup(
@@ -621,6 +635,9 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
         airfoil: str | None = None,
         chord: float | None = None,
         reynolds: float | None = None,
+        xtr_top: float = 1.0,
+        xtr_bottom: float = 1.0,
+        compare_neuralfoil: bool = False,
         **kwargs: Any,
     ) -> None:
         """Pick the surface, its section and chord, and the flight condition.
@@ -641,6 +658,9 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
             chord: Chord of the Reynolds number [m]. Defaults to the surface's mean
                 aerodynamic chord.
             reynolds: Chord Reynolds number. Defaults to the value at the flight condition.
+            xtr_top: Forced transition x/c on the upper surface; 1 leaves transition free.
+            xtr_bottom: Forced transition x/c on the lower surface; 1 leaves it free.
+            compare_neuralfoil: Also run NeuralFoil on the same section and angles.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
@@ -685,6 +705,10 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
             raise ValueError(f"XFOIL needs a Mach number in [0, {self.MAX_MACH}], got {mach}")
         if not 0.0 < n_crit <= 20.0:
             raise ValueError(f"n_crit must be in (0, 20], got {n_crit}")
+        if not (0.0 < xtr_top <= 1.0 and 0.0 < xtr_bottom <= 1.0):
+            raise ValueError(f"xtr_top and xtr_bottom must be in (0, 1], got {xtr_top}, {xtr_bottom}")
+        if compare_neuralfoil and not neuralfoil_comparison.neuralfoil_installed():
+            raise RuntimeError(neuralfoil_comparison.MISSING_MESSAGE)
         if alpha_step_deg <= 0.0 or alpha_end_deg < alpha_start_deg:
             raise ValueError(
                 "Angles need alpha_start_deg <= alpha_end_deg and alpha_step_deg > 0"
@@ -718,6 +742,9 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
         self._velocity = velocity
         self._reynolds = reynolds
         self._n_crit = n_crit
+        self._xtr_top = xtr_top
+        self._xtr_bottom = xtr_bottom
+        self._compare_neuralfoil = compare_neuralfoil
         self._alphas = alphas
         self.logger.info(
             "Configured XFOIL for '%s' on vehicle '%s': %s, chord %.4f m, M=%.3f, Re=%.4g",
@@ -741,6 +768,8 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
             self.MAX_ITER,
             self.TIMEOUT_S,
             cancel_token=self.cancel_token,
+            xtr_top=self._xtr_top,
+            xtr_bottom=self._xtr_bottom,
         )
         self.logger.save_artifact("xfoil_input.txt", run.commands)
         self.logger.save_artifact("xfoil_output.log", run.output)
@@ -774,6 +803,17 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
                 "dominate and XFOIL is less reliable."
             )
 
+        neuralfoil = None
+        if self._compare_neuralfoil:
+            neuralfoil = neuralfoil_comparison.run_neuralfoil(
+                run.geometry, polar, self._n_crit, self._xtr_top, self._xtr_bottom
+            )
+            if neuralfoil.min_confidence < neuralfoil_comparison.LOW_CONFIDENCE:
+                assumptions.append(
+                    f"NeuralFoil confidence falls to {neuralfoil.min_confidence:.2f}: the section "
+                    "or condition is near or outside its training range."
+                )
+
         self.logger.info(
             "CLmax %.3f at %.1f deg, (L/D)max %.1f, CDmin %.5f, %d of %d angles converged",
             metrics.cl_max,
@@ -796,6 +836,11 @@ class XFOILAnalysis(BaseAnalysis[XfoilPolarResults]):
             velocity=self._velocity,
             reynolds=self._reynolds,
             n_crit=self._n_crit,
+            xtr_trip_top=self._xtr_top,
+            xtr_trip_bottom=self._xtr_bottom,
+            neuralfoil=neuralfoil,
+            neuralfoil_cl_rms=None if neuralfoil is None else neuralfoil.cl_rms,
+            neuralfoil_cd_rms=None if neuralfoil is None else neuralfoil.cd_rms,
             alpha_requested=self._alphas,
             polar=polar,
             n_converged=len(polar.alpha),
@@ -872,6 +917,8 @@ def run_reynolds_sweep(
                 XFOILAnalysis.SWEEP_TIMEOUT_S,
                 retry=False,
                 cancel_token=cancel_token,
+                xtr_top=results.xtr_trip_top,
+                xtr_bottom=results.xtr_trip_bottom,
             )
         except XfoilConvergenceError:
             continue
@@ -938,6 +985,11 @@ def plot_polar(results: XfoilPolarResults) -> Figure:
     ax_shape.set_title(
         f"{results.geometry.name} (t/c {results.thickness_to_chord:.1%}) on {results.surface}: "
         f"Re {results.reynolds:.3g}, M {results.mach:g}, Ncrit {results.n_crit:g}"
+        + (
+            f", trip x/c {results.xtr_trip_top:g} / {results.xtr_trip_bottom:g}"
+            if min(results.xtr_trip_top, results.xtr_trip_bottom) < 1.0
+            else ""
+        )
     )
 
     ax_cl.plot(polar.alpha, polar.cl, ".-")
@@ -960,6 +1012,16 @@ def plot_polar(results: XfoilPolarResults) -> Figure:
     ax_cm.plot(polar.alpha, polar.cm, ".-")
     ax_cm.set_xlabel("Angle of attack [deg]")
     ax_cm.set_ylabel("CM c/4 [-]")
+
+    nf = results.neuralfoil
+    if nf is not None:
+        style: dict[str, Any] = {"ls": "--", "color": "tab:orange", "label": "NeuralFoil"}
+        ax_cl.plot(nf.alpha, nf.cl, **style)
+        ax_drag.plot(nf.cd, nf.cl, **style)
+        ax_drag.lines[0].set_label("XFOIL")
+        ax_drag.legend(fontsize=8)
+        ax_ld.plot(nf.alpha, [cl / cd for cl, cd in zip(nf.cl, nf.cd, strict=True)], **style)
+        ax_cm.plot(nf.alpha, nf.cm, **style)
 
     for ax in (ax_cl, ax_drag, ax_ld, ax_cm):
         ax.grid(True, alpha=0.3)
