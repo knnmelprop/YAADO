@@ -175,6 +175,8 @@ class BaseAnalysis(ABC, Generic[TResult]):
             **kwargs: Solver-specific execution settings.
         """
         self.cancel_token = cancel_token or CancelToken()
+        if self._logger is not None:
+            self._logger.close()
         self.logger = FlightLogger(
             vehicle_name=vehicle.name,
             analysis_name=self.name,
