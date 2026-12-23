@@ -16,6 +16,8 @@ from YAADO_Core.ComponentStore import (
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
+    TurbojetEngine,
+    Wings,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -48,6 +50,11 @@ from YAADO_Core.modules.flight_dynamics.containers import (
     LaunchAngleSweepPoint,
     ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.constraint_analysis.analysis import (
+    ConstraintAnalysis,
+    ConstraintResults,
+    plot_constraints,
 )
 from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
     ParachuteDescentAnalysis,
@@ -2567,6 +2574,254 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ),
         ),
     ),
+    SolverDescriptor(
+        solver_id="constraint_analysis",
+        name="Constraint Analysis (T/W vs W/S)",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=ConstraintAnalysis.fidelity,
+        solver_cls=ConstraintAnalysis,
+        description=(
+            "Which requirement sizes the thrust and wing of a subsonic jet aircraft: cruise, "
+            "climb, turn, take-off and stall. Draws the constraint diagram, and says what to "
+            "change when the design point does not meet them."
+        ),
+        required_components_desc=(
+            "Any vehicle; mass, turbojet thrust and wing are read from it or typed below."
+        ),
+        headline_outputs=(
+            ("verdict", "-", "Verdict"),
+            ("binding_constraint", "-", "Binding Constraint"),
+            ("thrust", "N", "Static Thrust"),
+            ("required_thrust", "N", "Required Thrust"),
+            ("mass", "kg", "Take-off Mass"),
+            ("max_mass", "kg", "Heaviest Feasible Mass"),
+            ("wing_loading", "Pa", "Wing Loading"),
+            ("max_wing_loading", "Pa", "Stall Limit W/S"),
+            ("best_wing_area", "m^2", "Least-Thrust Wing Area"),
+        ),
+        parameters=(
+            SolverParam(
+                name="mass",
+                label="Take-off Mass",
+                symbol="m",
+                unit="kg",
+                param_type=float,
+                default=None,
+                description="Total mass at take-off; blank reads the vehicle file",
+                min_value=1e-3,
+                placeholder="from vehicle",
+            ),
+            SolverParam(
+                name="thrust",
+                label="Static Thrust",
+                symbol="T0",
+                unit="N",
+                param_type=float,
+                default=None,
+                description="Sea-level static, all engines; blank reads the vehicle file",
+                min_value=1e-3,
+                placeholder="from vehicle",
+            ),
+            SolverParam(
+                name="wing_area",
+                label="Wing Area",
+                symbol="S",
+                unit="m^2",
+                param_type=float,
+                default=None,
+                description="Reference area; blank reads the vehicle file",
+                min_value=1e-3,
+                placeholder="from vehicle",
+            ),
+            SolverParam(
+                name="aspect_ratio",
+                label="Aspect Ratio",
+                symbol="AR",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="b^2 / S; blank reads the vehicle file",
+                min_value=1e-3,
+                placeholder="from vehicle",
+            ),
+            SolverParam(
+                name="cd0",
+                label="Zero-Lift Drag Coefficient",
+                symbol="C_D0",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cd0"],
+                description="Cruise, climb and turn drag at zero lift",
+                min_value=0.0001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="oswald_efficiency",
+                label="Oswald Efficiency",
+                symbol="e",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["oswald_efficiency"],
+                description="Span efficiency of the drag polar",
+                min_value=0.1,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="cl_max",
+                label="Max Lift, Landing",
+                symbol="CL_max",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cl_max"],
+                description="Sets the stall limit on wing loading",
+                min_value=0.1,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="stall_speed",
+                label="Stall Speed",
+                symbol="V_s",
+                unit="m/s",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["stall_speed"],
+                description="Highest acceptable, sea level",
+                min_value=1.0,
+                max_value=100.0,
+            ),
+            SolverParam(
+                name="cruise_speed",
+                label="Cruise Speed",
+                symbol="V_c",
+                unit="m/s",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cruise_speed"],
+                description="Level flight; subsonic, incompressible drag polar",
+                min_value=1.0,
+                max_value=200.0,
+            ),
+            SolverParam(
+                name="cruise_altitude",
+                label="Cruise Altitude",
+                symbol="h_c",
+                unit="m",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cruise_altitude"],
+                description="ISA altitude, also used for the turn",
+                min_value=0.0,
+                max_value=20000.0,
+            ),
+            SolverParam(
+                name="climb_rate",
+                label="Climb Rate",
+                symbol="ROC",
+                unit="m/s",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["climb_rate"],
+                description="Required at sea level",
+                min_value=0.0,
+                max_value=100.0,
+            ),
+            SolverParam(
+                name="climb_speed",
+                label="Climb Speed",
+                symbol="V_y",
+                unit="m/s",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["climb_speed"],
+                description="Airspeed in the climb",
+                min_value=1.0,
+                max_value=200.0,
+            ),
+            SolverParam(
+                name="turn_load_factor",
+                label="Turn Load Factor",
+                symbol="n",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["turn_load_factor"],
+                description="Sustained level turn",
+                min_value=1.0,
+                max_value=12.0,
+            ),
+            SolverParam(
+                name="turn_speed",
+                label="Turn Speed",
+                symbol="V_t",
+                unit="m/s",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["turn_speed"],
+                description="Airspeed in the turn",
+                min_value=1.0,
+                max_value=200.0,
+            ),
+            SolverParam(
+                name="takeoff_distance",
+                label="Take-off Ground Run",
+                symbol="S_G",
+                unit="m",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["takeoff_distance"],
+                description="Longest acceptable, sea level, paved",
+                min_value=5.0,
+                max_value=5000.0,
+            ),
+            SolverParam(
+                name="cl_max_takeoff",
+                label="Max Lift, Take-off",
+                symbol="CL_max,TO",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cl_max_takeoff"],
+                description="Sets the lift-off speed",
+                min_value=0.1,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="cl_takeoff",
+                label="Ground Run Lift",
+                symbol="CL_TO",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cl_takeoff"],
+                description="Lift coefficient while rolling",
+                min_value=0.0,
+                max_value=3.0,
+            ),
+            SolverParam(
+                name="cd_takeoff",
+                label="Ground Run Drag",
+                symbol="CD_TO",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["cd_takeoff"],
+                description="Drag coefficient while rolling",
+                min_value=0.0,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="rolling_friction",
+                label="Rolling Friction",
+                symbol="mu",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["rolling_friction"],
+                description="Wheels on the runway",
+                min_value=0.0,
+                max_value=0.5,
+            ),
+            SolverParam(
+                name="thrust_lapse_exponent",
+                label="Thrust Lapse Exponent",
+                symbol="n_T",
+                unit="-",
+                param_type=float,
+                default=ConstraintAnalysis.DEFAULTS["thrust_lapse_exponent"],
+                description="T/T_sl = (rho/rho_sl)^n",
+                min_value=0.0,
+                max_value=2.0,
+            ),
+        ),
+    ),
 )
 
 
@@ -2751,6 +3006,16 @@ def check_solver_compatibility(
     if descriptor.solver_id == "bates_grain":
         return True, "Ready; the grain comes from the options below, not from the vehicle"
 
+    if descriptor.solver_id == "constraint_analysis":
+        missing = []
+        if vehicle.total_mass is None:
+            missing.append("mass")
+        if not vehicle.get_components_by_type((TurbojetEngine,)):
+            missing.append("thrust")
+        if not vehicle.get_components_by_type((Wings,)):
+            missing += ["wing area", "aspect ratio"]
+        return True, f"Ready; enter below: {', '.join(missing)}" if missing else "Ready"
+
     return False, "Unknown solver compatibility rule"
 
 
@@ -2848,6 +3113,8 @@ def _save_run_artifacts(
     elif isinstance(results, ParachuteDescentResults):
         if results.samples is not None:
             logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
+    elif isinstance(results, ConstraintResults):
+        logger.save_figure(plot_constraints(results), "constraints.png", show=False)
     elif isinstance(results, BatesGrainResults):
         if results.profile is not None:
             logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
@@ -2894,6 +3161,8 @@ def _save_run_artifacts(
 
 def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
     """List the conditions that limit how far the user can trust a run."""
+    if isinstance(results, ConstraintResults):
+        return _constraint_warnings(results)
     if isinstance(results, HeiserPrattResults) and results.assumed_losses:
         return (f"Placeholder values used for: {', '.join(results.assumed_losses)}",)
     if isinstance(results, RamjetCycleResults) and results.assumed:
@@ -2946,6 +3215,26 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             warnings.append(f"Statically unstable at Mach {results.mach:g} with Ackeret fins.")
         return tuple(warnings)
     return ()
+
+
+def _constraint_warnings(results: ConstraintResults) -> tuple[str, ...]:
+    """Say how to meet the requirements, and which inputs are still starting values."""
+    warnings = []
+    if not results.feasible:
+        options = []
+        if results.required_thrust > results.thrust:
+            options.append(f"thrust of at least {results.required_thrust:.0f} N")
+        if results.max_mass is not None:
+            options.append(f"mass of at most {results.max_mass:.1f} kg")
+        needed = results.requirements.envelope(results.best_wing_loading)
+        if needed <= results.thrust_to_weight:
+            options.append(f"a wing of about {results.best_wing_area:.2f} m^2")
+        options.append("or a relaxed requirement")
+        warnings.append(f"To meet all requirements: {', '.join(options)}.")
+    if results.assumptions:
+        names = ", ".join(a.split(" = ")[0] for a in results.assumptions)
+        warnings.append(f"Still at starting values, check them: {names}.")
+    return tuple(warnings)
 
 
 def _margin_warnings(
