@@ -38,6 +38,7 @@ from YAADO_Core.modules.wind_tunnel.containers import (
     AvlLatticeSurface,
     AvlResults,
     AvlSweepPoint,
+    AvlTrim,
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_model import (
     MIN_SPANWISE,
@@ -60,6 +61,10 @@ _PER_DEGREE = 180.0 / math.pi
 #: AVL console text that means it could not read part of the model.
 _PROBLEM_WORDS = ("error", "not defined", "not found")
 _LOG_LINES = 8
+#: Smallest pitching moment per radian that counts as pitch control.
+_MIN_PITCH_AUTHORITY = 1e-6
+#: Largest error of CL and Cm of an accepted trim.
+_TRIM_TOLERANCE = 1e-4
 CONSOLE_LOG = "avl_console.log"
 #: Colors of the components in this order: a categorical palette checked for color vision
 #: deficiencies.
@@ -97,6 +102,7 @@ class AvlJob:
         surface_names: Surfaces AVL must read, mirrored halves included.
         components: Component of each surface.
         body_names: Bodies AVL must read.
+        trim_cl: Lift coefficient to trim at, or None for no trim.
     """
 
     deck_file: str
@@ -106,6 +112,7 @@ class AvlJob:
     surface_names: tuple[str, ...]
     components: tuple[str, ...]
     body_names: tuple[str, ...]
+    trim_cl: float | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +141,7 @@ class AvlSolution:
         controls: Control derivatives at the design angle.
         lattice: Lattice of every surface, loaded at the design angle.
         n_vortices: Horseshoe vortices AVL built.
+        trim: Level trim at the asked lift coefficient, or None if not asked for.
     """
 
     sweep: tuple[AvlSweepPoint, ...]
@@ -142,6 +150,7 @@ class AvlSolution:
     controls: tuple[AvlControlDerivatives, ...]
     lattice: tuple[AvlLatticeSurface, ...]
     n_vortices: int
+    trim: AvlTrim | None = None
 
 
 def _run_point(solver: Any, alpha: float) -> AvlSweepPoint:
@@ -154,6 +163,31 @@ def _run_point(solver: Any, alpha: float) -> AvlSweepPoint:
         cl=float(totals["CL"]),
         cd_induced=float(totals["CDff"]),
         cm=float(totals["Cm"]),
+    )
+
+
+def _solve_trim(solver: Any, target_cl: float, per_degree: Any) -> AvlTrim:
+    """Angle of attack and deflection that give ``target_cl`` with no pitching moment.
+
+    AVL deflects the control with the most pitch authority and solves both at once.
+    """
+    controls = solver.get_control_names()
+    control = max(controls, key=lambda name: abs(float(per_degree[f"dCm/d{name}"])))
+    if abs(float(per_degree[f"dCm/d{control}"])) * _PER_DEGREE < _MIN_PITCH_AUTHORITY:
+        raise AvlError(f"No control surface pitches the vehicle, so it cannot trim: {controls}")
+    solver.set_constraint("alpha", "CL", target_cl)
+    solver.set_constraint(control, "Cm", 0.0)
+    solver.execute_run()
+    totals = solver.get_total_forces()
+    lift, moment = float(totals["CL"]), float(totals["Cm"])
+    if not (abs(lift - target_cl) < _TRIM_TOLERANCE and abs(moment) < _TRIM_TOLERANCE):
+        raise AvlError(f"AVL did not trim at CL {target_cl:g}: CL {lift:.4g}, Cm {moment:.4g}")
+    return AvlTrim(
+        control=control,
+        cl=lift,
+        alpha=float(solver.get_variable("alpha")),
+        deflection=float(solver.get_control_deflections()[control]),
+        cd_induced=float(totals["CDff"]),
     )
 
 
@@ -279,7 +313,10 @@ def solve_avl(job: AvlJob) -> AvlSolution:
         )
         for name in solver.get_control_names()
     )
+    # Last: the constraints change what every later run of this solver solves.
+    trim = None if job.trim_cl is None else _solve_trim(solver, job.trim_cl, per_degree)
     return AvlSolution(
+        trim=trim,
         sweep=sweep,
         design=design,
         stability=stability,
@@ -342,6 +379,8 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         self._alphas: tuple[float, ...] = ()
         self._alpha_design = self.DEFAULT_ALPHA_DESIGN_DEG
         self._assumptions: tuple[str, ...] = ()
+        self._trim_cl: float | None = None
+        self._deflection_limits: dict[str, float] = {}
 
     def _setup(
         self,
@@ -359,6 +398,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         cg_from_nose: float | None = None,
         chordwise_vortices: int = DEFAULT_CHORDWISE_VORTICES,
         spanwise_vortices: int = DEFAULT_SPANWISE_VORTICES,
+        trim_cl: float | None = None,
         **kwargs: Any,
     ) -> None:
         """Build the AVL model of the vehicle and check the flight condition.
@@ -378,6 +418,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
             chordwise_vortices: Chordwise vortices of every surface.
             spanwise_vortices: Spanwise vortices of the longest panel.
+            trim_cl: Lift coefficient to trim at with a control surface. None skips it.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
@@ -431,6 +472,14 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             chordwise_vortices=chordwise_vortices,
             spanwise_vortices=spanwise_vortices,
         )
+        if trim_cl is not None and not self._model.control_names:
+            raise ValueError("Trim needs a control surface: add an elevator to a wing or fin set")
+        self._trim_cl = trim_cl
+        self._deflection_limits = {
+            control.name: control.max_deflection
+            for surface in vehicle.aero_surfaces.values()
+            for control in getattr(surface, "control_surfaces", None) or ()
+        }
         self._alphas = tuple(sorted(set(alpha_list_deg)))
         self._alpha_design = alpha_design_deg
         # The double wedge only gives the mesher a thickness; AVL takes fins as flat plates.
@@ -468,6 +517,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
                 for _ in range(2 if surface.mirrored else 1)
             ),
             body_names=() if model.body is None else (model.body.name,),
+            trim_cl=self._trim_cl,
         )
         try:
             outcome = run_in_child(
@@ -498,6 +548,21 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             replace(control, name=names.get(control.name, control.name))
             for control in solution.controls
         )
+        trim = solution.trim
+        assumptions = self._assumptions
+        if trim is not None:
+            trim = replace(trim, control=names.get(trim.control, trim.control))
+            limit = self._deflection_limits.get(trim.control)
+            if limit is not None and abs(trim.deflection) > limit:
+                assumptions += (
+                    (f"Trim at CL {trim.cl:g} needs {trim.deflection:.1f} deg of {trim.control}, "
+                    f"past its limit of {limit:g} deg."),
+                )
+            if abs(trim.alpha) > self.MAX_ALPHA_DEG:
+                assumptions += (
+                    (f"Trim at CL {trim.cl:g} needs {trim.alpha:.1f} deg of angle of attack, "
+                    f"past the {self.MAX_ALPHA_DEG:g} deg where the linear method holds."),
+                )
         self.logger.info(
             "AVL solved %d angles: neutral point %.3f m", len(solution.sweep), stability.neutral_point
         )
@@ -523,6 +588,11 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             cd_induced_design=solution.design.cd_induced,
             cm_design=solution.design.cm,
             alpha_trim=trim_angle(solution.sweep),
+            trim_control=None if trim is None else trim.control,
+            trim_cl=None if trim is None else trim.cl,
+            trim_alpha=None if trim is None else trim.alpha,
+            trim_deflection=None if trim is None else trim.deflection,
+            trim_cd_induced=None if trim is None else trim.cd_induced,
             n_vortices=solution.n_vortices,
             n_surfaces=len(model.surface_names),
             body=None if model.body is None else model.body.name,
@@ -531,7 +601,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             lattice=solution.lattice,
             body_profile=() if model.body is None else model.body.profile,
             deck_file=model.deck_file,
-            assumptions=self._assumptions,
+            assumptions=assumptions,
         )
 
     def validate_results(self, results: AvlResults) -> bool:

@@ -426,6 +426,25 @@ class AvlControlDerivatives:
 
 
 @dataclass(frozen=True)
+class AvlTrim:
+    """Pitch trim at one lift coefficient: no pitching moment about the reference point.
+
+    Attributes:
+        control: Control surface that was deflected.
+        cl: Lift coefficient reached.
+        alpha: Angle of attack.
+        deflection: Deflection of the control surface.
+        cd_induced: Induced drag coefficient in the Trefftz plane.
+    """
+
+    control: str
+    cl: Dimensionless
+    alpha: Degrees
+    deflection: Degrees
+    cd_induced: Dimensionless
+
+
+@dataclass(frozen=True)
 class AvlLatticeSurface:
     """Vortex lattice of one AVL surface as AVL built it, loaded at the design angle.
 
@@ -484,6 +503,11 @@ class AvlResults(BaseAnalysisResults):
         cm_design: Pitching moment coefficient at the design angle.
         alpha_trim: Angle of attack where the pitching moment changes sign in the sweep,
             or None if it does not.
+        trim_control: Control surface deflected to trim, or None without a trim.
+        trim_cl: Lift coefficient of the trim.
+        trim_alpha: Angle of attack of the trim.
+        trim_deflection: Deflection of ``trim_control`` at the trim.
+        trim_cd_induced: Induced drag coefficient at the trim.
         n_vortices: Horseshoe vortices of the lattice.
         n_surfaces: AVL surfaces, mirrored halves included.
         body: Body component in the model, or None if it was left out.
@@ -516,6 +540,11 @@ class AvlResults(BaseAnalysisResults):
     cd_induced_design: Dimensionless
     cm_design: Dimensionless
     alpha_trim: Degrees | None
+    trim_control: str | None
+    trim_cl: Dimensionless | None
+    trim_alpha: Degrees | None
+    trim_deflection: Degrees | None
+    trim_cd_induced: Dimensionless | None
     n_vortices: int
     n_surfaces: int
     body: str | None

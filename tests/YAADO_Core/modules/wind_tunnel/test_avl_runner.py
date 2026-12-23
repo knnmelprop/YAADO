@@ -267,3 +267,31 @@ def test_the_pictures_and_tables(harpoon: AvlResults, figures: list) -> None:
     controls = list(csv.DictReader(io.StringIO(format_controls_csv(harpoon))))
     assert controls[0]["control"] == "aft_fin_actuator_tab"
     assert float(controls[0]["cm_per_rad"]) < 0.0
+
+
+@needs_optvl
+def test_trim_reaches_the_lift_with_no_pitching_moment(harpoon: AvlResults) -> None:
+    """The trim agrees with the linear solution from the derivatives of the same vehicle."""
+    target = 0.5
+    results = _run(BaseVehicleConfig.from_toml(HARPOON), trim_cl=target, alpha_design_deg=0.0)
+    (elevator,) = harpoon.controls
+    # [CLa CLd; Cma Cmd] [alpha; delta] = [CL; 0], about the symmetric zero-lift state.
+    slopes = np.array([[harpoon.cl_alpha, elevator.lift], [harpoon.cm_alpha, elevator.pitch_moment]])
+    alpha, deflection = np.degrees(np.linalg.solve(slopes, [target, 0.0]))
+    assert results.trim_control == elevator.name
+    assert results.trim_cl == pytest.approx(target, abs=1e-4)
+    assert results.trim_alpha == pytest.approx(alpha, rel=0.05)
+    assert results.trim_deflection == pytest.approx(deflection, rel=0.05)
+
+
+@needs_optvl
+def test_a_symmetric_vehicle_trims_at_zero_lift_with_nothing_deflected() -> None:
+    results = _run(BaseVehicleConfig.from_toml(HARPOON), trim_cl=0.0)
+    assert results.trim_alpha == pytest.approx(0.0, abs=1e-4)
+    assert results.trim_deflection == pytest.approx(0.0, abs=1e-4)
+
+
+@needs_optvl
+def test_trim_without_a_control_surface_is_refused() -> None:
+    with pytest.raises(ValueError, match="control surface"):
+        _run(_plank(), trim_cl=0.3)

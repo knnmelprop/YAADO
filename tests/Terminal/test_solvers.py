@@ -891,7 +891,8 @@ def test_execute_avl_saves_the_model_pictures_and_deck(
     assert (run_dir / "results.json").is_file()
     assert any("slender-body source line" in w for w in run.warnings)
     headline = {name for name, _, _ in _avl_descriptor().headline_outputs}
-    assert headline <= set(run.results.scalars()) | {"alpha_trim"}
+    untrimmed = {"trim_alpha", "trim_deflection", "trim_cd_induced"}  # no trim_cl given
+    assert headline <= set(run.results.scalars()) | {"alpha_trim"} | untrimmed
 
 
 def _openvsp_descriptor() -> SolverDescriptor:

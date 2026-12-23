@@ -1585,6 +1585,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("cl_design", "-", "CL at the Design Angle"),
             ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
             ("alpha_trim", "deg", "Trim Angle"),
+            ("trim_alpha", "deg", "Trimmed Angle of Attack"),
+            ("trim_deflection", "deg", "Trim Deflection"),
+            ("trim_cd_induced", "-", "Induced Drag in Trim"),
             ("n_vortices", "-", "Vortices"),
         ),
         parameters=(
@@ -1620,6 +1623,18 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Angle of the derivatives and the loading picture",
                 min_value=-AVLAnalysis.MAX_ALPHA_DEG,
                 max_value=AVLAnalysis.MAX_ALPHA_DEG,
+            ),
+            SolverParam(
+                name="trim_cl",
+                label="Trim at Lift Coefficient",
+                symbol="CL_trim",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Deflect the elevator for this CL with no pitching moment. Blank: no trim",
+                min_value=-2.0,
+                max_value=2.0,
+                placeholder="off",
             ),
             SolverParam(
                 name="include_body",

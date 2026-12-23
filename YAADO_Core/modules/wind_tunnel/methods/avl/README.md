@@ -12,6 +12,8 @@ For each angle of attack of a sweep, it gives the lift, the induced drag and the
 * the damping derivatives $`C_{m_q}`$, $`C_{l_p}`$, $`C_{n_r}`$;
 * the derivatives of every control surface.
 
+With `trim_cl` set (**Trim at Lift Coefficient** in the Flight Deck), AVL also trims the vehicle: it finds the angle of attack and the deflection of the control surface with the most pitch authority that give that $`C_L`$ with no pitching moment about the moment reference. It reports both, and the induced drag in trim. It warns if the deflection passes the surface's `max_deflection`, or the angle passes the range of the linear method. This needs a control surface in the TOML.
+
 The derivatives are in stability axes, and the control derivatives are per radian.
 
 ## The AVL model
