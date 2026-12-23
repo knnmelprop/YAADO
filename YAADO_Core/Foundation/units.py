@@ -45,6 +45,9 @@ KilogramsPerSecond = Annotated[float, "kg/s"]
 #: Force or thrust [N]
 Newtons = Annotated[float, "N"]
 
+#: Moment or torque [N*m]
+NewtonMeters = Annotated[float, "N*m"]
+
 #: Pressure or stress [Pa]
 Pascals = Annotated[float, "Pa"]
 

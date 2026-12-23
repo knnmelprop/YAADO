@@ -24,6 +24,7 @@ AnyComponent = Annotated[
 AERO_COMPONENTS: tuple[type[Fins | Wings], ...] = (Fins, Wings)
 BODY_COMPONENTS = (AxisymmetricBody,)
 FIN_COMPONENTS = (Fins,)
+WING_COMPONENTS = (Wings,)
 PROPULSION_COMPONENTS = (SolidMotor, RamjetEngine, TurbojetEngine)
 BOOSTER_COMPONENTS = (SolidMotor,)
 RAMJET_COMPONENTS = (RamjetEngine,)
@@ -39,6 +40,7 @@ __all__ = [
     "FIN_COMPONENTS",
     "PROPULSION_COMPONENTS",
     "RAMJET_COMPONENTS",
+    "WING_COMPONENTS",
     "AnyAeroComponent",
     "AnyBodyComponent",
     "AnyBoosterComponent",
