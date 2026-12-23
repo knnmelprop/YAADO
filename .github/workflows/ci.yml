@@ -42,13 +42,38 @@ jobs:
           chmod +x "$RUNNER_TEMP/su2/bin/SU2_CFD"
           echo "SU2_RUN=$RUNNER_TEMP/su2/bin" >> "$GITHUB_ENV"
 
-      - name: Install OpenVSP 3.57.1
+      # openvsp.org is sometimes unreachable, so keep the package between runs. The key
+      # is its checksum: change both together when upgrading OpenVSP.
+      - name: Restore the OpenVSP package from cache
+        id: openvsp-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/openvsp.deb
+          key: openvsp-201f940f3baaadeea3de832c20b10a440be2608ee79218676c97d0996b7383a7
+
+      - name: Download OpenVSP 3.57.1
+        if: steps.openvsp-cache.outputs.cache-hit != 'true'
         run: |
-          # The archived Ubuntu 26.04 package; apt also installs its libraries. Its install
-          # script calls desktop-file-install, which the runner image lacks.
+          # The archived Ubuntu 26.04 package.
           curl -sSL -o "$RUNNER_TEMP/openvsp.deb" \
             "https://openvsp.org/download.php?file=zips/old/linux/OpenVSP-3.57.1-Ubuntu-26.04_amd64.deb"
+
+      - name: Check the OpenVSP package
+        run: |
           echo "201f940f3baaadeea3de832c20b10a440be2608ee79218676c97d0996b7383a7  $RUNNER_TEMP/openvsp.deb" | sha256sum -c -
+
+      # Saved right after the check, so a later failing step does not lose the download.
+      - name: Save the OpenVSP package to cache
+        if: steps.openvsp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/openvsp.deb
+          key: ${{ steps.openvsp-cache.outputs.cache-primary-key }}
+
+      - name: Install OpenVSP 3.57.1
+        run: |
+          # apt also installs its libraries. Its install script calls desktop-file-install,
+          # which the runner image lacks.
           sudo apt-get install -y desktop-file-utils
           sudo apt-get install -y "$RUNNER_TEMP/openvsp.deb"
 
