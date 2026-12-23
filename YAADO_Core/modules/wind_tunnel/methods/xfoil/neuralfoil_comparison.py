@@ -9,9 +9,11 @@ from __future__ import annotations
 import csv
 import importlib.util
 import io
+from dataclasses import dataclass
 
 import numpy as np
 
+from YAADO_Core.Foundation.units import Degrees, Dimensionless
 from YAADO_Core.modules.wind_tunnel.containers import (
     AirfoilGeometry,
     NeuralFoilComparison,
@@ -30,6 +32,58 @@ MISSING_MESSAGE = (
 def neuralfoil_installed() -> bool:
     """Whether the optional ``neuralfoil`` package can be imported."""
     return importlib.util.find_spec("neuralfoil") is not None
+
+
+@dataclass(frozen=True)
+class NeuralFoilPolar:
+    """NeuralFoil coefficients at a list of angles.
+
+    Attributes:
+        cl: Lift coefficient, Prandtl-Glauert corrected.
+        cd: Drag coefficient.
+        cm: Quarter-chord pitching moment, Prandtl-Glauert corrected.
+        min_confidence: Smallest ``analysis_confidence`` over the angles.
+    """
+
+    cl: tuple[Dimensionless, ...]
+    cd: tuple[Dimensionless, ...]
+    cm: tuple[Dimensionless, ...]
+    min_confidence: Dimensionless
+
+
+def neuralfoil_polar(
+    geometry: AirfoilGeometry,
+    alpha: tuple[Degrees, ...],
+    reynolds: float,
+    mach: float,
+    n_crit: float,
+    xtr_top: float,
+    xtr_bottom: float,
+    model_size: str = MODEL_SIZE,
+) -> NeuralFoilPolar:
+    """Evaluate NeuralFoil on a section at the given angles [deg].
+
+    Raises:
+        ImportError: If ``neuralfoil`` is not installed.
+    """
+    import neuralfoil  # type: ignore[import-not-found, import-untyped, unused-ignore]
+
+    aero = neuralfoil.get_aero_from_coordinates(
+        np.column_stack((geometry.x, geometry.y)),
+        alpha=np.asarray(alpha),
+        Re=reynolds,
+        n_crit=n_crit,
+        xtr_upper=xtr_top,
+        xtr_lower=xtr_bottom,
+        model_size=model_size,
+    )
+    compressibility = 1.0 / np.sqrt(1.0 - mach**2)
+    return NeuralFoilPolar(
+        cl=tuple((np.atleast_1d(aero["CL"]) * compressibility).tolist()),
+        cd=tuple(np.atleast_1d(aero["CD"]).tolist()),
+        cm=tuple((np.atleast_1d(aero["CM"]) * compressibility).tolist()),
+        min_confidence=float(np.min(aero["analysis_confidence"])),
+    )
 
 
 def run_neuralfoil(
@@ -59,30 +113,18 @@ def run_neuralfoil(
     Raises:
         ImportError: If ``neuralfoil`` is not installed.
     """
-    import neuralfoil  # type: ignore[import-not-found, import-untyped, unused-ignore]
-
-    aero = neuralfoil.get_aero_from_coordinates(
-        np.column_stack((geometry.x, geometry.y)),
-        alpha=np.asarray(xfoil.alpha),
-        Re=xfoil.reynolds,
-        n_crit=n_crit,
-        xtr_upper=xtr_top,
-        xtr_lower=xtr_bottom,
-        model_size=model_size,
+    polar = neuralfoil_polar(
+        geometry, xfoil.alpha, xfoil.reynolds, xfoil.mach, n_crit, xtr_top, xtr_bottom, model_size
     )
-    compressibility = 1.0 / np.sqrt(1.0 - xfoil.mach**2)
-    cl = np.atleast_1d(aero["CL"]) * compressibility
-    cd = np.atleast_1d(aero["CD"])
-    cm = np.atleast_1d(aero["CM"]) * compressibility
     return NeuralFoilComparison(
         model_size=model_size,
         alpha=xfoil.alpha,
-        cl=tuple(cl.tolist()),
-        cd=tuple(cd.tolist()),
-        cm=tuple(cm.tolist()),
-        min_confidence=float(np.min(aero["analysis_confidence"])),
-        cl_rms=float(np.sqrt(np.mean((cl - np.asarray(xfoil.cl)) ** 2))),
-        cd_rms=float(np.sqrt(np.mean((cd - np.asarray(xfoil.cd)) ** 2))),
+        cl=polar.cl,
+        cd=polar.cd,
+        cm=polar.cm,
+        min_confidence=polar.min_confidence,
+        cl_rms=float(np.sqrt(np.mean((np.asarray(polar.cl) - np.asarray(xfoil.cl)) ** 2))),
+        cd_rms=float(np.sqrt(np.mean((np.asarray(polar.cd) - np.asarray(xfoil.cd)) ** 2))),
     )
 
 

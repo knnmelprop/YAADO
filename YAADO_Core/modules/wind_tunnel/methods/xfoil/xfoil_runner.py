@@ -387,6 +387,30 @@ def parse_geometry(text: str) -> AirfoilGeometry:
     )
 
 
+def paneled_geometry(
+    executable: str, source: AirfoilSource, cancel_token: CancelToken | None = None
+) -> AirfoilGeometry:
+    """Coordinates of a section as XFOIL panels it, without solving any flow.
+
+    Raises:
+        RuntimeError: If XFOIL crashes or cannot build the airfoil.
+        RunCancelledError: If the run was cancelled.
+    """
+    load = f"NACA {source.naca_digits}" if source.naca_digits else f"LOAD {_AIRFOIL_FILE}"
+    deck = "\n".join(["PLOP", "G F", "", load, "PANE", f"SAVE {_GEOMETRY_FILE}", "", "QUIT"]) + "\n"
+    cannot_build = f"XFOIL could not build the airfoil '{source.name}': {BUILD_HINT}"
+    with tempfile.TemporaryDirectory(prefix="yaado_xfoil_") as tmp:
+        workdir = Path(tmp)
+        if source.naca_digits is None:
+            body = "\n".join(f"{x:.7f} {y:.7f}" for x, y in source.coordinates)
+            (workdir / _AIRFOIL_FILE).write_text(f"{source.name}\n{body}\n", encoding="utf-8")
+        _run_deck(executable, deck, workdir, XFOILAnalysis.TIMEOUT_S, cancel_token)
+        try:
+            return parse_geometry((workdir / _GEOMETRY_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(cannot_build) from exc
+
+
 def _run_deck(
     executable: str,
     commands: str,

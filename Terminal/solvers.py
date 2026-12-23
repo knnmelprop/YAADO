@@ -121,6 +121,9 @@ from YAADO_Core.modules.wind_tunnel.containers import (
     SU2EulerResults,
     XfoilPolarResults,
 )
+from YAADO_Core.modules.wind_tunnel.methods.airfoil_screening import (
+    analysis as screening,
+)
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
 from YAADO_Core.modules.wind_tunnel.methods.induced_drag.analysis import (
@@ -1371,6 +1374,140 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.5,
                 max_value=1.5,
                 placeholder="free",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="airfoil_screening",
+        name="Airfoil Screening (NeuralFoil, then XFOIL)",
+        discipline="AERODYNAMICS",
+        fidelity=screening.AirfoilScreeningAnalysis.fidelity,
+        solver_cls=screening.AirfoilScreeningAnalysis,
+        description=(
+            "Ranks candidate airfoils by drag at the design lift coefficient: NeuralFoil "
+            "screens all of them in seconds, then XFOIL recomputes the best few. The table "
+            "and figure mark every number with the tool that gave it."
+        ),
+        required_components_desc=(
+            "A wing or fin set for the chord, xfoil on PATH and the neuralfoil extra."
+        ),
+        headline_outputs=(
+            ("best_airfoil", "-", "Best Airfoil (XFOIL-checked)"),
+            ("best_cd_xfoil", "-", "Its CD from XFOIL"),
+            ("best_cd_neuralfoil", "-", "Its CD from NeuralFoil"),
+            ("best_alpha", "deg", "Its Angle at Design CL (XFOIL)"),
+            ("ranking", "-", "Ranking"),
+            ("reynolds", "-", "Reynolds Number"),
+        ),
+        parameters=(
+            SolverParam(
+                name="surface",
+                label="Surface",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Surface whose mean chord sets the Reynolds number",
+                placeholder="only one",
+                choices=aero_surface_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="airfoils",
+                label="Candidates",
+                symbol="foils",
+                unit="",
+                param_type=str,
+                default=screening.AirfoilScreeningAnalysis.DEFAULT_AIRFOILS,
+                description="Airfoils to screen, comma separated: NACA designations or .dat paths",
+            ),
+            SolverParam(
+                name="design_cl",
+                label="Design CL",
+                symbol="CL*",
+                unit="-",
+                param_type=float,
+                default=screening.AirfoilScreeningAnalysis.DEFAULT_DESIGN_CL,
+                description="Lift coefficient at which drag is compared",
+                min_value=-1.0,
+                max_value=2.0,
+            ),
+            SolverParam(
+                name="top_n",
+                label="XFOIL Checks",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=screening.AirfoilScreeningAnalysis.DEFAULT_TOP_N,
+                description="How many of the best NeuralFoil candidates XFOIL recomputes",
+                min_value=1,
+                max_value=10,
+            ),
+            SolverParam(
+                name="mach",
+                label="Flight Mach",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_MACH,
+                description="Flight Mach number",
+                min_value=0.0,
+                max_value=XFOILAnalysis.MAX_MACH,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Flight Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA flight altitude above MSL",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="n_crit",
+                label="Transition Ncrit",
+                symbol="Ncrit",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_N_CRIT,
+                description="9 average wind tunnel, 11-13 clean free flight, 4-8 turbulent air",
+                min_value=0.1,
+                max_value=20.0,
+            ),
+            SolverParam(
+                name="xtr_top",
+                label="Trip Upper x/c",
+                symbol="xtr↑",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="xtr_bottom",
+                label="Trip Lower x/c",
+                symbol="xtr↓",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="reynolds",
+                label="Reynolds Number",
+                symbol="Re",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Blank uses the surface chord, Mach and altitude",
+                min_value=XFOILAnalysis.MIN_REYNOLDS,
+                placeholder="flight",
             ),
         ),
     ),
@@ -2856,6 +2993,17 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
         return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 
+    if descriptor.solver_id == "airfoil_screening":
+        problem = xfoil_runner.xfoil_problem()
+        if problem is not None:
+            return False, problem
+        if not neuralfoil_comparison.neuralfoil_installed():
+            return False, neuralfoil_comparison.MISSING_MESSAGE
+        surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
+        if not surfaces:
+            return False, "Missing wing or fin set (the chord sets the Reynolds number)"
+        return True, f"Ready ({', '.join(surfaces)})"
+
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
         if not surfaces:
@@ -3010,6 +3158,9 @@ def _save_run_artifacts(
         _save_datcom_artifacts(logger, results, run_sweep)
     elif isinstance(results, BarrowmanExtendedResults):
         _save_extended_artifacts(logger, results, run_sweep)
+    elif isinstance(results, screening.AirfoilScreeningResults):
+        logger.save_figure(screening.plot_screening(results), "screening.png", show=False)
+        logger.save_artifact("screening.csv", screening.format_csv(results))
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
     elif isinstance(results, AvlResults):
