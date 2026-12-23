@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -52,7 +53,7 @@ class LiftingLine:
     def __post_init__(self) -> None:
         if len(self.nodes) < 2:
             raise ValueError("A lifting line needs at least two nodes.")
-        for (_, y0, z0), (_, y1, z1) in zip(self.nodes, self.nodes[1:], strict=False):
+        for (_, y0, z0), (_, y1, z1) in pairwise(self.nodes):
             if y1 < y0:
                 raise ValueError("Lifting-line nodes must be ordered with non-decreasing y.")
             if math.hypot(y1 - y0, z1 - z0) == 0.0:
@@ -96,6 +97,7 @@ def wing_line(
     sweep_deg: float = 0.0,
     winglet_height: Meters = 0.0,
     x_apex: Meters = 0.0,
+    dihedral_deg: float = 0.0,
 ) -> LiftingLine:
     """Build a symmetric wing, optionally swept and with vertical upward winglets.
 
@@ -104,6 +106,7 @@ def wing_line(
         sweep_deg: Quarter-chord sweep angle, positive aft.
         winglet_height: Height of the winglet at each tip; 0 gives no winglets.
         x_apex: Quarter-chord x position at the plane of symmetry.
+        dihedral_deg: Dihedral angle, positive tips up.
 
     Returns:
         The lifting line.
@@ -115,9 +118,11 @@ def wing_line(
         raise ValueError("span must be positive and winglet_height non-negative.")
     half = span / 2.0
     x_tip = x_apex + half * math.tan(math.radians(sweep_deg))
-    nodes = [(x_tip, -half, 0.0), (x_apex, 0.0, 0.0), (x_tip, half, 0.0)]
+    z_tip = half * math.tan(math.radians(dihedral_deg))
+    nodes = [(x_tip, -half, z_tip), (x_apex, 0.0, 0.0), (x_tip, half, z_tip)]
     if winglet_height > 0.0:
-        nodes = [(x_tip, -half, winglet_height), *nodes, (x_tip, half, winglet_height)]
+        top = z_tip + winglet_height
+        nodes = [(x_tip, -half, top), *nodes, (x_tip, half, top)]
     return LiftingLine(tuple(nodes))
 
 
@@ -132,19 +137,43 @@ class _Panels:
     wash: FloatArray  # normal wash at panel i per unit circulation of panel j
 
 
-def _discretise(lines: Sequence[LiftingLine], panels_per_segment: int) -> _Panels:
-    # Cosine spacing clusters panels at tips and corners, where the load changes fastest.
-    fractions = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, panels_per_segment + 1)))
-    edges: list[FloatArray] = []
-    for line in lines:
-        corners = np.asarray(line.nodes, dtype=float)
-        points = [corners[:1]]
-        for start, end in zip(corners, corners[1:], strict=False):
-            points.append(start + fractions[1:, None] * (end - start))
-        edges.append(np.vstack(points))
+def _discretise_line(corners: FloatArray, panels: int) -> tuple[FloatArray, FloatArray]:
+    # Cosine spacing over the whole developed length of the y-z trace: with s the arc
+    # fraction, s = (1 - cos(angle)) / 2. Panel edges are equally spaced in angle and the
+    # collocation points sit at the mid-angles, which gives the exact elliptic optimum.
+    # Corners fall on panel edges; only the free ends of the line are clustered.
+    arc = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(corners[:, 1:], axis=0).T))])
+    corner_angles = np.arccos(1.0 - 2.0 * arc / arc[-1])
+    edge_angles = [corner_angles[:1]]
+    mid_angles = []
+    for start, end in pairwise(corner_angles):
+        count = max(1, round(panels * (end - start) / np.pi))
+        angles = np.linspace(start, end, count + 1)
+        edge_angles.append(angles[1:])
+        mid_angles.append(0.5 * (angles[1:] + angles[:-1]))
+    edges, mids = (
+        np.column_stack(
+            [np.interp(0.5 * (1.0 - np.cos(a)) * arc[-1], arc, corners[:, i]) for i in range(3)]
+        )
+        for a in (np.concatenate(edge_angles), np.concatenate(mid_angles))
+    )
+    return edges, mids
 
-    mids = np.vstack([0.5 * (e[1:] + e[:-1]) for e in edges])
-    deltas = np.vstack([np.diff(e, axis=0) for e in edges])
+
+def _discretise(lines: Sequence[LiftingLine], panels_per_line: int) -> _Panels:
+    edges: list[FloatArray] = []
+    collocation: list[FloatArray] = []
+    steps: list[FloatArray] = []
+    for line in lines:
+        line_edges, line_mids = _discretise_line(
+            np.asarray(line.nodes, dtype=float), panels_per_line
+        )
+        edges.append(line_edges)
+        collocation.append(line_mids)
+        steps.append(np.diff(line_edges, axis=0))
+
+    mids = np.vstack(collocation)
+    deltas = np.vstack(steps)
     dy, dz = deltas[:, 1], deltas[:, 2]
     length = np.hypot(dy, dz)
     normal_y, normal_z = -dz / length, dy / length
@@ -178,7 +207,7 @@ def minimum_induced_drag(
     moment_offset: NewtonMeters = 0.0,
     root_bending_moment: NewtonMeters | None = None,
     reference_span: Meters | None = None,
-    panels_per_segment: int = 60,
+    panels_per_line: int = 160,
 ) -> TrefftzSolution:
     """Find the load distribution with the least induced drag.
 
@@ -195,7 +224,7 @@ def minimum_induced_drag(
         root_bending_moment: Required bending moment of each half (y > 0 and y < 0) about
             the x axis. ``None`` leaves it free.
         reference_span: Span b in K. Defaults to the largest y extent of all lines.
-        panels_per_segment: Panels on every straight segment of every line.
+        panels_per_line: Approximate number of panels on every lifting line.
 
     Returns:
         The optimum solution.
@@ -206,10 +235,10 @@ def minimum_induced_drag(
     """
     if not lines:
         raise ValueError("At least one lifting line is needed.")
-    if lift == 0.0 or airspeed <= 0.0 or air_density <= 0.0 or panels_per_segment < 2:
-        raise ValueError("Need lift != 0, airspeed > 0, air_density > 0 and panels >= 2.")
+    if lift == 0.0 or airspeed <= 0.0 or air_density <= 0.0 or panels_per_line < 2:
+        raise ValueError("Need lift != 0, airspeed > 0, air_density > 0 and panels_per_line >= 2.")
 
-    panels = _discretise(lines, panels_per_segment)
+    panels = _discretise(lines, panels_per_line)
     span = reference_span or float(
         max(n[1] for line in lines for n in line.nodes)
         - min(n[1] for line in lines for n in line.nodes)

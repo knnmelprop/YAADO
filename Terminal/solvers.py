@@ -16,6 +16,7 @@ from YAADO_Core.ComponentStore import (
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
+    Wings,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -122,6 +123,9 @@ from YAADO_Core.modules.wind_tunnel.containers import (
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.induced_drag.analysis import (
+    TrefftzInducedDragAnalysis,
+)
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
@@ -1271,6 +1275,80 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.0,
                 max_value=1.0,
                 placeholder=f"{MultiShockInletAnalysis.DEFAULT_PI_DIFFUSER}",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="trefftz_induced_drag",
+        name="Trefftz-Plane Induced Drag",
+        discipline="AERODYNAMICS",
+        fidelity=TrefftzInducedDragAnalysis.fidelity,
+        solver_cls=TrefftzInducedDragAnalysis,
+        description=(
+            "Minimum induced drag of one wing at a given lift, from the Trefftz plane. Uses "
+            "span, sweep and dihedral; adds vertical winglets and a root bending limit."
+        ),
+        required_components_desc="A wing (Wings).",
+        headline_outputs=(
+            ("induced_drag", "N", "Induced Drag"),
+            ("span_efficiency_factor", "-", "K = 1/e"),
+            ("cl", "-", "Lift Coefficient"),
+            ("cdi", "-", "Induced Drag Coefficient"),
+        ),
+        parameters=(
+            SolverParam(
+                name="lift",
+                label="Lift",
+                symbol="L",
+                unit="N",
+                param_type=float,
+                default=TrefftzInducedDragAnalysis.DEFAULT_LIFT,
+                description="Required lift, e.g. the weight in level flight",
+                min_value=1e-3,
+            ),
+            SolverParam(
+                name="airspeed",
+                label="Airspeed",
+                symbol="V",
+                unit="m/s",
+                param_type=float,
+                default=TrefftzInducedDragAnalysis.DEFAULT_AIRSPEED,
+                description="True airspeed; incompressible theory",
+                min_value=1e-3,
+                max_value=150.0,
+            ),
+            SolverParam(
+                name="altitude",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=0.0,
+                description="ISA altitude",
+                min_value=0.0,
+                max_value=30000.0,
+            ),
+            SolverParam(
+                name="winglet_height",
+                label="Winglet Height",
+                symbol="h_w",
+                unit="m",
+                param_type=float,
+                default=0.0,
+                description="Vertical winglet at each tip; 0 for none",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="root_bending_ratio",
+                label="Root Bending Ratio",
+                symbol="M_B/M_ell",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Root bending moment over that of an elliptic planar wing",
+                min_value=0.5,
+                max_value=1.5,
+                placeholder="free",
             ),
         ),
     ),
@@ -2747,6 +2825,12 @@ def check_solver_compatibility(
             return False, str(exc)
         fin_names = ", ".join(f.name for f in geometry.fin_sets)
         return True, f"Ready ({fin_names}, CG {geometry.cg_from_nose:.2f} m)"
+
+    if descriptor.solver_id == "trefftz_induced_drag":
+        wings = vehicle.get_components_by_type((Wings,))
+        if not wings:
+            return False, "Missing wing (Wings)"
+        return True, f"Ready ({next(iter(wings))})"
 
     if descriptor.solver_id == "bates_grain":
         return True, "Ready; the grain comes from the options below, not from the vehicle"
