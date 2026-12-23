@@ -295,3 +295,27 @@ def test_a_symmetric_vehicle_trims_at_zero_lift_with_nothing_deflected() -> None
 def test_trim_without_a_control_surface_is_refused() -> None:
     with pytest.raises(ValueError, match="control surface"):
         _run(_plank(), trim_cl=0.3)
+
+
+@needs_optvl
+def test_refining_the_lattice_converges() -> None:
+    """Doubling the vortices changes the results less each time, and little at the end."""
+    coarse, medium, fine = (
+        _run(
+            _plank(),
+            include_body=False,
+            mach=0.0,
+            ref_area=SPAN * CHORD,
+            ref_length=CHORD,
+            cg_from_nose=WING_LE,
+            alpha_list_deg=(4.0,),
+            chordwise_vortices=chordwise,
+            spanwise_vortices=spanwise,
+        )
+        for chordwise, spanwise in ((4, 8), (8, 16), (16, 32))
+    )
+    for name in ("cl_alpha", "neutral_point", "cd_induced_design"):
+        first = abs(getattr(medium, name) - getattr(coarse, name))
+        second = abs(getattr(fine, name) - getattr(medium, name))
+        assert second < first, name
+        assert second < 0.01 * abs(getattr(fine, name)), name
