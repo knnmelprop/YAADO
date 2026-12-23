@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from Terminal.solvers import REPAIRED_SOLVERS, execute_solver
+from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.methods.induced_drag.analysis import (
     TrefftzInducedDragResults,
@@ -127,10 +128,15 @@ def test_bad_lines_are_rejected(nodes: tuple[tuple[float, float, float], ...]) -
         LiftingLine(nodes)
 
 
-def test_solver_runs_on_a_vehicle_wing() -> None:
+def test_solver_runs_on_a_vehicle_wing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vehicle = BaseVehicleConfig.from_toml(ALVRJ)
     descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == "trefftz_induced_drag")
-    run = execute_solver(descriptor, vehicle, {"winglet_height": 0.1}, enable_logging=False)
+    monkeypatch.chdir(tmp_path)
+    run = execute_solver(descriptor, vehicle, {"winglet_height": 0.1})
+    assert run.output_dir is not None
+    assert list(Path(run.output_dir).rglob("load_distribution.png"))
+    assert any("stall" in warning for warning in run.warnings)
+    assert run.results.lift == pytest.approx(vehicle.total_mass * G0)  # type: ignore[attr-defined,operator]
     assert isinstance(run.results, TrefftzInducedDragResults)
     assert run.results.span_efficiency_factor < 1.0
     assert run.results.solution.lift == pytest.approx(run.results.lift)

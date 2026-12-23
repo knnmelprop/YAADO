@@ -16,7 +16,7 @@ from YAADO_Core.ComponentStore import (
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
-    Wings,
+    WING_COMPONENTS,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -125,6 +125,8 @@ from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
 from YAADO_Core.modules.wind_tunnel.methods.induced_drag.analysis import (
     TrefftzInducedDragAnalysis,
+    TrefftzInducedDragResults,
+    plot_load_distribution,
 )
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
@@ -308,6 +310,11 @@ def aero_surface_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     return tuple(
         Choice(name, f"{name}: {surfaces[name].section_airfoil or 'no airfoil'}") for name in names
     )
+
+
+def wing_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The vehicle's wings."""
+    return tuple(Choice(name, name) for name in vehicle.get_components_by_type(WING_COMPONENTS))
 
 
 def airfoil_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -1297,14 +1304,26 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
         parameters=(
             SolverParam(
+                name="wing_name",
+                label="Wing",
+                symbol="wing",
+                unit="-",
+                param_type=str,
+                default=None,
+                description="Wing that carries the lift",
+                choices=wing_choices,
+                preselect=True,
+            ),
+            SolverParam(
                 name="lift",
                 label="Lift",
                 symbol="L",
                 unit="N",
                 param_type=float,
-                default=TrefftzInducedDragAnalysis.DEFAULT_LIFT,
-                description="Required lift, e.g. the weight in level flight",
+                default=None,
+                description="Required lift. Blank uses the weight from mass_properties",
                 min_value=1e-3,
+                placeholder="weight",
             ),
             SolverParam(
                 name="airspeed",
@@ -1313,7 +1332,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m/s",
                 param_type=float,
                 default=TrefftzInducedDragAnalysis.DEFAULT_AIRSPEED,
-                description="True airspeed; incompressible theory",
+                description="True airspeed; incompressible theory, warns above Mach 0.3",
                 min_value=1e-3,
                 max_value=150.0,
             ),
@@ -1335,17 +1354,17 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m",
                 param_type=float,
                 default=0.0,
-                description="Vertical winglet at each tip; 0 for none",
+                description="Vertical winglet added at each tip, span unchanged; 0 for none",
                 min_value=0.0,
             ),
             SolverParam(
                 name="root_bending_ratio",
-                label="Root Bending Ratio",
+                label="Root Bending Limit",
                 symbol="M_B/M_ell",
                 unit="-",
                 param_type=float,
                 default=None,
-                description="Root bending moment over that of an elliptic planar wing",
+                description="Root moment / elliptic wing's. Below 1: lighter spar, more drag. Blank: free",
                 min_value=0.5,
                 max_value=1.5,
                 placeholder="free",
@@ -2827,10 +2846,10 @@ def check_solver_compatibility(
         return True, f"Ready ({fin_names}, CG {geometry.cg_from_nose:.2f} m)"
 
     if descriptor.solver_id == "trefftz_induced_drag":
-        wings = vehicle.get_components_by_type((Wings,))
+        wings = vehicle.get_components_by_type(WING_COMPONENTS)
         if not wings:
             return False, "Missing wing (Wings)"
-        return True, f"Ready ({next(iter(wings))})"
+        return True, f"Ready ({', '.join(wings)})"
 
     if descriptor.solver_id == "bates_grain":
         return True, "Ready; the grain comes from the options below, not from the vehicle"
@@ -2932,6 +2951,8 @@ def _save_run_artifacts(
     elif isinstance(results, ParachuteDescentResults):
         if results.samples is not None:
             logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
+    elif isinstance(results, TrefftzInducedDragResults):
+        logger.save_figure(plot_load_distribution(results), "load_distribution.png", show=False)
     elif isinstance(results, BatesGrainResults):
         if results.profile is not None:
             logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
@@ -2999,6 +3020,8 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
                 "today's reaches the required margin."
             )
         return tuple(warnings)
+    if isinstance(results, TrefftzInducedDragResults):
+        return results.assumptions
     if isinstance(results, AvlResults):
         warnings = list(results.assumptions)
         if results.static_margin < 0.0:

@@ -32,6 +32,14 @@ result.span_efficiency_factor  # 0.768
 uv run yaado -b --vehicle <vehicle.toml> --solver trefftz_induced_drag --set lift=1000 --set winglet_height=0.1
 ```
 
+In the Flight Deck pick **Trefftz-Plane Induced Drag** (Aerodynamics). Blank lift means the vehicle weight. The run saves `load_distribution.png`: the optimum circulation against the elliptic one. It warns when CL is beyond stall or Mach is above 0.3.
+
+![Flight Deck form of the solver](images/flight_deck_form.png)
+
+Example: a 2.5 m, 8 kg UAV at 22 m/s with 0.25 m winglets.
+
+![Optimum circulation with winglets against the elliptic planar wing](images/load_distribution.png)
+
 ## Checks in the tests
 
 | Case | K |
