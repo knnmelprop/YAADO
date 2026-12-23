@@ -12,6 +12,7 @@ import numpy as np
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
+    Calibers,
     Degrees,
     Dimensionless,
     Kilograms,
@@ -19,6 +20,7 @@ from YAADO_Core.Foundation.units import (
     MetersPerSecond,
     MetersPerSecond2,
     Pascals,
+    PerRadian,
     Seconds,
 )
 
@@ -198,3 +200,55 @@ class ParachuteDescentResults(BaseAnalysisResults):
     peak_deceleration: MetersPerSecond2
     landing_speed_within_limit: bool | None = None
     samples: DescentSamples | None = None
+
+
+@dataclass(frozen=True)
+class FlightSample:
+    """One time step of an OpenRocket ascent."""
+
+    time: Seconds
+    altitude: Meters
+    velocity: MetersPerSecond
+    mach: Dimensionless
+
+
+@dataclass(frozen=True)
+class OpenRocketResults(BaseAnalysisResults):
+    """Ascent and static stability computed by OpenRocket.
+
+    Attributes:
+        apogee_altitude: Highest altitude above the launch site.
+        rail_exit_velocity: Speed when the rocket leaves the rail.
+        mach: Mach number of the CP evaluation.
+        cn_alpha: OpenRocket's total normal-force-curve slope at ``mach``.
+        cp: OpenRocket's center of pressure from the nose tip at ``mach``.
+        cg: Lift-off center of gravity from the nose tip.
+        static_margin: ``(cp - cg) / d_ref`` at lift-off.
+        samples: Ascent up to apogee.
+        assumptions: Modeling assumptions this vehicle needed.
+        openrocket_warnings: Warnings of OpenRocket's own simulation.
+        ork_file: Saved OpenRocket model among the run artifacts, if logged.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "apogee_altitude",
+        "max_mach",
+        "rail_exit_velocity",
+        "static_margin",
+    )
+
+    apogee_altitude: Meters
+    max_velocity: MetersPerSecond
+    max_mach: Dimensionless
+    time_to_apogee: Seconds
+    rail_exit_velocity: MetersPerSecond
+    liftoff_mass: Kilograms
+    mach: Dimensionless
+    cn_alpha: PerRadian
+    cp: Meters
+    cg: Meters
+    static_margin: Calibers
+    samples: tuple[FlightSample, ...]
+    assumptions: tuple[str, ...] = ()
+    openrocket_warnings: tuple[str, ...] = ()
+    ork_file: str | None = None

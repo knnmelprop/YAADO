@@ -46,8 +46,14 @@ from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
     LaunchAngleSweepPoint,
+    OpenRocketResults,
     ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.openrocket import openrocket_flight
+from YAADO_Core.modules.flight_dynamics.methods.openrocket.openrocket_flight import (
+    FlightSettings,
+    OpenRocketAnalysis,
 )
 from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
     ParachuteDescentAnalysis,
@@ -2070,6 +2076,102 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="openrocket_flight",
+        name="OpenRocket Ascent and Stability",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=OpenRocketAnalysis.fidelity,
+        solver_cls=OpenRocketAnalysis,
+        description=(
+            "Builds an OpenRocket model from the vehicle and runs OpenRocket's own 6-DOF "
+            "ascent and center of pressure. Saves the .ork file. Transonic and supersonic "
+            "values are estimates."
+        ),
+        required_components_desc=(
+            "One axisymmetric body with nose_length, fins, one solid motor with casing "
+            "size, total_mass and CG at lift-off; Java 17 and OPENROCKET_JAR."
+        ),
+        headline_outputs=(
+            ("apogee_altitude", "m", "Apogee"),
+            ("max_velocity", "m/s", "Maximum Velocity"),
+            ("max_mach", "-", "Maximum Mach"),
+            ("time_to_apogee", "s", "Time to Apogee"),
+            ("rail_exit_velocity", "m/s", "Rail Exit Velocity"),
+            ("static_margin", "cal", "Static Margin at Lift-off"),
+            ("cp", "m", "Center of Pressure"),
+            ("cg", "m", "Center of Gravity"),
+            ("liftoff_mass", "kg", "Lift-off Mass"),
+        ),
+        parameters=(
+            SolverParam(
+                name="rail_length",
+                label="Rail Length",
+                symbol="L_rail",
+                unit="m",
+                param_type=float,
+                default=FlightSettings.rail_length,
+                description="Length of the launch rail",
+                min_value=0.1,
+                max_value=30.0,
+            ),
+            SolverParam(
+                name="rail_elevation_deg",
+                label="Rail Elevation",
+                symbol="\u03b8",
+                unit="deg",
+                param_type=float,
+                default=FlightSettings.rail_elevation_deg,
+                description="Angle of the rail above the horizon",
+                min_value=45.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="launch_altitude",
+                label="Launch Site Altitude",
+                symbol="h_0",
+                unit="m",
+                param_type=float,
+                default=FlightSettings.launch_altitude,
+                description="Altitude of the launch site above sea level",
+                min_value=0.0,
+                max_value=5000.0,
+            ),
+            SolverParam(
+                name="wind_speed",
+                label="Wind Speed",
+                symbol="V_w",
+                unit="m/s",
+                param_type=float,
+                default=FlightSettings.wind_speed,
+                description="Steady crosswind, no turbulence",
+                min_value=0.0,
+                max_value=20.0,
+            ),
+            SolverParam(
+                name="mach",
+                label="CP Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=FlightSettings.mach,
+                description="Mach number of the reported center of pressure",
+                min_value=0.0,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="fin_thickness",
+                label="Fin Thickness",
+                symbol="t",
+                unit="m",
+                param_type=float,
+                default=FlightSettings.fin_thickness,
+                description="Used for fins without thickness_ratio in the TOML",
+                min_value=0.0005,
+                max_value=0.05,
+            ),
+            _body_param("Body to fly, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="barrowman_stability",
         name="Barrowman Static Stability",
         discipline="STABILITY & CONTROL",
@@ -2735,6 +2837,14 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join(ready)})" if ready else "Ready"
         return True, f"{listed}; pick an airfoil for {', '.join(bare)}" if bare else listed
 
+    if descriptor.solver_id == "openrocket_flight":
+        try:
+            openrocket_flight.model_input(vehicle, FlightSettings())
+        except (KeyError, TypeError, ValueError) as exc:
+            return False, str(exc)
+        problem = openrocket_flight.openrocket_problem()
+        return (False, problem) if problem is not None else (True, "Ready")
+
     if descriptor.solver_id in (
         "barrowman_stability",
         "barrowman_extended",
@@ -2863,6 +2973,9 @@ def _save_run_artifacts(
         _save_cycle_artifacts(logger, results, run_sweep)
     elif isinstance(results, GrzywkaCycleResults):
         _save_nozzle_artifacts(logger, results, run_sweep)
+    elif isinstance(results, OpenRocketResults):
+        logger.save_figure(openrocket_flight.plot_ascent(results), "ascent.png", show=False)
+        logger.save_artifact("ascent.csv", openrocket_flight.format_samples_csv(results))
     elif isinstance(results, BarrowmanStabilityResults):
         _save_stability_artifacts(logger, results, run_sweep)
     elif isinstance(results, AckeretFinResults):
@@ -2896,6 +3009,8 @@ def _save_run_artifacts(
 
 def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
     """List the conditions that limit how far the user can trust a run."""
+    if isinstance(results, OpenRocketResults):
+        return (*results.assumptions, *results.openrocket_warnings)
     if isinstance(results, HeiserPrattResults) and results.assumed_losses:
         return (f"Placeholder values used for: {', '.join(results.assumed_losses)}",)
     if isinstance(results, RamjetCycleResults) and results.assumed:

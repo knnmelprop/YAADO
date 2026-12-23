@@ -72,6 +72,10 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver datcom_class_stabil
 # Supersonic cross-check: Ackeret fins against Barrowman at Mach 2.5
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver ackeret_fin_check --set mach=2.5
 
+# OpenRocket ascent and CP (needs Java and OPENROCKET_JAR)
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver openrocket_flight \
+    --set rail_length=5 --set rail_elevation_deg=85
+
 # XFOIL section polar of one surface; fins need an airfoil
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver xfoil_polar \
          --set surface=planar_equivalent --set mach=0.3

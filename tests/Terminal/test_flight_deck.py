@@ -182,6 +182,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "gmsh_euler_mesh",
         "gmsh_step_slicer",
         "openvsp_model",
+        "openrocket_flight",
         "barrowman_stability",
         "barrowman_extended",
         "datcom_class_stability",
