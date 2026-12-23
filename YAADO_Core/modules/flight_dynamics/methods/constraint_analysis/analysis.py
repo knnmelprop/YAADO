@@ -106,10 +106,12 @@ class Requirements:
         q_turn = 0.5 * rho_cruise * self.turn_speed**2
 
         cruise = q_cruise * self.cd0 / wing_loading + k * wing_loading / q_cruise
+        # Steady climb: lift is W cos(gamma), so induced drag scales with cos^2(gamma).
+        sin_climb = self.climb_rate / self.climb_speed
         climb = (
-            self.climb_rate / self.climb_speed
+            sin_climb
             + q_climb * self.cd0 / wing_loading
-            + k * wing_loading / q_climb
+            + k * (1.0 - sin_climb**2) * wing_loading / q_climb
         )
         turn = (
             q_turn * self.cd0 / wing_loading
@@ -251,6 +253,8 @@ class ConstraintAnalysis(BaseAnalysis[ConstraintResults]):
         self._thrust: Newtons = float(thrust)  # type: ignore[arg-type]
         self._wing_area: SquareMeters = float(wing_area)  # type: ignore[arg-type]
         values = {key: entered.get(key, default) for key, default in self.DEFAULTS.items()}
+        if values["climb_rate"] >= values["climb_speed"]:
+            raise ValueError("The climb rate must be below the climb speed.")
         self._requirements = Requirements(
             aspect_ratio=float(aspect_ratio),  # type: ignore[arg-type]
             **values,

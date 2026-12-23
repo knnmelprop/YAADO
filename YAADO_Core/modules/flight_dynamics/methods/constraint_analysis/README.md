@@ -31,7 +31,7 @@ With $`q = \tfrac12 \rho V^2`$, loading $`w = W/S`$ and $`k = 1/(\pi e A)`$:
 ```
 
 ```math
-\left(\frac{T}{W}\right)_{climb} = \frac{\mathrm{ROC}}{V} + \frac{q\,C_{D0}}{w} + \frac{k\,w}{q}
+\left(\frac{T}{W}\right)_{climb} = \sin\gamma + \frac{q\,C_{D0}}{w} + \frac{k\,w \cos^2\gamma}{q}, \qquad \sin\gamma = \frac{\mathrm{ROC}}{V}
 ```
 
 ```math
@@ -53,11 +53,16 @@ $`(\rho/\rho_0)^{n_T}`$ to refer them to sea-level static thrust.
 These are the usual preliminary-design relations (see S. Gudmundsson, *General Aviation
 Aircraft Design*, chapter 3).
 
-The tests compare cruise, turn and the inertial term of the take-off with
-[ADRpy](https://github.com/sobester/ADRpy) 0.2.6, a separate implementation of the same
-relations. The climb and the ground friction and drag terms are not compared: ADRpy adds a
-climb-angle correction and averages friction and drag differently. No worked example of the book
-has been reproduced.
+## How it is checked
+
+* Cruise, climb, turn and the inertial term of the take-off against
+  [ADRpy](https://github.com/sobester/ADRpy) 0.2.6, a separate implementation of the same
+  relations.
+* The take-off with friction and drag by integrating the ground run from rest to lift-off: at
+  the returned thrust the aircraft lifts off within 2 % of the required distance. ADRpy
+  averages these two terms differently, so it is not the reference for them.
+
+No worked example of the book has been reproduced.
 
 ## Not modelled
 

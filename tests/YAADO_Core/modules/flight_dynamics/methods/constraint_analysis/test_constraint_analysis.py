@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.integrate import quad
 
 from Terminal.solvers import REPAIRED_SOLVERS, execute_solver
 from YAADO_Core.Foundation.constants import G0, RHO0_ISA
@@ -138,3 +139,48 @@ def test_matches_adrpy() -> None:
     assert curves["takeoff"] == pytest.approx(
         np.array([0.11091207, 0.18960191]) - adrpy_friction_and_drag, rel=1e-3
     )
+
+
+def test_climb_matches_adrpy() -> None:
+    """``twrequired_clm`` of ADRpy 0.2.6: 100 kt and 2000 ft/min at sea level, k = 0.05."""
+    values = dict(ConstraintAnalysis.DEFAULTS)
+    values.update(
+        cd0=0.02,
+        oswald_efficiency=1.0 / (math.pi * 7.3 * 0.05),
+        climb_speed=51.44444,
+        climb_rate=10.16,
+    )
+
+    curves = Requirements(aspect_ratio=7.3, **values).thrust_to_weight(np.array([1500.0, 3000.0]))
+
+    assert curves["climb"] == pytest.approx([0.26357106, 0.29722751], rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("wing_loading", "takeoff_distance", "friction", "cd", "cl"),
+    [
+        (270.0, 100.0, 0.04, 0.05, 0.6),
+        (1500.0, 500.0, 0.10, 0.08, 0.3),
+        (3000.0, 1200.0, 0.02, 0.04, 0.9),
+    ],
+)
+def test_takeoff_reaches_lift_off_in_the_ground_run(
+    wing_loading: float, takeoff_distance: float, friction: float, cd: float, cl: float
+) -> None:
+    """Integrate the ground run at the required thrust, with friction and drag."""
+    values = dict(ConstraintAnalysis.DEFAULTS)
+    values.update(
+        takeoff_distance=takeoff_distance, rolling_friction=friction, cd_takeoff=cd, cl_takeoff=cl
+    )
+    req = Requirements(aspect_ratio=8.0, **values)
+    thrust_to_weight = req.thrust_to_weight(np.array([wing_loading]))["takeoff"][0]
+    lift_off = 1.1 * math.sqrt(2.0 * wing_loading / (RHO0_ISA * req.cl_max_takeoff))
+
+    def distance_per_speed(speed: float) -> float:
+        q_over_w = 0.5 * RHO0_ISA * speed**2 / wing_loading
+        acceleration = G0 * (thrust_to_weight - q_over_w * cd - friction * (1.0 - q_over_w * cl))
+        return speed / acceleration
+
+    distance, _ = quad(distance_per_speed, 0.0, lift_off)
+
+    assert distance == pytest.approx(takeoff_distance, rel=0.02)
