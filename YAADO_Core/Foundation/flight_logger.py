@@ -158,7 +158,10 @@ class FlightLogger:
         self.artifacts_dir = self.output_dir / "artifacts"
         self.log_file_path = self.output_dir / "execution.log"
 
-        self.logger = logging.getLogger(f"YAADO.{vehicle_name}.{analysis_name}")
+        # ``logging`` shares a logger between equal names, so each logged run needs its
+        # own: otherwise a second run takes over the first one's execution.log.
+        logger_key = self.run_folder_name if self.enabled else analysis_name
+        self.logger = logging.getLogger(f"YAADO.{vehicle_name}.{logger_key}")
         self._setup_directories()
         self._setup_logging()
 
@@ -197,13 +200,6 @@ class FlightLogger:
             return
 
         self.logger.propagate = False
-
-        # Clean up any previous FileHandlers from earlier runs on this logger
-        for h in list(self.logger.handlers):
-            if isinstance(h, logging.FileHandler):
-                h.flush()
-                h.close()
-                self.logger.removeHandler(h)
 
         # Attach clean FileHandler for this specific run
         file_handler = logging.FileHandler(self.log_file_path, encoding="utf-8")

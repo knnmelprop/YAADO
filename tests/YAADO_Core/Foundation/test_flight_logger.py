@@ -349,3 +349,23 @@ def test_a_disabled_logger_claims_no_folder(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.chdir(tmp_path)
     FlightLogger("Rocket", "barrowman_stability", enabled=False)
     assert not (tmp_path / "FlightLogs").exists()
+
+
+def test_overlapping_runs_keep_their_own_execution_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second run of the same solver must not take over the first run's log."""
+    monkeypatch.chdir(tmp_path)
+    with (
+        FlightLogger("Rocket", "barrowman_stability") as first,
+        FlightLogger("Rocket", "barrowman_stability") as second,
+    ):
+        first.info("from the first run")
+        second.info("from the second run")
+
+    first_log = first.log_file_path.read_text(encoding="utf-8")
+    second_log = second.log_file_path.read_text(encoding="utf-8")
+    assert "from the first run" in first_log
+    assert "from the second run" not in first_log
+    assert "from the second run" in second_log
+    assert "from the first run" not in second_log

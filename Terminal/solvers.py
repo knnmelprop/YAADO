@@ -2826,6 +2826,8 @@ def execute_solver(
     except RunCancelledError:
         solver.logger.discard()
         raise
+    finally:
+        solver.logger.close()
     return SolverRun(
         results=results,
         params=exec_params,
