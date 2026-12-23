@@ -133,7 +133,10 @@ from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
 )
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import SU2EulerAnalysis
-from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
+from YAADO_Core.modules.wind_tunnel.methods.xfoil import (
+    neuralfoil_comparison,
+    xfoil_runner,
+)
 from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import XFOILAnalysis
 
 _TRUE_STRINGS = frozenset({"true", "1", "yes"})
@@ -1403,6 +1406,8 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("surface", "-", "Surface"),
             ("airfoil", "-", "Airfoil"),
             ("n_converged", "-", "Converged Angles"),
+            ("neuralfoil_cl_rms", "-", "NeuralFoil RMS CL Difference"),
+            ("neuralfoil_cd_rms", "-", "NeuralFoil RMS CD Difference"),
         ),
         parameters=(
             SolverParam(
@@ -1518,6 +1523,37 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Set for a wind tunnel case. Blank uses chord, Mach and altitude",
                 min_value=XFOILAnalysis.MIN_REYNOLDS,
                 placeholder="flight",
+            ),
+            SolverParam(
+                name="xtr_top",
+                label="Trip Upper x/c",
+                symbol="xtr↑",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition on the upper surface; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="xtr_bottom",
+                label="Trip Lower x/c",
+                symbol="xtr↓",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition on the lower surface; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="compare_neuralfoil",
+                label="Compare NeuralFoil",
+                symbol="NF",
+                unit="bool",
+                param_type=bool,
+                default=False,
+                description="Overlay NeuralFoil on the XFOIL polar (needs the neuralfoil extra)",
             ),
         ),
     ),
@@ -3080,6 +3116,10 @@ def _save_xfoil_artifacts(
     """Save the polar figure and CSV, and optionally the Reynolds number sweep."""
     logger.save_figure(xfoil_runner.plot_polar(results), "polar.png", show=False)
     logger.save_artifact("polar.csv", xfoil_runner.format_polar_csv(results.polar))
+    if results.neuralfoil is not None:
+        logger.save_artifact(
+            "neuralfoil.csv", neuralfoil_comparison.format_csv(results.neuralfoil)
+        )
     if not run_sweep:
         return
     points = xfoil_runner.run_reynolds_sweep(results, cancel_token=cancel_token)

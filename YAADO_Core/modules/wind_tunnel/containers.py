@@ -114,6 +114,31 @@ class ReynoldsSweepPoint:
 
 
 @dataclass(frozen=True)
+class NeuralFoilComparison:
+    """NeuralFoil polar at the angles XFOIL converged, and how far the two differ.
+
+    Attributes:
+        model_size: NeuralFoil network size.
+        alpha: Angles of attack.
+        cl: Lift coefficient, Prandtl-Glauert corrected.
+        cd: Drag coefficient.
+        cm: Quarter-chord pitching moment, Prandtl-Glauert corrected.
+        min_confidence: Smallest NeuralFoil ``analysis_confidence`` over the angles.
+        cl_rms: RMS difference of ``cl`` from XFOIL.
+        cd_rms: RMS difference of ``cd`` from XFOIL.
+    """
+
+    model_size: str
+    alpha: tuple[Degrees, ...]
+    cl: tuple[Dimensionless, ...]
+    cd: tuple[Dimensionless, ...]
+    cm: tuple[Dimensionless, ...]
+    min_confidence: Dimensionless
+    cl_rms: Dimensionless
+    cd_rms: Dimensionless
+
+
+@dataclass(frozen=True)
 class XfoilPolarResults(BaseAnalysisResults):
     """XFOIL polar of the section of one lifting surface at one flight condition.
 
@@ -129,6 +154,11 @@ class XfoilPolarResults(BaseAnalysisResults):
         velocity: Flight speed.
         reynolds: Chord Reynolds number.
         n_crit: e^n transition amplification exponent.
+        xtr_trip_top: Forced transition x/c on the upper surface; 1 is free transition.
+        xtr_trip_bottom: Forced transition x/c on the lower surface; 1 is free.
+        neuralfoil: NeuralFoil comparison, or None if not asked for.
+        neuralfoil_cl_rms: RMS lift difference NeuralFoil to XFOIL, or None.
+        neuralfoil_cd_rms: RMS drag difference NeuralFoil to XFOIL, or None.
         alpha_requested: Angles of attack XFOIL was asked to solve.
         polar: Converged points.
         n_converged: Number of converged angles.
@@ -157,6 +187,11 @@ class XfoilPolarResults(BaseAnalysisResults):
     velocity: MetersPerSecond
     reynolds: Dimensionless
     n_crit: Dimensionless
+    xtr_trip_top: Dimensionless
+    xtr_trip_bottom: Dimensionless
+    neuralfoil: NeuralFoilComparison | None
+    neuralfoil_cl_rms: Dimensionless | None
+    neuralfoil_cd_rms: Dimensionless | None
     alpha_requested: tuple[Degrees, ...]
     polar: SectionPolar
     n_converged: int
