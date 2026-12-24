@@ -56,20 +56,51 @@ def test_su2_mesh_keeps_the_walls_only(mesh: Path) -> None:
     assert surface.mirror_axis == "y"
 
 
-def test_su2_solution_colors_the_nodes(mesh: Path) -> None:
-    solution = mesh.with_name("surface.csv")
-    header = '"PointID","x","y","z","Pressure_Coefficient","Mach"\n'
-    rows = ["3,0,0.5,1,-0.3,2.3", "0,0,0.5,0,0.0,2.0", "1,1,0.5,0,-0.1,2.1", "2,1,0.5,1,-0.2,2.2"]
-    solution.write_text(header + "\n".join(rows), encoding="utf-8")
-    fields = {f.name: f.values for f in read_surface(mesh, solution).fields}
-    assert fields["Pressure_Coefficient"] == [0.0, -0.1, -0.2, -0.3]
-    assert fields["Mach"] == [2.0, 2.1, 2.2, 2.3]
+def write_vtu(path: Path, points: list[list[float]], fields: dict[str, list[float]]) -> None:
+    """Write a surface file in the layout of SU2."""
+    data = b""
 
-    solution.write_text(header + "\n".join(rows).replace("0,0,0.5,0", "0,7,0.5,0"), encoding="utf-8")
+    def array(name: str, width: int, values: list[float] | list[list[float]]) -> str:
+        nonlocal data
+        offset, raw = len(data), np.array(values, "<f4").tobytes()
+        data += len(raw).to_bytes(8, "little") + raw
+        return (
+            f'<DataArray type="Float32" Name="{name}" NumberOfComponents= "{width}" '
+            f'offset="{offset}" format="appended"/>\n'
+        )
+
+    head = (
+        '<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian" '
+        'header_type="UInt64">\n<UnstructuredGrid>\n<Piece>\n'
+        f"<Points>\n{array('', 3, points)}</Points>\n"
+        f"<PointData>\n{''.join(array(name, 1, values) for name, values in fields.items())}</PointData>\n"
+        '</Piece>\n</UnstructuredGrid>\n<AppendedData encoding="raw">\n_'
+    )
+    path.write_bytes(head.encode() + data + b"</AppendedData>\n</VTKFile>\n")
+
+
+def test_su2_solution_colors_the_nodes(mesh: Path) -> None:
+    solution = mesh.with_name("surface.vtu")
+    points = [[0, 0.5, 1], [0, 0.5, 0], [1, 0.5, 0], [1, 0.5, 1]]
+    values = {"Pressure_Coefficient": [-0.3, 0.0, -0.1, -0.2], "Mach": [2.3, 2.0, 2.1, 2.2]}
+    write_vtu(solution, points, {**values, "Density": [1.0] * 4})
+    fields = {f.name: f.values for f in read_surface(mesh, solution).fields}
+    assert list(fields) == ["Pressure_Coefficient", "Mach"]
+    assert fields["Pressure_Coefficient"] == pytest.approx([0.0, -0.1, -0.2, -0.3])
+    assert fields["Mach"] == pytest.approx([2.0, 2.1, 2.2, 2.3])
+
+
+def test_an_unfit_su2_solution_is_refused(mesh: Path) -> None:
+    solution = mesh.with_name("surface.vtu")
+    points = [[0, 0.5, 1], [0, 0.5, 0], [1, 0.5, 0], [1, 0.5, 1]]
+    write_vtu(solution, points[:3], {"Mach": [2.0] * 3})
     with pytest.raises(GuiError, match="another mesh"):
         read_surface(mesh, solution)
-    solution.write_text(header + rows[0], encoding="utf-8")
-    with pytest.raises(GuiError, match="does not cover"):
+    write_vtu(solution, points, {"Density": [1.0] * 4})
+    with pytest.raises(GuiError, match="holds no pressure"):
+        read_surface(mesh, solution)
+    solution.write_text("<VTKFile/>", encoding="utf-8")
+    with pytest.raises(GuiError, match="not a surface file of SU2"):
         read_surface(mesh, solution)
 
 
@@ -103,7 +134,7 @@ def test_a_file_without_a_surface_is_refused(tmp_path: Path) -> None:
 @pytest.mark.skipif(
     su2_problem() is not None or gmsh_problem() is not None, reason="needs SU2_CFD and Gmsh"
 )
-def test_a_real_su2_solution_colors_the_surface(client: TestClient, workspace: Path) -> None:
+def test_a_real_su2_solution_colors_the_surface(client: TestClient) -> None:
     """A coarse 10 deg cone at Mach 2: theory gives Cp = 0.1045 on its surface."""
     nose = 0.1 / math.tan(math.radians(10.0))
     body = {
@@ -123,10 +154,14 @@ def test_a_real_su2_solution_colors_the_surface(client: TestClient, workspace: P
     status = wait_for_run(client, timeout=600.0)
     assert status.state == "finished", status.stages
 
-    folder = workspace / "FlightLogs" / status.stages[0].log_id  # type: ignore[operator]
-    mesh, solution = next(folder.rglob("*.su2")), next(folder.rglob("surface_*.csv"))
-    surface = read_surface(mesh, solution)
-    x = np.array(surface.vertices)[::3]
-    cp = np.array(next(f.values for f in surface.fields if f.name == "Pressure_Coefficient"))
+    log_id = status.stages[0].log_id
+    files = client.get("/api/flightlog", params={"id": log_id}).json()["summary"]["files"]
+    mesh, solution = (next(f["path"] for f in files if f["path"].endswith(e)) for e in (".su2", ".vtu"))
+    query = {"id": log_id, "path": mesh, "solution": solution}
+    surface = client.get("/api/flightlog/surface", params=query).json()
+    x = np.array(surface["vertices"])[::3]
+    fields = {field["name"]: np.array(field["values"]) for field in surface["fields"]}
+    assert set(fields) == {"Pressure_Coefficient", "Mach", "Pressure", "Temperature"}
+    cp = fields["Pressure_Coefficient"]
     on_cone = (x > 0.3 * nose) & (x < 0.8 * nose)
     assert cp[on_cone].mean() == pytest.approx(0.1045, rel=0.1)

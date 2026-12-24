@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import csv
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from xml.etree import ElementTree
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from Terminal.gui.errors import GuiError
 from Terminal.gui.models import SurfaceField, SurfaceMesh
@@ -18,15 +19,15 @@ Axis = Literal["x", "y", "z"]
 
 #: SU2 element type of a triangle (VTK numbering).
 _TRIANGLE = 5
-#: Largest distance between a mesh node and its row in an SU2 surface file [m].
+#: Largest distance between a mesh node and its point in an SU2 surface file [m].
 _POSITION_TOLERANCE = 1e-4
 _AXES: tuple[Axis, ...] = ("x", "y", "z")
-#: Columns of an SU2 surface file worth coloring by, and their names in the view.
+#: Values of an SU2 surface file worth coloring by, and their names in the view.
 _SU2_FIELDS = {
     "Pressure_Coefficient": "Pressure coefficient",
     "Mach": "Mach",
-    "Pressure": "Pressure",
-    "Temperature": "Temperature",
+    "Pressure": "Pressure, Pa",
+    "Temperature": "Temperature, K",
 }
 
 
@@ -35,7 +36,8 @@ def read_surface(path: Path, solution: Path | None = None) -> SurfaceMesh:
 
     Args:
         path: ``.su2`` volume mesh or ``.stl`` surface.
-        solution: SU2 surface solution (CSV) computed on the ``.su2`` mesh, to color it.
+        solution: SU2 surface solution (``.vtu``) computed on the ``.su2`` mesh, to color it.
+            The CSV beside it holds no pressure: SU2 8.2 and later shorten it.
 
     Returns:
         The surface without the farfield and the symmetry plane.
@@ -47,8 +49,8 @@ def read_surface(path: Path, solution: Path | None = None) -> SurfaceMesh:
         if path.suffix.lower() == ".stl":
             return _read_stl(path)
         mesh = _read_su2(path, path.stat().st_mtime_ns)
-        return mesh if solution is None else _with_solution(mesh, path, solution)
-    except (OSError, ValueError, IndexError, KeyError) as exc:
+        return mesh if solution is None else _with_solution(mesh, solution)
+    except (OSError, ValueError, IndexError, KeyError, ElementTree.ParseError) as exc:
         raise GuiError(f"{path.name} is not a readable surface: {exc}") from exc
 
 
@@ -103,30 +105,45 @@ def _rows(lines: Iterator[str], count: int) -> np.ndarray:
     return np.array(text.split(), dtype=float).reshape(count, len(first))
 
 
-def _with_solution(mesh: SurfaceMesh, path: Path, solution: Path) -> SurfaceMesh:
-    """Attach SU2's surface values, matched by node number and checked by position."""
-    nodes, markers = _parse_su2(path)
-    walls = [tris for name, tris in markers.items() if name not in (FARFIELD, SYMMETRY)]
-    used = np.unique(np.concatenate(walls))
-    with open(solution, newline="", encoding="utf-8") as handle:
-        reader = csv.reader(handle, skipinitialspace=True)
-        header = [cell.strip().strip('"') for cell in next(reader)]
-        table = np.array([[float(cell) for cell in row] for row in reader if row])
-    column = {name: index for index, name in enumerate(header)}
-    rows = np.full(len(nodes), -1)
-    rows[table[:, column["PointID"]].astype(np.int64)] = np.arange(len(table))
-    picked = rows[used]
-    if (picked < 0).any():
-        raise ValueError("the solution does not cover the vehicle surface")
-    positions = table[picked][:, [column["x"], column["y"], column["z"]]]
-    if np.abs(positions - nodes[used]).max() > _POSITION_TOLERANCE:
-        raise ValueError("the solution was computed on another mesh")
+def _with_solution(mesh: SurfaceMesh, solution: Path) -> SurfaceMesh:
+    """Attach SU2's surface values, matched by position."""
+    points, values = _read_vtu(solution)
+    nodes = np.array(mesh.vertices).reshape(-1, 3)
+    distance, nearest = cKDTree(points).query(nodes)
+    if distance.max() > _POSITION_TOLERANCE:
+        raise ValueError(f"{solution.name} was computed on another mesh")
     fields = [
-        SurfaceField(name=name, label=label, values=table[picked, column[name]].tolist())
+        SurfaceField(name=name, label=label, values=values[name][nearest].tolist())
         for name, label in _SU2_FIELDS.items()
-        if name in column
+        if name in values
     ]
+    if not fields:
+        raise ValueError(f"{solution.name} holds no pressure, Mach number or temperature")
     return mesh.model_copy(update={"fields": fields})
+
+
+def _read_vtu(path: Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Points (n, 3) and the scalar point values of a VTU file as SU2 writes it.
+
+    SU2 puts the numbers behind the XML part, each array after its size in bytes.
+    """
+    head, mark, data = path.read_bytes().partition(b'<AppendedData encoding="raw">\n_')
+    if not mark or b'byte_order="LittleEndian" header_type="UInt64"' not in head:
+        raise ValueError(f"{path.name} is not a surface file of SU2")
+    root = ElementTree.fromstring(head + b"</VTKFile>")
+
+    def numbers(array: ElementTree.Element) -> np.ndarray:
+        offset = int(array.attrib["offset"])
+        size = int.from_bytes(data[offset : offset + 8], "little")
+        return np.frombuffer(data[offset + 8 : offset + 8 + size], "<f4").astype(float)
+
+    points = [numbers(array).reshape(-1, 3) for array in root.iterfind(".//Points/DataArray")]
+    values = {
+        array.attrib["Name"]: numbers(array)
+        for array in root.iterfind(".//PointData/DataArray")
+        if array.attrib["NumberOfComponents"] == "1" and array.attrib["type"] == "Float32"
+    }
+    return points[0], values
 
 
 # --------------------------------------------------------------------------------- STL

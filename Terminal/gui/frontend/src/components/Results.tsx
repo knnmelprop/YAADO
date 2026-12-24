@@ -176,8 +176,8 @@ function Figures({ logId, images }: { logId: string; images: LogFile[] }) {
   );
 }
 
-/** SU2 writes the surface of case `x` to `surface_x.csv`. */
-const SOLUTION = /(?:^|\/)surface_(.+)\.csv$/;
+/** SU2 writes the surface of case `x` to `surface_x.vtu`. */
+export const SOLUTION = /(?:^|\/)surface_(.+)\.vtu$/;
 
 /** `su2_mach2p00_aoam4p00` is Mach 2 at -4 degrees. */
 export function caseName(stem: string): string {
