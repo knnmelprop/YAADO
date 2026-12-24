@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,9 @@ def test_bare_logged_run_matches_flight_deck_artifacts(
         [*BARE_RUN, "--set", "unknown=1"],
         [*BARE_RUN, "--set", "launch_angle_deg"],
         ["--vehicle", str(HARPOON_PATH), "--solver", "point_mass_3dof_boost"],
+        [*BARE_RUN, "--port", "9000"],
+        ["tui", "--no-browser"],
+        ["tui", "-b", "--list-solvers"],
     ],
 )
 def test_bare_usage_errors_exit_2(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
@@ -103,12 +107,41 @@ def test_bare_runtime_errors_exit_1(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "booster propulsion" in capsys.readouterr().err
 
 
-def test_no_arguments_launches_cockpit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify plain ``yaado`` still starts the Textual app."""
+def test_tui_launches_cockpit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify ``yaado tui`` starts the Textual app."""
     launched: list[YaadoApp] = []
     monkeypatch.setattr(YaadoApp, "run", lambda self: launched.append(self))
-    assert _exit_code([]) is None
+    assert _exit_code(["tui"]) is None
     assert len(launched) == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "port", "open_browser"),
+    [([], None, True), (["--port", "9000", "--no-browser"], 9000, False)],
+)
+def test_no_interface_opens_the_browser_gui(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], port: int | None, open_browser: bool
+) -> None:
+    """Verify plain ``yaado`` serves the GUI and passes its options on."""
+    calls: list[tuple[int | None, bool]] = []
+
+    def serve(port: int | None, open_browser: bool) -> int:
+        calls.append((port, open_browser))
+        return 0
+
+    monkeypatch.setattr("Terminal.gui.server.serve", serve)
+    assert _exit_code(argv) == 0
+    assert calls == [(port, open_browser)]
+
+
+def test_a_taken_port_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify a port in use is reported instead of silently picking another one."""
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        assert _exit_code(["--port", str(port), "--no-browser"]) == 1
+    assert f"Port {port} is not free" in capsys.readouterr().err
 
 
 ALVRJ_PATH = Path("Hangar/examples/ALVRJ/ALVRJ.toml").resolve()

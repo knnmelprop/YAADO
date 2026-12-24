@@ -33,6 +33,9 @@ YAADO = "Terminal.cli:main"
 where = ["."]
 include = ["YAADO_Core*", "Terminal*"]
 
+[tool.setuptools.package-data]
+"Terminal.gui" = ["static/**/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

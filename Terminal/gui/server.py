@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import secrets
 import socket
+import sys
 import webbrowser
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -383,11 +385,21 @@ def serve(port: int | None = None, open_browser: bool = True) -> int:
     settings = GuiSettings(workspace=workspace, port=listener.getsockname()[1])
     print(f"YAADO is running at {settings.url}\nPress Ctrl+C to stop.", flush=True)
     server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level="warning"))
-    if open_browser:
+    if open_browser and _has_display():
         # The socket already listens, so the browser waits until the server answers.
         webbrowser.open(settings.url)
-    server.run(sockets=[listener])
+    # uvicorn shuts down in order on Ctrl+C, then raises the interrupt again.
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=[listener])
+    print("YAADO stopped.")
     return 0
+
+
+def _has_display() -> bool:
+    """Whether a browser window can open; without one, a text browser would start here."""
+    return not sys.platform.startswith("linux") or any(
+        os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY")
+    )
 
 
 def _workspace() -> Path:
