@@ -16,6 +16,7 @@ from YAADO_Core.ComponentStore import (
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
     RAMJET_COMPONENTS,
+    Wings,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -127,6 +128,12 @@ from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
 )
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import SU2EulerAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.twist_optimization.analysis import (
+    TwistOptimization,
+    TwistResults,
+    format_points_csv,
+    plot_twist,
+)
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import XFOILAnalysis
 
@@ -1421,6 +1428,64 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Set for a wind tunnel case. Blank uses chord, Mach and altitude",
                 min_value=XFOILAnalysis.MIN_REYNOLDS,
                 placeholder="flight",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="wing_twist",
+        name="Multi-Point Wing Twist",
+        discipline="AERODYNAMICS",
+        fidelity=TwistOptimization.fidelity,
+        solver_cls=TwistOptimization,
+        description=(
+            "One twist distribution with the least induced drag over several lift "
+            "coefficients, weighted by how much of the mission each one is. Wing alone, "
+            "AVL vortex lattice; compares with the untwisted wing and with each point's own "
+            "best twist."
+        ),
+        required_components_desc="A wing (Wings).",
+        headline_outputs=(
+            ("verdict", "-", "Verdict"),
+            ("twist_third", "deg", "Twist at 1/3 Semispan"),
+            ("twist_two_thirds", "deg", "Twist at 2/3 Semispan"),
+            ("twist_tip", "deg", "Twist at Tip"),
+            ("span_efficiency_untwisted", "-", "Span Efficiency, Untwisted"),
+            ("span_efficiency", "-", "Span Efficiency, Twisted"),
+            ("drag_saving", "-", "Induced Drag Saved [%]"),
+            ("compromise_cost", "-", "Cost of One Twist for All [%]"),
+        ),
+        parameters=(
+            SolverParam(
+                name="cl_points",
+                label="Lift Coefficients",
+                symbol="CL_i",
+                unit="-",
+                param_type=tuple,
+                default=TwistOptimization.DEFAULT_CL,
+                description="Comma-separated, one per flight condition of the mission",
+                min_value=0.01,
+                max_value=1.5,
+            ),
+            SolverParam(
+                name="weights",
+                label="Weights",
+                symbol="w_i",
+                unit="-",
+                param_type=tuple,
+                default=TwistOptimization.DEFAULT_WEIGHTS,
+                description="Share of each point, e.g. of the flight time; same count as CL",
+                min_value=0.001,
+            ),
+            SolverParam(
+                name="mach",
+                label="Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=TwistOptimization.DEFAULT_MACH,
+                description="Prandtl-Glauert correction",
+                min_value=0.0,
+                max_value=0.59,
             ),
         ),
     ),
@@ -2748,6 +2813,15 @@ def check_solver_compatibility(
         fin_names = ", ".join(f.name for f in geometry.fin_sets)
         return True, f"Ready ({fin_names}, CG {geometry.cg_from_nose:.2f} m)"
 
+    if descriptor.solver_id == "wing_twist":
+        wings = vehicle.get_components_by_type((Wings,))
+        if not wings:
+            return False, "Missing wing (Wings)"
+        problem = avl_runner.avl_problem()
+        if problem is not None:
+            return False, problem
+        return True, f"Ready ({next(iter(wings))})"
+
     if descriptor.solver_id == "bates_grain":
         return True, "Ready; the grain comes from the options below, not from the vehicle"
 
@@ -2850,6 +2924,9 @@ def _save_run_artifacts(
     elif isinstance(results, ParachuteDescentResults):
         if results.samples is not None:
             logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
+    elif isinstance(results, TwistResults):
+        logger.save_figure(plot_twist(results), "twist.png", show=False)
+        logger.save_artifact("points.csv", format_points_csv(results))
     elif isinstance(results, BatesGrainResults):
         if results.profile is not None:
             logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
@@ -2896,6 +2973,8 @@ def _save_run_artifacts(
 
 def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
     """List the conditions that limit how far the user can trust a run."""
+    if isinstance(results, TwistResults):
+        return results.assumptions
     if isinstance(results, HeiserPrattResults) and results.assumed_losses:
         return (f"Placeholder values used for: {', '.join(results.assumed_losses)}",)
     if isinstance(results, RamjetCycleResults) and results.assumed:
