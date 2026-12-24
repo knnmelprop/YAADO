@@ -141,13 +141,24 @@ def _discretise_line(corners: FloatArray, panels: int) -> tuple[FloatArray, Floa
     # Cosine spacing over the whole developed length of the y-z trace: with s the arc
     # fraction, s = (1 - cos(angle)) / 2. Panel edges are equally spaced in angle and the
     # collocation points sit at the mid-angles, which gives the exact elliptic optimum.
-    # Corners fall on panel edges; only the free ends of the line are clustered.
-    arc = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(corners[:, 1:], axis=0).T))])
-    corner_angles = np.arccos(1.0 - 2.0 * arc / arc[-1])
+    # Bends of the trace fall on panel edges; only the free ends of the line are clustered.
+    # Nodes on a straight stretch are not bends: forcing an edge there could leave one tiny
+    # panel between long ones.
+    steps = np.diff(corners[:, 1:], axis=0)
+    arc = np.concatenate([[0.0], np.cumsum(np.hypot(*steps.T))])
+    directions = steps / np.diff(arc)[:, None]
+    bends = np.flatnonzero(np.linalg.norm(np.diff(directions, axis=0), axis=1) > 1e-9) + 1
+    ends = [0, *bends.tolist(), len(arc) - 1]
+    corner_angles = np.arccos(1.0 - 2.0 * arc[ends] / arc[-1])
     edge_angles = [corner_angles[:1]]
     mid_angles = []
     for start, end in pairwise(corner_angles):
-        count = max(1, round(panels * (end - start) / np.pi))
+        count = round(panels * (end - start) / np.pi)
+        if count < 2:
+            raise ValueError(
+                "A segment between two bends is too short for the panel size around it: "
+                "raise panels_per_line, or lengthen or remove the segment."
+            )
         angles = np.linspace(start, end, count + 1)
         edge_angles.append(angles[1:])
         mid_angles.append(0.5 * (angles[1:] + angles[:-1]))
@@ -158,6 +169,24 @@ def _discretise_line(corners: FloatArray, panels: int) -> tuple[FloatArray, Floa
         for a in (np.concatenate(edge_angles), np.concatenate(mid_angles))
     )
     return edges, mids
+
+
+def _check_separation(edges: Sequence[FloatArray], mids: Sequence[FloatArray]) -> None:
+    # The point-vortex wash is only accurate farther than about one panel length from
+    # another sheet; closer than that the drag can come out wrong, even negative.
+    for i, edge in enumerate(edges):
+        length = np.linalg.norm(np.diff(edge[:, 1:], axis=0), axis=1)
+        at_edge = np.maximum(np.append(length, 0.0), np.insert(length, 0, 0.0))
+        for j, mid in enumerate(mids):
+            if i == j:
+                continue
+            own = np.linalg.norm(np.diff(edges[j][:, 1:], axis=0), axis=1)
+            distance = np.linalg.norm(mid[:, None, 1:] - edge[None, :, 1:], axis=2)
+            if np.any(distance < np.maximum(own[:, None], at_edge[None, :])):
+                raise ValueError(
+                    "Two lifting lines are closer in the y-z plane than one panel length: "
+                    "raise panels_per_line, move them apart or join them into one line."
+                )
 
 
 def _discretise(lines: Sequence[LiftingLine], panels_per_line: int) -> _Panels:
@@ -171,6 +200,7 @@ def _discretise(lines: Sequence[LiftingLine], panels_per_line: int) -> _Panels:
         edges.append(line_edges)
         collocation.append(line_mids)
         steps.append(np.diff(line_edges, axis=0))
+    _check_separation(edges, collocation)
 
     mids = np.vstack(collocation)
     deltas = np.vstack(steps)
@@ -231,7 +261,8 @@ def minimum_induced_drag(
 
     Raises:
         ValueError: If an input is out of range or the constraints cannot be met
-            independently (e.g. a trim moment on an unswept single wing).
+            independently (e.g. a trim moment on an unswept single wing), a segment is
+            too short for the panels, or two lines are closer than one panel length.
     """
     if not lines:
         raise ValueError("At least one lifting line is needed.")

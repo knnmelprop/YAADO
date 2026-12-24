@@ -140,3 +140,47 @@ def test_solver_runs_on_a_vehicle_wing(tmp_path: Path, monkeypatch: pytest.Monke
     assert isinstance(run.results, TrefftzInducedDragResults)
     assert run.results.span_efficiency_factor < 1.0
     assert run.results.solution.lift == pytest.approx(run.results.lift)
+
+
+@pytest.mark.parametrize("width", [0.002, 0.02, 0.1])
+def test_collinear_extra_nodes_change_nothing(width: float) -> None:
+    ys = (-5.0, -width / 2.0, width / 2.0, 5.0)
+    line = LiftingLine(tuple((0.0, y, 0.0) for y in ys))
+    assert solve(line).span_efficiency_factor == pytest.approx(1.0, abs=1e-9)
+
+
+def test_short_step_between_bends() -> None:
+    nodes = ((-5.0, 0.0), (-0.5, 0.0), (-0.5, 0.05), (0.5, 0.05), (0.5, 0.0), (5.0, 0.0))
+    line = LiftingLine(tuple((0.0, y, z) for y, z in nodes))
+    with pytest.raises(ValueError, match="too short"):
+        solve(line)
+    assert solve(line, panels_per_line=640).span_efficiency_factor == pytest.approx(1.0, abs=2e-3)
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.001, 0.01, 0.02, 0.05])
+def test_wing_and_tail_too_close_are_rejected(gap: float) -> None:
+    tail = LiftingLine(((5.0, -1.5, gap), (5.0, 1.5, gap)))
+    with pytest.raises(ValueError, match="closer"):
+        solve(wing_line(SPAN), tail)
+
+
+@pytest.mark.parametrize("gap", [0.1, 0.2])
+def test_wing_and_tail_one_panel_apart(gap: float) -> None:
+    tail = LiftingLine(((5.0, -1.5, gap), (5.0, 1.5, gap)))
+    assert solve(wing_line(SPAN), tail).span_efficiency_factor == pytest.approx(1.0, abs=0.01)
+
+
+@pytest.mark.parametrize(("winglet", "ratio"), [(0.0, 1.5), (1.0, 1.5)])
+def test_solver_bending_limit_never_raises_the_load(winglet: float, ratio: float) -> None:
+    vehicle = BaseVehicleConfig.from_toml(ALVRJ)
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == "trefftz_induced_drag")
+
+    def factor(**params: float) -> float:
+        run = execute_solver(
+            descriptor, vehicle, {"winglet_height": winglet * 0.05, **params}, enable_logging=False
+        )
+        assert isinstance(run.results, TrefftzInducedDragResults)
+        return run.results.span_efficiency_factor
+
+    assert factor(root_bending_ratio=ratio) == pytest.approx(factor())
+    assert factor(root_bending_ratio=0.8) > factor()

@@ -112,13 +112,17 @@ class TrefftzInducedDragAnalysis(BaseAnalysis[TrefftzInducedDragResults]):
             winglet_height=self._winglet_height,
             dihedral_deg=self._wing.dihedral,
         )
-        bending = None
+        solution = minimum_induced_drag([line], self._lift, self._airspeed, density)
+        limited = False
         if self._bending_ratio is not None:
             # Fraction of the root moment of one half of an elliptically loaded planar wing.
-            bending = self._bending_ratio * self._lift * span / (3.0 * math.pi)
-        solution = minimum_induced_drag(
-            [line], self._lift, self._airspeed, density, root_bending_moment=bending
-        )
+            # A limit: it only acts when the unconstrained optimum exceeds it.
+            limit = self._bending_ratio * self._lift * span / (3.0 * math.pi)
+            if solution.root_bending_moment_right > limit:
+                limited = True
+                solution = minimum_induced_drag(
+                    [line], self._lift, self._airspeed, density, root_bending_moment=limit
+                )
         area = span**2 / self._wing.aspect_ratio
         q_area = 0.5 * density * self._airspeed**2 * area
         cl = self._lift / q_area
@@ -126,6 +130,10 @@ class TrefftzInducedDragAnalysis(BaseAnalysis[TrefftzInducedDragResults]):
         assumptions = [
             f"Only '{self._wing_name}' carries lift: no tail, body or trim; no profile drag.",
         ]
+        if self._bending_ratio is not None and not limited:
+            assumptions.append(
+                "The root bending limit is not reached, so it does not change the load."
+            )
         if abs(cl) > self.CL_WARNING:
             assumptions.append(
                 f"CL = {cl:.2f} is beyond what an unflapped wing reaches before stall: "

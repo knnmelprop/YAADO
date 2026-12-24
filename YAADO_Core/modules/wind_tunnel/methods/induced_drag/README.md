@@ -53,6 +53,8 @@ Example: a 2.5 m, 8 kg UAV at 22 m/s with 0.25 m winglets.
 ## Limits
 
 * A pitching-moment constraint needs sweep or a second surface: on a single unswept wing the moment follows from the lift.
+* Two lifting lines must stay at least about one panel length apart in the y-z plane, and a segment between two bends must hold at least two panels; otherwise the function raises `ValueError`.
+* In `minimum_induced_drag` the root bending moment is prescribed exactly; in the solver it is an upper limit.
 * The solver sizes the load, not the twist or chord that produce it. It has no profile drag and no stall limit.
 * The Flight Deck entry treats one wing; use the function for several surfaces or a trim moment.
 
