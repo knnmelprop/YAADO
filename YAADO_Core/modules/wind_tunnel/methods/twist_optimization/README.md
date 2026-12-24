@@ -13,7 +13,7 @@ In the Flight Deck pick **Multi-Point Wing Twist** under AERODYNAMICS, or:
 
 ```bash
 yaado -b --vehicle <wing>.toml --solver wing_twist \
-  --set cl_points=0.3,0.5,0.8 --set weights=0.25,0.5,0.25
+  --set cl_points=0.3,0.5,0.8 --set weights=0.25,0.5,0.25 --set static_margin=0.05
 ```
 
 The run saves `twist.png` (twist along the span, drag at every point) and `points.csv`.
@@ -34,12 +34,25 @@ lift coefficient; the reported drag is AVL's, not the fit's.
 The split into analysis, sensitivities and weighted multi-point optimisation follows the method
 of K. Kubryński; this is its smallest form, not his code.
 
+## Trim
+
+With a static margin, the neutral point is taken from the lattice, the CG is put that fraction
+of the mean chord `S/b` ahead of it, and the moment about the CG is zero at one point: the one
+with the heaviest weight, or `trim_cl`. One fixed twist cannot trim a statically stable wing at
+two lift coefficients, so the run reports the moment left at the others for an elevator or
+elevons to take.
+
 ## Checks
 
-* A swept wing gains from washout, and a single point has no compromise cost (tests).
-* The result is not compared with published twist distributions.
+* Unswept rectangular wing, aspect ratio 20: the twist at 1/3 and 2/3 span is within
+  0.15 deg of lifting-line theory for an elliptic load,
+  `theta(eta) - theta(0) = 2 CL / pi^2 (sqrt(1 - eta^2) - 1)`. At the tip the three linear
+  segments stop short of the theory (about -4.0 deg against -5.8 deg at `CL = 0.5`).
+* Its optimum twist doubles when `CL` doubles.
+* A swept wing gains from washout, a single point has no compromise cost, and the trimmed
+  point has no pitching moment.
 
 ## Not modelled
 
-Body, camber, thickness, profile drag, stall and pitch trim. Without a trim constraint a swept
-tailless wing's optimum may not be one it can fly without a control surface.
+Body, camber, thickness, profile drag and stall. Camber changes the pitching moment, so the
+twist that trims a cambered wing differs from the one reported.

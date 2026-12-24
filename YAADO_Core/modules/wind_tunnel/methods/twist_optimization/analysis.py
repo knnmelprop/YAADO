@@ -26,7 +26,7 @@ from YAADO_Core.Foundation.analysis_base import (
     FidelityLevel,
 )
 from YAADO_Core.Foundation.processes import run_in_child
-from YAADO_Core.Foundation.units import Degrees, Dimensionless
+from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_model import (
     AvlModel,
@@ -41,6 +41,9 @@ STATIONS = (1.0 / 3.0, 2.0 / 3.0, 1.0)
 
 #: Twist and angle of attack of the samples the quadratic is fitted to [deg].
 SAMPLE_DEG = 2.0
+
+#: Twist beyond this to trim means the wing alone is a poor way to do it [deg].
+LARGE_TWIST_DEG = 10.0
 
 #: Savings below this are within the accuracy of the lattice and the fit [%].
 MIN_SAVING_PERCENT = 0.1
@@ -60,8 +63,8 @@ class TwistJob:
     trim_to_cl: bool
 
 
-def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, float, float], ...], ...]:
-    """(alpha, CL, Trefftz-plane CDi) of every target of every deck.
+def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, ...], ...], ...]:
+    """(alpha, CL, Trefftz-plane CDi, Cm) of every target of every deck.
 
     Runs in the child process.
     """
@@ -79,7 +82,9 @@ def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, float, float], ..
             solver.execute_run()
             totals = solver.get_total_forces()
             alpha = float(solver.get_parameter("alpha")) if job.trim_to_cl else target
-            points.append((alpha, float(totals["CL"]), float(totals["CDff"])))
+            points.append(
+                (alpha, float(totals["CL"]), float(totals["CDff"]), float(totals["Cm"]))
+            )
         out.append(tuple(points))
     return tuple(out)
 
@@ -97,6 +102,8 @@ class DesignPoint:
         cdi: Induced drag coefficient with the shared optimum twist.
         cdi_own_optimum: With a twist optimised for this point alone.
         cdi_elliptic: CL^2 / (pi AR).
+        cm: Pitching moment about the CG with the shared twist, nose up positive. None when
+            no static margin is asked for.
     """
 
     cl: Dimensionless
@@ -107,6 +114,7 @@ class DesignPoint:
     cdi: Dimensionless
     cdi_own_optimum: Dimensionless
     cdi_elliptic: Dimensionless
+    cm: Dimensionless | None
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,10 @@ class TwistResults(BaseAnalysisResults):
         span_efficiency_untwisted: The same for the untwisted wing.
         drag_saving: Weighted induced drag saved against the untwisted wing [%].
         compromise_cost: Weighted induced drag above the single-point optima [%].
+        static_margin: Static margin of the trim, over the mean chord; None without trim.
+        cg_from_apex: CG that gives it, aft of the root leading edge; None without trim.
+        trim_cl: Lift coefficient the wing is trimmed at; None without trim.
+        trim_cost: Weighted induced drag added by trimming there [%]; None without trim.
         points: Every design point.
         assumptions: What the numbers leave out.
     """
@@ -134,6 +146,10 @@ class TwistResults(BaseAnalysisResults):
     span_efficiency_untwisted: Dimensionless
     drag_saving: Dimensionless
     compromise_cost: Dimensionless
+    static_margin: Dimensionless | None
+    cg_from_apex: Meters | None
+    trim_cl: Dimensionless | None
+    trim_cost: Dimensionless | None
     points: tuple[DesignPoint, ...]
     assumptions: tuple[str, ...]
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("verdict", "span_efficiency")
@@ -201,6 +217,7 @@ def optimum_twist(
     cl_slopes: np.ndarray,
     cl: np.ndarray,
     weights: np.ndarray,
+    trim: tuple[int, float, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Shared twist and per-point angle of attack of least weighted induced drag.
 
@@ -211,6 +228,8 @@ def optimum_twist(
         cl_slopes: dCL / d(alpha, twist...).
         cl: Target lift coefficients.
         weights: Weight of each point.
+        trim: (point, Cm at zero, dCm / d(alpha, twist...)) about the CG; the moment is
+            then zero at that point.
 
     Returns:
         (twist, alphas).
@@ -219,7 +238,9 @@ def optimum_twist(
     size = n_twist + n_points
     big_h = np.zeros((size, size))
     big_g = np.zeros(size)
-    constraints = np.zeros((n_points, size))
+    n_rows = n_points + (trim is not None)
+    constraints = np.zeros((n_rows, size))
+    targets = np.zeros(n_rows)
     for i in range(n_points):
         # Picks (alpha_i, twist) out of (twist, alpha_1, ..., alpha_n).
         select = np.zeros((n_twist + 1, size))
@@ -228,8 +249,12 @@ def optimum_twist(
         big_h += weights[i] * select.T @ hessian @ select
         big_g += weights[i] * select.T @ gradient
         constraints[i] = cl_slopes @ select
-    kkt = np.block([[big_h, constraints.T], [constraints, np.zeros((n_points, n_points))]])
-    solution = np.linalg.solve(kkt, np.concatenate([-big_g, cl - cl_zero]))
+        targets[i] = cl[i] - cl_zero
+        if trim is not None and i == trim[0]:
+            constraints[n_points] = trim[2] @ select
+            targets[n_points] = -trim[1]
+    kkt = np.block([[big_h, constraints.T], [constraints, np.zeros((n_rows, n_rows))]])
+    solution = np.linalg.solve(kkt, np.concatenate([-big_g, targets]))
     return solution[:n_twist], solution[n_twist:size]
 
 
@@ -251,6 +276,8 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         cl_points: tuple[float, ...] = DEFAULT_CL,
         weights: tuple[float, ...] = DEFAULT_WEIGHTS,
         mach: float = DEFAULT_MACH,
+        static_margin: float | None = None,
+        trim_cl: float | None = None,
         **kwargs: Any,
     ) -> None:
         if kwargs:
@@ -273,6 +300,18 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         self._cl = np.array(cl_points, dtype=float)
         self._weights = np.array(weights, dtype=float) / sum(weights)
         self._mach = mach
+        self._static_margin = static_margin
+        self._trim_point: int | None = None
+        if static_margin is not None:
+            if trim_cl is None:
+                self._trim_point = int(np.argmax(self._weights))
+            else:
+                matches = np.flatnonzero(np.isclose(self._cl, trim_cl))
+                if not len(matches):
+                    raise ValueError("trim_cl must be one of the lift coefficients.")
+                self._trim_point = int(matches[0])
+        elif trim_cl is not None:
+            raise ValueError("Give the static margin to trim with.")
 
     def _run(
         self,
@@ -281,7 +320,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         *,
         trim_to_cl: bool = False,
     ) -> list[np.ndarray]:
-        """Write one deck per (twist, targets) case and return (alpha, CL, CDi) rows."""
+        """Write one deck per (twist, targets) case and return (alpha, CL, CDi, Cm) rows."""
         runs = []
         for number, (twist, targets) in enumerate(cases):
             model = wing_model(
@@ -322,22 +361,49 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
 
         x = np.array([(alpha, *twist) for twist in twists for alpha in alphas])
         rows = np.concatenate(sampled)
-        linear = np.linalg.lstsq(np.column_stack([np.ones(len(x)), x]), rows[:, 1], rcond=None)[0]
+        design = np.column_stack([np.ones(len(x)), x])
+        linear = np.linalg.lstsq(design, rows[:, 1], rcond=None)[0]
         _, gradient, hessian = fit_quadratic(x, rows[:, 2])
 
-        def solve(cl: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            return optimum_twist(gradient, hessian, linear[0], linear[1:], cl, weights)
+        area = self._wing.span**2 / self._wing.aspect_ratio
+        chord = area / self._wing.span
+        x_ref = wing_model(
+            self._wing, (0.0,) * n, mach=self._mach, n_chord=1, n_span=4
+        ).moment_origin_x
+        trim = None
+        x_cg = None
+        if self._static_margin is not None and self._trim_point is not None:
+            moment = np.linalg.lstsq(design, rows[:, 3], rcond=None)[0]
+            # Neutral point from the angle of attack, then the CG ahead of it by the margin.
+            neutral = x_ref - chord * moment[1] / linear[1]
+            x_cg = float(neutral - self._static_margin * chord)
+            moment = moment + linear * (x_cg - x_ref) / chord
+            trim = (self._trim_point, float(moment[0]), moment[1:])
 
-        twist, _ = solve(self._cl, self._weights)
+        def solve(
+            cl: np.ndarray, weights: np.ndarray, with_trim: tuple[int, float, np.ndarray] | None
+        ) -> np.ndarray:
+            return optimum_twist(
+                gradient, hessian, linear[0], linear[1:], cl, weights, with_trim
+            )[0]
+
+        twist = solve(self._cl, self._weights, trim)
+        free = solve(self._cl, self._weights, None)
         targets = tuple(float(cl) for cl in self._cl)
         cases = [
             (tuple(twist), targets),
             ((0.0,) * n, targets),
-            *((tuple(solve(np.array([cl]), np.ones(1))[0]), (float(cl),)) for cl in self._cl),
+            (tuple(free), targets),
+            *((tuple(solve(np.array([cl]), np.ones(1), None)), (float(cl),)) for cl in self._cl),
         ]
         checked = self._run(folder / "optimum", cases, trim_to_cl=True)
+        if trim is not None and x_cg is not None:
+            # The moment fit is slightly off at large angles: correct it once with AVL's value.
+            point, moment_zero, slopes = trim
+            residual = checked[0][point, 3] + checked[0][point, 1] * (x_cg - x_ref) / chord
+            twist = solve(self._cl, self._weights, (point, moment_zero + residual, slopes))
+            checked[0] = self._run(folder / "trimmed", [(tuple(twist), targets)], trim_to_cl=True)[0]
 
-        area = self._wing.span**2 / self._wing.aspect_ratio
         aspect_ratio = self._wing.span**2 / area
         points = tuple(
             DesignPoint(
@@ -347,8 +413,11 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
                 cl_achieved=float(checked[0][i, 1]),
                 cdi_untwisted=float(checked[1][i, 2]),
                 cdi=float(checked[0][i, 2]),
-                cdi_own_optimum=float(checked[2 + i][0, 2]),
+                cdi_own_optimum=float(checked[3 + i][0, 2]),
                 cdi_elliptic=float(cl**2 / (math.pi * aspect_ratio)),
+                cm=None
+                if x_cg is None
+                else float(checked[0][i, 3] + checked[0][i, 1] * (x_cg - x_ref) / chord),
             )
             for i, (cl, weight) in enumerate(zip(self._cl, self._weights, strict=True))
         )
@@ -358,30 +427,64 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
 
         shared, flat = weighted("cdi"), weighted("cdi_untwisted")
         saving = 100.0 * (1.0 - shared / flat)
+        untrimmed = float(np.dot(self._weights, checked[2][:, 2]))
+        trim_cl = None if self._trim_point is None else float(self._cl[self._trim_point])
+        cost = None if x_cg is None else 100.0 * (shared / untrimmed - 1.0)
+        if x_cg is not None:
+            verdict = (
+                f"Trimmed at CL {trim_cl:g} with tip twist {twist[-1]:+.1f} deg; "
+                f"trim adds {cost:.1f} % induced drag"
+            )
+        elif saving >= MIN_SAVING_PERCENT:
+            verdict = (
+                f"Twist saves {saving:.1f} % of the weighted induced drag "
+                f"(tip {twist[-1]:+.1f} deg)"
+            )
+        else:
+            verdict = "Twist does not help this wing: leave it untwisted"
         return TwistResults(
             name=self.name,
             fidelity=self.fidelity,
-            verdict=(
-                f"Twist saves {saving:.1f} % of the weighted induced drag "
-                f"(tip {twist[-1]:+.1f} deg)"
-                if saving >= MIN_SAVING_PERCENT
-                else "Twist does not help this wing: leave it untwisted"
-            ),
+            verdict=verdict,
             twist_third=float(twist[0]),
             twist_two_thirds=float(twist[1]),
             twist_tip=float(twist[2]),
             span_efficiency=weighted("cdi_elliptic") / shared,
             span_efficiency_untwisted=weighted("cdi_elliptic") / flat,
             drag_saving=saving,
-            compromise_cost=100.0 * (shared / weighted("cdi_own_optimum") - 1.0),
+            compromise_cost=100.0 * (untrimmed / weighted("cdi_own_optimum") - 1.0),
+            static_margin=self._static_margin,
+            cg_from_apex=x_cg,
+            trim_cl=trim_cl,
+            trim_cost=cost,
             points=points,
-            assumptions=(
-                (
-                    "Wing alone, flat sections, inviscid: induced drag only, no camber, profile "
-                    "drag, stall or pitch trim."
-                ),
-            ),
+            assumptions=_notes(self._static_margin, trim_cl, twist),
         )
+
+
+def _notes(
+    static_margin: float | None, trim_cl: float | None, twist: np.ndarray
+) -> tuple[str, ...]:
+    """What the run leaves out, and whether the trim is a sensible one."""
+    notes = [
+        (
+            "Wing alone, flat sections, inviscid: induced drag only, no camber, profile drag "
+            "or stall."
+        )
+    ]
+    if static_margin is None:
+        notes.append("No pitch trim: give a static margin to add it.")
+    else:
+        notes.append(
+            f"Trim holds at CL {trim_cl:g} only; the other points need an elevator or elevons "
+            "(see Cm in points.csv). Static margin is over the mean chord S/b."
+        )
+        if np.max(np.abs(twist)) > LARGE_TWIST_DEG:
+            notes.append(
+                f"Trim needs more than {LARGE_TWIST_DEG:g} deg of twist: this wing needs a "
+                "tail, sweep or a reflexed section instead."
+            )
+    return tuple(notes)
 
 
 def plot_twist(results: TwistResults) -> Figure:
@@ -424,7 +527,10 @@ def format_points_csv(results: TwistResults) -> str:
     """CSV of the design points."""
     names = (
         "cl", "weight", "alpha", "cl_achieved", "cdi_untwisted", "cdi", "cdi_own_optimum",
-        "cdi_elliptic",
+        "cdi_elliptic", "cm",
     )  # fmt: skip
-    rows = [",".join(f"{getattr(p, name):.6g}" for name in names) for p in results.points]
+    rows = [
+        ",".join("" if (v := getattr(p, name)) is None else f"{v:.6g}" for name in names)
+        for p in results.points
+    ]
     return "\n".join([",".join(names), *rows]) + "\n"
