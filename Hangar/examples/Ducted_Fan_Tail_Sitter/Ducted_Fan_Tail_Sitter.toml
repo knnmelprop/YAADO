@@ -1,0 +1,26 @@
+# Generic civilian survey drone that takes off and lands standing on its tail.
+# It does not model any real product: every number is a DESIGN CHOICE made for this example. SI units.
+name = "Ducted_Fan_Tail_Sitter"
+description = "Generic ducted-fan tail-sitter survey drone (VTOL example)"
+
+[mass_properties]
+type = "mass"
+cg_from_nose = 0.60
+cg_source = "design choice for this example"
+total_mass = 20.0
+
+[bodies.fuselage]
+type = "axisymmetric_body"
+length = 1.5
+diameter = 0.2
+nose_length = 0.3
+nose_diameter = 0.2
+
+[aero_surfaces.main_wing]
+type = "wing"
+span = 2.0
+root_le_from_nose = 0.6
+aspect_ratio = 9.1  # mean chord 0.22 m
+sweep = 0.0
+taper_ratio = 1.0
+airfoil_root = "NACA2412"
