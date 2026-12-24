@@ -189,3 +189,22 @@ def test_optimised_camber_is_no_worse_than_a_fixed_one() -> None:
 def test_camber_is_only_optimised_with_trim() -> None:
     with pytest.raises((ValueError, RuntimeError), match="static margin|optvl|OptVL"):
         _run(_wing(), optimize_camber=True)
+
+
+def test_profile_drag_adds_to_the_induced_drag_and_stays_optimal():
+    pytest.importorskip("neuralfoil")
+    induced = _run(_wing(sweep=25.0))
+    total = _run(_wing(sweep=25.0), profile_drag=True)
+
+    assert induced.profile_cd is None
+    assert total.profile_cd is not None
+    assert 0.003 < total.profile_cd < 0.03
+    assert total.drag_saving > -0.1
+    for p in total.points:
+        assert p.cdp is not None
+        assert p.cdp > 0.0
+    # The shared twist pays a little induced drag only if profile drag pays it back.
+    best = sum(p.weight * (p.cdi + p.cdp) for p in total.points)
+    pairs = zip(total.points, induced.points, strict=True)
+    other = sum(p.weight * (q.cdi + p.cdp) for p, q in pairs)
+    assert best <= other * 1.01

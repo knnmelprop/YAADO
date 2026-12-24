@@ -54,6 +54,20 @@ own. The untwisted and untrimmed reference cases use the camber of the design, s
 saving and trim cost are those of twist and trim alone. The drag is induced drag only, so check a
 large camber against section polars.
 
+## Profile drag
+
+`--set profile_drag=true` (needs `uv sync --extra neuralfoil`) adds the section drag to the
+objective. NeuralFoil polars of the root airfoil's thickness on the mean line, at three cambers
+and one Reynolds number (mean chord, `altitude`, `mach`), are fitted as
+
+```math
+c_d \approx a_0 + a_1 c_l + a_2 c_l^2 + a_3 k + a_4 k^2 + a_5 c_l k
+```
+
+with `k` the camber above the input one. Summed over the strips of the lattice it is quadratic in
+twist, camber and angle, so the same linear system solves the problem. Strips are read as
+unswept sections, and there is no stall. The fit error is printed with the run.
+
 ## Checks
 
 * Unswept rectangular wing, aspect ratio 20: the twist at 1/3 and 2/3 span is within
@@ -66,4 +80,4 @@ large camber against section polars.
 
 ## Not modelled
 
-Body, thickness, profile drag, stall and camber that varies along the span.
+Body, stall, thickness as a variable, and camber or Reynolds number that varies along the span.
