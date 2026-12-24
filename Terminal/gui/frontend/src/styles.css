@@ -407,6 +407,8 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); }
   .columns > aside > .head:first-child { position: sticky; z-index: 1; top: 0; background: var(--bg); }
   .columns > main:has(> .scroll) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; background: none; }
   .columns > main:has(> .scroll) > .head:first-child { padding-bottom: 10px; }
+  /* Only over the last column, so that it hides no button of the pipeline. */
+  .notice { right: 28px; width: 250px; flex-wrap: wrap; gap: 8px 20px; overflow-wrap: anywhere; }
   .scroll { flex: 1; min-height: 0; }
   .dock { flex: none; padding-bottom: 12px; }
   .dock .head { margin-top: 0; }

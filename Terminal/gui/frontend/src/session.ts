@@ -53,8 +53,8 @@ export interface Session {
   /** Names of the selected components of the vehicle at hand. */
   selection: string[];
   select: (names: string[]) => void;
-  /** Show a short message, for example after a failed action. */
-  notify: (message: string, action?: NoticeAction) => void;
+  /** Show a short message, for example after a failed action. Returns a function that takes it away early. */
+  notify: (message: string, action?: NoticeAction) => () => void;
 }
 
 /** Something to do about a message, such as taking a change back. */

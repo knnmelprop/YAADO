@@ -2,6 +2,7 @@ import * as Plotly from "plotly.js-basic-dist-min";
 import { useEffect, useRef, useState } from "react";
 import { ACCENT, usePalette } from "../theme";
 import { holdLine } from "./line";
+import { useZoom } from "./zoom";
 
 export interface PlotProps {
   label: string;
@@ -22,15 +23,18 @@ export interface PlotProps {
 
 const FONT = "'DM Mono', monospace";
 
-/** One interactive line plot: hover for values, drag the marked line, drag elsewhere to zoom, double-click to reset. */
+/** One interactive line plot: hover for values, drag the marked line, drag elsewhere to zoom, double-click or Space to go back. */
 export default function Plot({ label, x, y, yUnit, at, atText, value, equal, height, onPick }: PlotProps) {
   const box = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState(false);
   const marked = useRef(at);
   marked.current = at;
+  /** Where the line was before a click, for the case that it becomes a double-click. */
+  const before = useRef(at);
   const pick = useRef(onPick);
   pick.current = onPick;
   const palette = usePalette();
+  const { reset, check } = useZoom(box, equal ? null : [x[0]!, x.at(-1)!]);
 
   useEffect(() => {
     const element = box.current as Plotly.PlotlyHTMLElement | null;
@@ -70,15 +74,22 @@ export default function Plot({ label, x, y, yUnit, at, atText, value, equal, hei
         xaxis: { ...axis, showgrid: false, hoverformat: ".4~g", ...(equal ? {} : { range: [x[0], x.at(-1)] }) },
         yaxis: { ...axis, rangemode: "normal", ...(equal ? { scaleanchor: "x" } : {}) },
       },
-      { displayModeBar: false, responsive: true, showTips: false },
+      { displayModeBar: false, responsive: true, showTips: false, doubleClick: false },
     ).then((plot) => {
       plot.removeAllListeners("plotly_click");
       plot.on("plotly_click", (event) => {
         const picked = event.points[0]?.x;
         if (typeof picked === "number") pick.current?.(picked);
       });
+      plot.removeAllListeners("plotly_doubleclick");
+      plot.on("plotly_doubleclick", reset);
+      plot.removeAllListeners("plotly_relayout");
+      plot.on("plotly_relayout", (change) => {
+        if (Object.keys(change).some((key) => key.includes("axis"))) check();
+      });
+      check();
     });
-  }, [x, y, yUnit, equal, height, palette]);
+  }, [x, y, yUnit, equal, height, palette, reset, check]);
 
   // Moving the marker redraws only the marker, so dragging the slider stays smooth.
   useEffect(() => {
@@ -113,5 +124,17 @@ export default function Plot({ label, x, y, yUnit, at, atText, value, equal, hei
     };
   }, []);
 
-  return <div ref={box} role="img" aria-label={label} style={{ height }} />;
+  return (
+    <div ref={box} role="img" aria-label={label} style={{ height }}
+      // Plotly keeps the focus where it was, so Space would press that button again.
+      onPointerDown={() => (document.activeElement as HTMLElement | null)?.blur()}
+      onMouseDownCapture={(event) => {
+        if (event.detail === 1) before.current = marked.current;
+      }}
+      onDoubleClick={() => {
+        // Plotly does not hear presses on the marked line.
+        reset();
+        if (before.current !== undefined) pick.current?.(before.current);
+      }} />
+  );
 }

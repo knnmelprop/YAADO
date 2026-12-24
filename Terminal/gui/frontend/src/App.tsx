@@ -24,7 +24,11 @@ export function App() {
   const { run, connected } = useRun();
   const { data: vehicles } = useVehicles();
 
-  const notify = useCallback((message: string, action?: NoticeAction) => setNotice({ message, action }), []);
+  const notify = useCallback((message: string, action?: NoticeAction) => {
+    const next = { message, action };
+    setNotice(next);
+    return () => setNotice((shown) => (shown === next ? null : shown));
+  }, []);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);

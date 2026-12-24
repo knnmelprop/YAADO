@@ -104,7 +104,7 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
       </div>
       <p className="hint">
         Against {midSentence(swept.label)}
-        {xScale.unit && ` in ${xScale.unit}`}. Drag the line to move it, drag elsewhere in a plot to zoom, and double-click to reset.
+        {xScale.unit && ` in ${xScale.unit}`}. Drag the line to move it, or drag elsewhere in a plot to zoom. Double-click the plot or press Space to go back.
       </p>
     </div>
   );
