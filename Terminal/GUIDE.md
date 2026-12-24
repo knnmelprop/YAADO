@@ -12,6 +12,8 @@ uv run yaado
 
 (or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled.
 
+![The Flight Deck in the browser: solvers on the left, the vehicle and results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
+
 - **Main**: all vehicles and saved runs, with a preview of the one you pick.
 - **Hangar**: view the vehicle in 3D, add components from the Component Store and edit their values. A valid edit is saved at once; a wrong value is marked and not saved. The reference examples are read-only: use **Copy to edit** to start from one.
 - **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing.

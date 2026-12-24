@@ -17,6 +17,7 @@
 | [`surfaces.py`](surfaces.py) | Reads `.su2` and `.stl` surfaces, and SU2's surface values. |
 | [`quantities.py`](quantities.py) | Labels and units of result columns. |
 | [`frontend/`](frontend/) | The page: React and TypeScript, built with Vite. Plots use Plotly, the 3D view Three.js. |
+| [`images/`](images/) | Pictures of the GUI for the documentation. |
 | [`static/`](static/) | The built page. It is committed, so users need no Node.js. Do not edit it. |
 
 ## Working on the Server

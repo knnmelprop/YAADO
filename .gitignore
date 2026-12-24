@@ -77,6 +77,7 @@ ide/Wing/SUAVE.wpr
 /docs/latex
 
 !/docs/suave_logo.png
+!/Terminal/gui/images/*.png
 
 # Generated solver run configs/outputs (SU2 config generator writes here)
 /runs/
