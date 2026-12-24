@@ -65,6 +65,9 @@ SAMPLE_DEG = 2.0
 #: Camber beyond this is outside what a thin section at low Reynolds number does well [%].
 LARGE_CAMBER_PERCENT = 6.0
 
+#: RMS of the fitted section drag above this is called a poor fit.
+POOR_FIT_RMS = 0.001
+
 #: Thickness of the sections written for AVL, which reads only their camber line.
 DECK_THICKNESS = 0.04
 
@@ -670,6 +673,11 @@ def _notes(
             f"(mean chord), fitted in cl and camber to {drag.rms:.5f} RMS; strips are read "
             "unswept."
         )
+        if drag.rms > POOR_FIT_RMS:
+            notes.append(
+                "The quadratic fits this polar poorly, likely near stall: lower the largest CL "
+                "or trust the profile drag only as a trend."
+            )
         if drag.min_confidence < LOW_CONFIDENCE:
             notes.append("NeuralFoil has low confidence in part of this polar.")
     if static_margin is None:

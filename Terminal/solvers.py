@@ -1574,7 +1574,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "One twist distribution with the least induced drag over several lift "
             "coefficients, weighted by how much of the mission each one is. Wing alone, "
             "AVL vortex lattice; compares with the untwisted wing and with each point's own "
-            "best twist."
+            "best twist. Section profile drag can be added to the objective."
         ),
         required_components_desc="A wing (Wings).",
         headline_outputs=(
@@ -1585,7 +1585,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("camber", "-", "Camber [% chord]"),
             ("span_efficiency_untwisted", "-", "Span Efficiency, Untwisted"),
             ("span_efficiency", "-", "Span Efficiency, Twisted"),
-            ("drag_saving", "-", "Induced Drag Saved [%]"),
+            ("drag_saving", "-", "Drag Saved [%]"),
             ("compromise_cost", "-", "Cost of One Twist for All [%]"),
             ("trim_cost", "-", "Cost of Trim [%]"),
             ("profile_cd", "-", "Profile Drag CD, Weighted"),
