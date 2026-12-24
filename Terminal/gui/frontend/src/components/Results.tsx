@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, fileUrl, unwrap, type FlightLogDetail, type LogFile, type Metric } from "../api/client";
 import { useFlightLog, useSurface } from "../api/queries";
+import { metricsText, tableText } from "../clipboard";
 import { formatNumber, formatRunTime, scaleFor } from "../format";
 import SweepView, { OutlineView, Readout } from "../plots/SweepView";
 import { colorAt, colorRange, surfaceParts } from "../scene/parts";
 import { useSession } from "../session";
+import { CopyButton, PathLine } from "./Copy";
 import { DataTable } from "./DataTable";
 import { FileDialog, TextFile } from "./FileDialog";
 import { ConfirmDialog, Head } from "./ui";
@@ -35,11 +37,14 @@ function Detail({ detail }: { detail: FlightLogDetail }) {
   // Without a sweep, the main results take the place of its readouts.
   const headline = sweep ? [] : metrics.filter((metric) => metric.headline).slice(0, HEADLINES);
   const listed = metrics.filter((metric) => !headline.includes(metric));
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => top.current?.scrollIntoView?.(), []);
   return (
-    <div className="results">
+    <div ref={top} className="results">
       <Head title={<>{summary.label} <span className="mono light">{formatRunTime(summary.time)}</span></>}>
         <LogActions id={summary.id} />
       </Head>
+      <PathLine path={summary.folder} />
       {detail.problem && <p className="problem">{detail.problem}</p>}
       {detail.problem && log && <TextFile url={fileUrl(summary.id, log.path)} size={log.size} />}
       {sweeps.length > 1 && (
@@ -65,7 +70,7 @@ function Detail({ detail }: { detail: FlightLogDetail }) {
       {listed.length > 0 && <Metrics metrics={listed} />}
       {(detail.records ?? []).map((table, index) => (
         <section key={index}>
-          <h3>{table.label}</h3>
+          <h3>{table.label} <CopyButton content={tableText(table)} /></h3>
           <DataTable table={table} />
         </section>
       ))}
@@ -85,7 +90,7 @@ function Detail({ detail }: { detail: FlightLogDetail }) {
           </ul>
         </section>
       ))}
-      {images.length > 0 && <Figures logId={summary.id} images={images} />}
+      {images.length > 0 && <Figures logId={summary.id} folder={summary.folder} images={images} />}
     </div>
   );
 }
@@ -128,7 +133,7 @@ function Metrics({ metrics }: { metrics: Metric[] }) {
   const shown = all ? metrics : metrics.slice(0, SHORT);
   return (
     <section>
-      <h3>Results</h3>
+      <h3>Results <CopyButton content={metricsText(metrics)} /></h3>
       <dl className="metrics">
         {shown.map((metric) => (
           <div key={metric.name}>
@@ -159,7 +164,7 @@ function MetricValue({ metric }: { metric: Metric }) {
   );
 }
 
-function Figures({ logId, images }: { logId: string; images: LogFile[] }) {
+function Figures({ logId, folder, images }: { logId: string; folder: string; images: LogFile[] }) {
   const [open, setOpen] = useState<LogFile | null>(null);
   return (
     <section>
@@ -171,7 +176,7 @@ function Figures({ logId, images }: { logId: string; images: LogFile[] }) {
           </button>
         ))}
       </div>
-      {open && <FileDialog logId={logId} file={open} onClose={() => setOpen(null)} />}
+      {open && <FileDialog logId={logId} folder={folder} file={open} onClose={() => setOpen(null)} />}
     </section>
   );
 }

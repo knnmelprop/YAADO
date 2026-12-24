@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, unwrap, type RunStatus, type SolverInfo, type VehicleDetail } from "../api/client";
 import { useSolvers, useVehicle } from "../api/queries";
 import { Fields } from "../components/Fields";
 import { FlightLogs } from "../components/FlightLogs";
+import { Icon } from "../components/icons";
 import { Results } from "../components/Results";
 import { Head, LinkedText } from "../components/ui";
 import { serverErrors, type FormValues } from "../forms";
@@ -10,6 +11,7 @@ import { useSession } from "../session";
 import { useKeys } from "../keys";
 import { currentForm, stageRequest, type Deck } from "./deck";
 import { RunPanel } from "./RunPanel";
+import { SolverList } from "./SolverList";
 import { VehicleStage } from "./VehicleStage";
 
 /** Solvers on the left, their form and results in the middle, saved runs on the right. */
@@ -80,10 +82,10 @@ function Loaded(props: {
     <div className="columns three">
       <aside>
         <Head title="Available solvers" />
-        <Catalog solvers={solvers} vehicle={vehicle} selected={solver.id} onSelect={deck.select} />
+        <SolverList solvers={solvers} vehicle={vehicle} selected={solver.id} onSelect={deck.select} />
       </aside>
       <main>
-        <Head title={solver.name}>
+        <Head title={<><Icon names={[solver.id, solver.discipline]} />{solver.name}</>}>
           <button type="button" disabled={!ready || !valid} onClick={addStage} title="Add to pipeline (a)">
             Add to pipeline
           </button>
@@ -91,35 +93,37 @@ function Loaded(props: {
             {running ? "Running" : "Run"}
           </button>
         </Head>
-        {!ready && readiness && <p className="problem"><LinkedText text={readiness.message} /></p>}
-        <div className="inspector">
-          <VehicleStage vehicle={vehicle} />
-          <Parameters key={solver.id} solver={solver} form={form} onChange={(values) => deck.edit(solver.id, values)} />
+        <div className="scroll">
+          {!ready && readiness && <p className="problem"><LinkedText text={readiness.message} /></p>}
+          <p className="hint">{solver.description}</p>
+          <div className="inspector">
+            <VehicleStage vehicle={vehicle} />
+            <Parameters key={solver.id} solver={solver} form={form} onChange={(values) => deck.edit(solver.id, values)} />
+          </div>
+          {showRun && <RunPanel run={run} cancelling={run.cancelling || run.id === cancelledRun} onCancel={cancel} onClose={() => setClosedRun(run.id)} />}
+          {!running && route.log && <Results logId={route.log} />}
         </div>
-        <p className="hint">{solver.description}</p>
-        {showRun && <RunPanel run={run} cancelling={run.cancelling || run.id === cancelledRun} onCancel={cancel} onClose={() => setClosedRun(run.id)} />}
-        {!running && route.log && <Results logId={route.log} />}
-        <Head title="Analysis pipeline">
-          <button type="button" onClick={deck.clear} disabled={deck.pipeline.length === 0} title="Clear (c)">Clear</button>
-          <button type="button" onClick={() => start(deck.pipeline)} disabled={deck.pipeline.length === 0 || running} title="Run pipeline (x)">
-            Run pipeline
-          </button>
-        </Head>
-        {deck.pipeline.length === 0 ? (
-          <p className="hint">Add solvers to run them one after another.</p>
-        ) : (
-          <ol className="pipeline">
-            {deck.pipeline.map((stage, index) => (
-              <li key={stage.key}>
-                <span className="mono">{index + 1}</span>
-                {name(stage.solverId)}
-                <button type="button" aria-label={`Remove ${name(stage.solverId)}`} title="Remove" onClick={() => deck.unstage(stage.key)}>
-                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
+        <section className="dock" aria-label="Analysis pipeline">
+          <Head title={<>Analysis pipeline {deck.pipeline.length === 0 && <span className="light">Add solvers to run them one after another</span>}</>}>
+            <button type="button" onClick={deck.clear} disabled={deck.pipeline.length === 0} title="Clear (c)">Clear</button>
+            <button type="button" onClick={() => start(deck.pipeline)} disabled={deck.pipeline.length === 0 || running} title="Run pipeline (x)">
+              Run pipeline
+            </button>
+          </Head>
+          {deck.pipeline.length > 0 && (
+            <ol className="pipeline">
+              {deck.pipeline.map((stage, index) => (
+                <li key={stage.key}>
+                  <span className="mono">{index + 1}</span>
+                  {name(stage.solverId)}
+                  <button type="button" aria-label={`Remove ${name(stage.solverId)}`} title="Remove" onClick={() => deck.unstage(stage.key)}>
+                    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       </main>
       <aside>
         <Head title="FlightLogs history" />
@@ -127,61 +131,6 @@ function Loaded(props: {
       </aside>
     </div>
   );
-}
-
-function Catalog(props: {
-  solvers: SolverInfo[];
-  vehicle: VehicleDetail;
-  selected: string;
-  onSelect: (id: string) => void;
-}) {
-  const { solvers, vehicle, selected, onSelect } = props;
-  const groups = useMemo(() => groupByDiscipline(solvers), [solvers]);
-  return [...groups].map(([discipline, members]) => (
-    <details key={discipline} open>
-      <summary>
-        {sentenceCase(discipline)}
-        <span>{members.length}</span>
-      </summary>
-      <ul className="rows">
-        {members.map((solver) => {
-          const readiness = vehicle.solvers.find((item) => item.solver_id === solver.id);
-          return (
-            <li key={solver.id}>
-              <button
-                type="button"
-                className={readiness?.ready ? "row" : "row off"}
-                aria-pressed={solver.id === selected}
-                title={solver.description}
-                onClick={() => onSelect(solver.id)}
-              >
-                <span>
-                  {solver.name}
-                  {!readiness?.ready && <small>{shortReason(readiness?.message ?? "")}</small>}
-                </span>
-                <span className="mono" title={`Fidelity level ${solver.fidelity}`}>L{solver.fidelity}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </details>
-  ));
-}
-
-function groupByDiscipline(solvers: SolverInfo[]): Map<string, SolverInfo[]> {
-  const groups = new Map<string, SolverInfo[]>();
-  for (const solver of solvers) groups.set(solver.discipline, [...(groups.get(solver.discipline) ?? []), solver]);
-  return groups;
-}
-
-function sentenceCase(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
-}
-
-/** First sentence of a readiness message, without its address. */
-function shortReason(message: string): string {
-  return message.split(/\.\s|\. |: http/)[0]!.replace(/https?:\S+/, "").slice(0, 90);
 }
 
 const SHORT = 5;

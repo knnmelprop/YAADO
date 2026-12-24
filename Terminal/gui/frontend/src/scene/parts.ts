@@ -9,6 +9,8 @@ export interface Part {
   values?: number[];
   /** Outline the facets as a computed mesh instead of only the edges. */
   isMesh: boolean;
+  /** Root leading edge of a wing or fin set [m from the nose]. */
+  position?: number | null;
 }
 
 export function shapeParts(shape: VehicleShape): Part[] {

@@ -50,8 +50,17 @@ export function useRoute(): [Route, (change: Partial<Route>) => void] {
 export interface Session {
   route: Route;
   navigate: (change: Partial<Route>) => void;
+  /** Names of the selected components of the vehicle at hand. */
+  selection: string[];
+  select: (names: string[]) => void;
   /** Show a short message, for example after a failed action. */
-  notify: (message: string) => void;
+  notify: (message: string, action?: NoticeAction) => void;
+}
+
+/** Something to do about a message, such as taking a change back. */
+export interface NoticeAction {
+  label: string;
+  run: () => void;
 }
 
 export const SessionContext = createContext<Session | null>(null);

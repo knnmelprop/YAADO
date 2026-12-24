@@ -1,5 +1,6 @@
 import type { ComponentInfo, VehicleConfig, VehicleDetail } from "../api/client";
 import { formatNumber, prettyUnit } from "../format";
+import { CG, type Travel } from "../scene/drag";
 
 export type Store = ComponentInfo["store"];
 export interface Installed {
@@ -39,6 +40,25 @@ export function withRenamed(config: VehicleConfig, store: Store, from: string, t
   if (store === "mass_properties") return config;
   const entries = Object.entries(config[store] ?? {}).map(([key, value]) => [key === from ? to : key, value]);
   return { ...config, [store]: Object.fromEntries(entries) };
+}
+
+/** Field that places a component along the body, if its type has one. */
+export function positionField(info: ComponentInfo | undefined): string | undefined {
+  return info?.fields.map((field) => field.name).find((name) => name === "root_le_from_nose" || name === "cg_from_nose");
+}
+
+/** Where on the body the components can be dragged to. */
+export function travels(vehicle: VehicleDetail, catalog: ComponentInfo[]): Record<string, Travel> {
+  const { shape, config } = vehicle;
+  const all: Record<string, Travel> = {};
+  for (const { name, component } of installedComponents(config)) {
+    if (!positionField(catalog.find((info) => info.type === component.type))) continue;
+    const position = name === CG ? shape.cg : shape.parts.find((part) => part.name === name)?.position;
+    if (typeof position !== "number") continue;
+    const root = typeof component.chord_root === "number" ? component.chord_root : 0;
+    all[name] = { position, low: 0, high: Math.max(position, (shape.length ?? 0) - root) };
+  }
+  return all;
 }
 
 /** One line of facts below the vehicle's name. */

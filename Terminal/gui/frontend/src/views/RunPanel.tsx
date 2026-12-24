@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RunStatus, StageStatus } from "../api/client";
+import { CopyButton } from "../components/Copy";
 import { Head, LinkedText } from "../components/ui";
 import { formatDuration } from "../format";
 import { useSession } from "../session";
@@ -23,10 +24,13 @@ export function RunPanel(props: { run: RunStatus; cancelling: boolean; onCancel:
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [run.log]);
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => top.current?.scrollIntoView?.(), []);
   const title = running ? (cancelling ? "Cancelling" : "Running") : `Run ${run.state}`;
   return (
-    <section className="run" aria-label="Run">
+    <section ref={top} className="run" aria-label="Run">
       <Head title={<>{title} <span className="light">{run.vehicle.replaceAll("_", " ")}</span></>}>
+        {(run.log ?? []).length > 0 && <CopyButton content={run.log!.join("\n")} label="Copy log" />}
         {running ? (
           <button type="button" onClick={onCancel} disabled={cancelling} title="Cancel (k)">Cancel</button>
         ) : (
@@ -43,7 +47,7 @@ export function RunPanel(props: { run: RunStatus; cancelling: boolean; onCancel:
               ) : (
                 stage.name
               )}
-              {stage.error && <p className="problem"><LinkedText text={stage.error} /></p>}
+              {stage.error && <p className="problem"><LinkedText text={stage.error} /> <CopyButton content={stage.error} label="Copy message" /></p>}
               {(stage.warnings ?? []).map((warning) => (
                 <p key={warning} className="hint">{warning}</p>
               ))}

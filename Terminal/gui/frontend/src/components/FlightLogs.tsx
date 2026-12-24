@@ -48,7 +48,7 @@ function Group({ group, open }: { group: FlightLogGroup; open: boolean }) {
                         href={fileUrl(run.id, item.path)}
                         title={`${item.path}, ${formatSize(item.size)}`}
                         onClick={(event) => {
-                          if (item.kind === "other" || item.kind === "surface" || event.ctrlKey || event.metaKey) return;
+                          if (event.ctrlKey || event.metaKey) return;
                           event.preventDefault();
                           setFile(item);
                         }}
@@ -59,7 +59,7 @@ function Group({ group, open }: { group: FlightLogGroup; open: boolean }) {
                   ))}
                 </ul>
               )}
-              {active && file && <FileDialog logId={run.id} file={file} onClose={() => setFile(null)} />}
+              {active && file && <FileDialog logId={run.id} folder={run.folder} file={file} onClose={() => setFile(null)} />}
             </li>
           );
         })}

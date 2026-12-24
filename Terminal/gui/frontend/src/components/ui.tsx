@@ -42,6 +42,11 @@ export function Head({ title, children }: { title: ReactNode; children?: ReactNo
 
 const URL_PATTERN = /(https?:\/\/[^\s<>[\]'"]+[^\s<>[\]'".,;:)])/;
 
+/** First sentence of a readiness message, without its address. */
+export function shortReason(message: string): string {
+  return message.split(/\.\s|: http/)[0]!.replace(/https?:\S+/, "").slice(0, 90);
+}
+
 /** Text from a solver, with its addresses as links. */
 export function LinkedText({ text }: { text: string }) {
   return text.split(URL_PATTERN).map((part, index) =>
