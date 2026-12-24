@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from Terminal.gui.errors import GuiError
 from Terminal.gui.surfaces import read_surface
+from tests.Terminal.gui.conftest import wait_for_run
+from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
 
 #: Two wall triangles in the plane y = 0.5, a symmetry plane at y = 0, and a farfield.
 MESH = """NDIME= 3
@@ -93,3 +98,35 @@ def test_a_file_without_a_surface_is_refused(tmp_path: Path) -> None:
     empty.write_text("solid nothing\nendsolid\n", encoding="utf-8")
     with pytest.raises(GuiError, match="no triangles"):
         read_surface(empty)
+
+
+@pytest.mark.skipif(
+    su2_problem() is not None or gmsh_problem() is not None, reason="needs SU2_CFD and Gmsh"
+)
+def test_a_real_su2_solution_colors_the_surface(client: TestClient, workspace: Path) -> None:
+    """A coarse 10 deg cone at Mach 2: theory gives Cp = 0.1045 on its surface."""
+    nose = 0.1 / math.tan(math.radians(10.0))
+    body = {
+        "type": "axisymmetric_body", "length": nose + 0.05, "diameter": 0.2,
+        "nose_type": "conical", "nose_length": nose,
+    }
+    vehicle_id = client.post("/api/vehicles", json={"name": "Cone"}).json()["id"]
+    config = client.get("/api/vehicle", params={"id": vehicle_id}).json()["config"]
+    config["bodies"] = {"cone": body}
+    assert client.put("/api/vehicle", params={"id": vehicle_id}, json=config).status_code == 200
+    params = {
+        "mach_list": "2", "alpha_list_deg": "0", "cells_per_diameter": "8",
+        "iterations": "600", "cg_from_nose": "0",
+    }
+    stage = {"solver_id": "su2_euler", "params": params}
+    client.post("/api/run", json={"vehicle_id": vehicle_id, "stages": [stage]})
+    status = wait_for_run(client, timeout=600.0)
+    assert status.state == "finished", status.stages
+
+    folder = workspace / "FlightLogs" / status.stages[0].log_id  # type: ignore[operator]
+    mesh, solution = next(folder.rglob("*.su2")), next(folder.rglob("surface_*.csv"))
+    surface = read_surface(mesh, solution)
+    x = np.array(surface.vertices)[::3]
+    cp = np.array(next(f.values for f in surface.fields if f.name == "Pressure_Coefficient"))
+    on_cone = (x > 0.3 * nose) & (x < 0.8 * nose)
+    assert cp[on_cone].mean() == pytest.approx(0.1045, rel=0.1)

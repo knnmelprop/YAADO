@@ -114,12 +114,32 @@ class SolverReadiness(ApiModel):
     options: dict[str, list[FieldOption]]
 
 
+class ShapePart(ApiModel):
+    """Triangles of one component. Vertices are flat x, y, z triples; x runs aft."""
+
+    name: str
+    vertices: list[float]
+    triangles: list[int]
+
+
+class VehicleShape(ApiModel):
+    """Geometry of a vehicle in meters. ``problem`` says why there are no parts."""
+
+    parts: list[ShapePart]
+    length: float = 0.0
+    radius: float = 0.0
+    cg: float | None = None
+    assumptions: list[str] = Field(default_factory=list)
+    problem: str | None = None
+
+
 class VehicleDetail(ApiModel):
-    """A loaded vehicle and what each solver makes of it."""
+    """A loaded vehicle, its geometry, and what each solver makes of it."""
 
     id: str
     read_only: bool
     config: BaseVehicleConfig
+    shape: VehicleShape
     solvers: list[SolverReadiness]
 
 

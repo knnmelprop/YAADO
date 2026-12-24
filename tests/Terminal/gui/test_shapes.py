@@ -1,0 +1,44 @@
+"""Vehicle geometry for the 3D view."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from Terminal.gui.models import ShapePart
+from Terminal.gui.shapes import vehicle_shape
+from tests.Terminal.gui.conftest import ALVRJ, HARPOON, REPO
+from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
+
+
+def _volume(part: ShapePart) -> float:
+    """Enclosed volume; positive only if every triangle faces outward."""
+    corners = np.array(part.vertices).reshape(-1, 3)[np.array(part.triangles).reshape(-1, 3)]
+    return float(np.einsum("ij,ij->", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])) / 6.0)
+
+
+@pytest.mark.parametrize("vehicle_id", [ALVRJ, HARPOON])
+def test_the_body_matches_the_core_geometry(vehicle_id: str) -> None:
+    vehicle = BaseVehicleConfig.from_toml(REPO / "Hangar" / vehicle_id)
+    shape, core = vehicle_shape(vehicle), outer_shape_from_vehicle(vehicle)
+    assert shape.problem is None
+    assert shape.assumptions == list(core.assumptions)
+    body = shape.parts[0]
+    assert body.name == core.body.name
+    assert _volume(body) == pytest.approx(core.body.volume, rel=0.01)
+    assert {part.name for part in shape.parts[1:]} == {panel.surface for panel in core.panels}
+    reach = max(np.hypot(*np.array(p.vertices).reshape(-1, 3)[:, 1:].T).max() for p in shape.parts)
+    assert reach == pytest.approx(shape.radius, rel=0.01)
+
+
+def test_every_fin_triangle_belongs_to_a_fin() -> None:
+    vehicle = BaseVehicleConfig.from_toml(REPO / "Hangar" / ALVRJ)
+    fins = vehicle_shape(vehicle).parts[1]
+    assert max(fins.triangles) == len(fins.vertices) // 3 - 1
+
+
+def test_an_unfinished_vehicle_says_what_is_missing() -> None:
+    shape = vehicle_shape(BaseVehicleConfig(name="Blank"))
+    assert shape.parts == []
+    assert shape.problem == "Add a body to see the vehicle here."

@@ -66,6 +66,10 @@ _KNOWN: dict[str, Quantity] = {
     "outline_area": Quantity("Outline area", "m^2"),
     "max_radius": Quantity("Largest radius", "m"),
     "span": Quantity("Span", "m"),
+    "root_chord": Quantity("Root chord", "m"),
+    "tip_chord": Quantity("Tip chord", "m"),
+    "sweep": Quantity("Sweep", "deg"),
+    "root_le_x": Quantity("Root leading edge", "m"),
     "tsfc": Quantity("Thrust-specific fuel consumption", "kg/(N*s)"),
 }
 #: Spelling of abbreviations inside a name that is not listed above.
@@ -73,6 +77,8 @@ _WORDS = {
     "alpha": "α", "cd": "CD", "cg": "CG", "cl": "CL", "cm": "Cm", "cn": "CN", "cp": "CP",
     "mach": "Mach", "reynolds": "Reynolds", "ackeret": "Ackeret", "barrowman": "Barrowman",
 }
+#: Units of the quantities that a name ends with; these words stay in the label.
+_ENDINGS: tuple[tuple[str, str], ...] = (("static_margin", "cal"), ("cn_alpha", "1/rad"))
 #: Unit suffixes of column names, longest first.
 _SUFFIXES: tuple[tuple[str, str], ...] = (
     ("_per_rad", "1/rad"),
@@ -108,5 +114,7 @@ def describe(name: str, units: Mapping[str, str]) -> Quantity:
             if name.endswith(suffix) and len(name) > len(suffix):
                 stem, unit = name.removesuffix(suffix), suffix_unit
                 break
+        else:
+            unit = next((u for ending, u in _ENDINGS if name.endswith(ending)), "")
     words = " ".join(_WORDS.get(word, word) for word in stem.split("_") if word)
     return Quantity(words[:1].upper() + words[1:] if words[:1] != "α" else words, recorded or unit)

@@ -47,7 +47,7 @@ _STORES: tuple[tuple[tuple[type[BaseModel], ...], ComponentStoreName, str], ...]
 )
 _ABBREVIATIONS = {
     "cg": "CG", "isp": "Isp", "sfc": "SFC", "egt": "EGT", "rpm": "RPM",
-    "le": "leading edge", "sl": "at sea level",
+    "le": "leading edge", "mach": "Mach", "sl": "at sea level",
 }
 _KINDS: dict[type, FieldKind] = {
     float: "number", int: "integer", bool: "boolean", str: "text", tuple: "numbers",
@@ -161,11 +161,11 @@ def schema_fields(model: type[BaseModel], prefix: str = "") -> list[FormField]:
             nested = schema_fields(annotation, f"{prefix}{name}.")
             heading = _label(name)
             fields += [
-                field.model_copy(update={"label": f"{heading}: {field.label.lower()}"})
+                field.model_copy(update={"label": f"{heading}: {_mid_sentence(field.label)}"})
                 for field in nested
             ]
             continue
-        fields.append(_schema_field(f"{prefix}{name}", info, annotation, optional, units.get(name, "")))
+        fields.append(_schema_field(f"{prefix}{name}", info, annotation, optional, units.get(name, "").removesuffix("-")))
     return fields
 
 
@@ -238,3 +238,9 @@ def _label(name: str) -> str:
     for short, full in _ABBREVIATIONS.items():
         words = re.sub(rf"\b{short}\b", full, words)
     return words[0].upper() + words[1:]
+
+
+def _mid_sentence(label: str) -> str:
+    """Label without its capital, unless it starts with an abbreviation or a name."""
+    first = label.split(" ", 1)[0]
+    return label if first in _ABBREVIATIONS.values() else label[0].lower() + label[1:]

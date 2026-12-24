@@ -30,7 +30,7 @@ from Terminal.gui.models import (
     SeriesColumn,
     SeriesMarker,
 )
-from Terminal.gui.quantities import describe
+from Terminal.gui.quantities import Quantity, describe
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 
 #: Fewer rows than this are shown as a table, not plotted.
@@ -363,16 +363,24 @@ def _numbers(cells: Sequence[str]) -> list[float | None] | None:
 def _series(block: _Block, units: Mapping[str, str]) -> Series:
     """Label a block's columns for plotting."""
     columns = []
+    swept = _swept_column(block.columns)
     for name, values in block.columns.items():
         quantity = describe(name, units)
+        if name == swept == "x":
+            # Sections along the body, not the points of an outline.
+            quantity = Quantity("Distance from the nose", "m")
         columns.append(
             SeriesColumn(name=name, label=quantity.label, unit=quantity.unit, values=values)
         )
+    label = describe(block.name, {}).label
+    if swept is not None and block.name == "samples":
+        against = describe(swept, units).label
+        label = f"Against {against if against == 'Mach' else against.lower()}"
     return Series(
         name=block.name,
-        label=describe(block.name, {}).label,
+        label=label,
         source=block.source,
-        x=_swept_column(block.columns),
+        x=swept,
         columns=columns,
         markers=[SeriesMarker(label=label, x=at) for label, at in block.markers],
     )

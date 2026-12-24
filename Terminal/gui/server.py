@@ -43,6 +43,7 @@ from Terminal.gui.models import (
 )
 from Terminal.gui.runs import RunManager
 from Terminal.gui.security import LocalAccessMiddleware, cookie_name
+from Terminal.gui.shapes import vehicle_shape
 from Terminal.gui.surfaces import read_surface
 from Terminal.gui.vehicles import VehicleLibrary
 from Terminal.solvers import PipelineStage, SolverParam
@@ -187,6 +188,7 @@ def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
             id=vehicle_id,
             read_only=vehicles.is_read_only(vehicle_id),
             config=config,
+            shape=vehicle_shape(config),
             solvers=solver_readiness(config),
         )
 
