@@ -37,7 +37,7 @@ h3 .link { min-height: 0; margin-left: 10px; font-stretch: 100%; }
 
 /* ---- Buttons and links ---- */
 
-button, input, select { font: inherit; color: inherit; border-radius: 0; }
+button, input { font: inherit; color: inherit; border-radius: 0; }
 
 button {
   min-height: 40px;
@@ -91,14 +91,10 @@ nav button[aria-current] { background: var(--text); color: var(--bg); }
 .offline { margin-top: 12px; border-top: 2px solid var(--problem); }
 
 .vehicle { display: flex; flex: 1 1 260px; flex-wrap: wrap; align-items: baseline; gap: 0 18px; min-width: 0; margin-left: 12px; font-size: 14px; color: var(--muted); }
-.picker { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); }
-.picker h1 { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; overflow-wrap: anywhere; }
-.picker svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-/* The list opens from the vehicle's name. */
-.picker select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.picker select option, .picker select optgroup { background: var(--panel); color: var(--text); }
-.picker:hover h1 { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
-.picker:focus-within { outline: 2px solid var(--focus); outline-offset: 4px; }
+.vehicle h1 { min-width: 0; font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; }
+.select.picker { min-height: 0; padding: 0; font: inherit; overflow-wrap: anywhere; }
+.picker:hover span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.picker svg { width: 14px; height: 14px; }
 
 .columns { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); align-items: start; gap: var(--gap); }
 .columns.three { grid-template-columns: minmax(240px, 280px) minmax(0, 1fr) minmax(210px, 250px); }
@@ -173,6 +169,21 @@ details > .hint { padding-left: 10px; }
 main.drop .stage { outline: 1px dashed var(--muted); outline-offset: -1px; }
 main.drop.over .stage { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+/* A dropdown: the value in the page, and its list on top. */
+.select { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px; border: 0; font-size: 14px; font-weight: 400; text-align: inherit; color: var(--text); }
+.select:hover:not(:disabled) { background: none; color: var(--text); }
+.select:hover:not(:disabled) svg { stroke-width: 2.4; }
+.select svg { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.select:disabled svg { display: none; }
+.options { position: fixed; z-index: 7; width: max-content; max-width: min(420px, calc(100vw - 24px)); padding: 6px 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--track) transparent; border-top: 2px solid var(--text); background: var(--panel); box-shadow: 0 8px 30px rgb(0 0 0 / 35%); font-size: 14px; line-height: 1.35; }
+.options p { padding: 8px 14px 6px; font-weight: 600; }
+.options [role="group"] + [role="group"] { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+.options [role="option"] { display: flex; align-items: center; min-height: 34px; padding: 6px 14px; cursor: pointer; }
+.options .active { background: var(--stage); }
+.options [aria-selected="true"] { background: var(--text); color: var(--bg); }
+.options .by-key { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (pointer: coarse) { .options [role="option"] { min-height: 44px; } }
+
 /* What an entry of a list is for, beside it. */
 .card { position: fixed; z-index: 6; width: min(360px, calc(100vw - 24px)); padding: 12px 16px 14px; border-top: 2px solid var(--text); background: var(--panel); box-shadow: 0 8px 30px rgb(0 0 0 / 35%); font-size: 14px; pointer-events: none; }
 .card h3 { padding: 0 0 6px; }
@@ -200,12 +211,11 @@ main.drop.over .stage { outline: 2px solid var(--accent); outline-offset: -2px; 
 .field { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; border-bottom: 1px solid var(--line); }
 .field:focus-within { border-color: var(--text); }
 .field label { padding: 6px 8px 6px 0; font-size: 14px; line-height: 1.3; color: var(--muted); }
-.field input, .field select, input.wide { height: 40px; border: 0; background: transparent; font-family: var(--mono); }
+.field input, input.wide { height: 40px; border: 0; background: transparent; font-family: var(--mono); }
 .field input { width: 92px; padding: 0 4px; text-align: right; }
 .field input.long { width: min(190px, 40vw); }
-.field select { max-width: 210px; padding: 0 2px; font-family: var(--sans); font-size: 14px; text-align: right; cursor: pointer; }
-.field select option { background: var(--panel); color: var(--text); }
-.field input:focus-visible, .field select:focus-visible { outline-offset: -2px; }
+.field .select { max-width: 230px; min-height: 40px; }
+.field input:focus-visible, .field .select:focus-visible { outline-offset: -2px; }
 .field :disabled { opacity: 1; color: var(--text); cursor: default; }
 .field ::placeholder { color: var(--muted); opacity: 0.75; font-size: 13px; }
 .unit { min-width: 38px; padding-left: 4px; font-family: var(--mono); font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -238,7 +248,7 @@ main > .stage, section > .stage { height: clamp(260px, 48vh, 520px); }
 .assumptions { margin-top: 8px; border-top: 1px solid var(--line); }
 
 .surface-controls { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 14px; color: var(--muted); }
-.surface-controls select { height: 36px; border: 0; border-bottom: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.surface-controls .select { margin-left: 6px; border-bottom: 1px solid var(--line); }
 .legend { display: grid; grid-template-columns: auto minmax(80px, 260px) auto auto; align-items: center; justify-content: start; gap: 10px; font-family: var(--mono); font-size: 13px; }
 .legend div { height: 10px; }
 .legend-name { padding-left: 8px; font-family: var(--sans); font-size: 14px; color: var(--muted); }

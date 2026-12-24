@@ -2,6 +2,7 @@ import { useId } from "react";
 import type { FieldOption, FormField } from "../api/client";
 import { prettyUnit } from "../format";
 import { componentToForm, type FormErrors, type FormOptions, type FormValues } from "../forms";
+import { Select } from "./Select";
 
 interface FieldsProps {
   fields: FormField[];
@@ -61,6 +62,9 @@ function Field(props: {
           { value: "false", label: "No" },
         ]
       : options;
+  const unlisted: FieldOption[] = [];
+  if (!field.required && !(field.preselect && choices?.length)) unlisted.push({ value: "", label: field.placeholder || "Not set" });
+  if (value !== "" && !choices?.some((choice) => choice.value === value)) unlisted.push({ value, label: value });
   const long = field.kind === "text" || field.kind === "numbers";
   return (
     <div className={error ? "field invalid" : "field"}>
@@ -68,17 +72,7 @@ function Field(props: {
         {field.label}
       </label>
       {choices ? (
-        <select {...common} value={value} onChange={(event) => onChange(event.target.value)}>
-          {!field.required && !(field.preselect && choices.length > 0) && (
-            <option value="">{field.placeholder || "Not set"}</option>
-          )}
-          {value !== "" && !choices.some((choice) => choice.value === value) && <option>{value}</option>}
-          {choices.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
+        <Select {...common} align="right" value={value} onChange={onChange} choices={[...unlisted, ...choices]} />
       ) : (
         <input
           {...common}

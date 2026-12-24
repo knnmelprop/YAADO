@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRun } from "./api/live";
 import { useVehicle, useVehicles } from "./api/queries";
 import { CrashGuard } from "./components/CrashGuard";
+import { Select } from "./components/Select";
 import { Logo, ModeButton } from "./components/ui";
 import { useKeys } from "./keys";
 import { SessionContext, TABS, useRoute, useSession, type NoticeAction, type Session, type Tab } from "./session";
@@ -110,31 +111,16 @@ function VehiclePicker() {
   const { route, navigate } = useSession();
   const { data: vehicles } = useVehicles();
   const { data: vehicle } = useVehicle(route.vehicle);
-  const usable = (vehicles ?? []).filter((item) => !item.error);
-  const groups = [
-    { label: "Your vehicles", items: usable.filter((item) => !item.read_only) },
-    { label: "Reference examples", items: usable.filter((item) => item.read_only) },
-  ];
+  const choices = (vehicles ?? [])
+    .filter((item) => !item.error)
+    .map((item) => ({ value: item.id, label: item.name.replaceAll("_", " "), group: item.read_only ? "Reference examples" : "Your vehicles" }))
+    .sort((one, other) => Number(one.group === "Reference examples") - Number(other.group === "Reference examples"));
   return (
     <div className="vehicle">
-      <div className="picker">
-        <h1>{vehicle?.config.name.replaceAll("_", " ") ?? "\u00a0"}</h1>
-        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" /></svg>
-        <select aria-label="Vehicle" title="Change vehicle" value={route.vehicle ?? ""}
-          onChange={(event) => navigate({ vehicle: event.target.value, log: null })}>
-          {groups
-            .filter((group) => group.items.length > 0)
-            .map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name.replaceAll("_", " ")}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-        </select>
-      </div>
+      <h1>
+        <Select className="picker" aria-label="Vehicle" title="Change vehicle" value={route.vehicle ?? ""} choices={choices}
+          onChange={(id) => navigate({ vehicle: id, log: null })} />
+      </h1>
       <p>{vehicle ? vehicleFacts(vehicle) : "\u00a0"}</p>
     </div>
   );

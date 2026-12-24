@@ -8,7 +8,7 @@ export function useKeys(actions: Record<string, () => void>): void {
     const listen = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
       const target = event.target as HTMLElement;
-      if (target.closest("input:not([type=range]), select, textarea, dialog")) return;
+      if (target.closest("input:not([type=range]), textarea, dialog, [role=combobox]")) return;
       const action = current.current[event.key];
       if (!action) return;
       event.preventDefault();

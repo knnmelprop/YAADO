@@ -10,6 +10,7 @@ import { useSession } from "../session";
 import { CopyButton, PathLine } from "./Copy";
 import { DataTable } from "./DataTable";
 import { FileDialog, TextFile } from "./FileDialog";
+import { Select } from "./Select";
 import { ConfirmDialog, Head } from "./ui";
 
 const Viewer = lazy(() => import("../scene/Viewer"));
@@ -207,26 +208,16 @@ function Surfaces({ logId, files, all }: { logId: string; files: LogFile[]; all:
       <h3>{solutions.length > 0 ? "Flow on the surface" : "Surface mesh"}</h3>
       {solutions.length > 0 && (
         <div className="surface-controls">
-          <label>
+          <span>
             Case{" "}
-            <select value={solution ?? ""} onChange={(event) => setSolution(event.target.value)}>
-              {solutions.map((file) => (
-                <option key={file.path} value={file.path}>
-                  {caseName(SOLUTION.exec(file.path)![1]!)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
+            <Select aria-label="Case" value={solution ?? ""} onChange={setSolution}
+              choices={solutions.map((file) => ({ value: file.path, label: caseName(SOLUTION.exec(file.path)![1]!) }))} />
+          </span>
+          <span>
             Color{" "}
-            <select value={active?.name ?? ""} onChange={(event) => setField(event.target.value)}>
-              {fields.map((item) => (
-                <option key={item.name} value={item.name}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+            <Select aria-label="Color" value={active?.name ?? ""} onChange={setField}
+              choices={fields.map((item) => ({ value: item.name, label: item.label }))} />
+          </span>
         </div>
       )}
       {error && <p className="problem">{error.message}</p>}
