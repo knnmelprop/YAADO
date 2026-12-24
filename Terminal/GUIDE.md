@@ -27,7 +27,7 @@ In the Hangar:
 - To move selected fins, wings or the center of gravity, drag them along the body.
 - Values are saved as you type. A wrong value is marked and not saved.
 
-The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or click in a plot. Drag in a plot to zoom, and double-click to reset. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
+The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom, and double-click to reset. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
 
 Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
 

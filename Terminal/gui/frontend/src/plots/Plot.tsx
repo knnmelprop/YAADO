@@ -1,6 +1,7 @@
 import * as Plotly from "plotly.js-basic-dist-min";
-import { useEffect, useRef } from "react";
-import { usePalette } from "../theme";
+import { useEffect, useRef, useState } from "react";
+import { ACCENT, usePalette } from "../theme";
+import { holdLine } from "./line";
 
 export interface PlotProps {
   label: string;
@@ -9,6 +10,8 @@ export interface PlotProps {
   yUnit: string;
   /** Marked position along x. */
   at?: number;
+  /** Marked position as text, shown below the line while it is dragged. */
+  atText?: string;
   /** Value at the marked position. */
   value?: number | null;
   /** Same scale on both axes, for outlines. */
@@ -19,9 +22,12 @@ export interface PlotProps {
 
 const FONT = "'DM Mono', monospace";
 
-/** One interactive line plot: hover for values, drag to zoom, double-click to reset. */
-export default function Plot({ label, x, y, yUnit, at, value, equal, height, onPick }: PlotProps) {
+/** One interactive line plot: hover for values, drag the marked line, drag elsewhere to zoom, double-click to reset. */
+export default function Plot({ label, x, y, yUnit, at, atText, value, equal, height, onPick }: PlotProps) {
   const box = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState(false);
+  const marked = useRef(at);
+  marked.current = at;
   const pick = useRef(onPick);
   pick.current = onPick;
   const palette = usePalette();
@@ -64,7 +70,7 @@ export default function Plot({ label, x, y, yUnit, at, value, equal, height, onP
         xaxis: { ...axis, showgrid: false, hoverformat: ".4~g", ...(equal ? {} : { range: [x[0], x.at(-1)] }) },
         yaxis: { ...axis, rangemode: "normal", ...(equal ? { scaleanchor: "x" } : {}) },
       },
-      { displayModeBar: false, responsive: true },
+      { displayModeBar: false, responsive: true, showTips: false },
     ).then((plot) => {
       plot.removeAllListeners("plotly_click");
       plot.on("plotly_click", (event) => {
@@ -86,10 +92,19 @@ export default function Plot({ label, x, y, yUnit, at, value, equal, height, onP
         shapes: [
           { type: "line", x0: at, x1: at, yref: "paper", y0: 0, y1: 1, line: { color: palette.playhead, width: 1.5 } },
         ],
+        annotations: held && atText
+          ? [{ x: at, y: 0, yref: "paper", yanchor: "top", yshift: -3, showarrow: false, text: atText, bgcolor: ACCENT, borderpad: 3, font: { family: FONT, size: 12, color: "#000" } }]
+          : [],
       },
       [1],
     );
-  }, [at, value, x, y, palette, height]);
+  }, [at, atText, held, value, x, y, palette, height]);
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    return holdLine(element, () => marked.current, (position) => pick.current?.(position), setHeld);
+  }, []);
 
   useEffect(() => {
     const element = box.current;

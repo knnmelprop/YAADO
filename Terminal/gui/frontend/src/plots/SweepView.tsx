@@ -38,6 +38,7 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
   );
 
   const [first, last] = [xs[0]!, xs.at(-1)!];
+  const within = (x: number) => Math.max(first, Math.min(last, whole ? Math.round(x) : x));
   const values = columns.map((column) => interpolate(xs, column.scaled, at));
   const share = (at - first) / (last - first);
   const xDigits = whole ? 0 : readoutDigits(largest(swept.values) / xScale.scale);
@@ -83,6 +84,7 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
                 {column.label}
                 {column.unit && <span>, {column.unit}</span>}
               </button>
+              <span className="mono">{values[index]?.toFixed(column.digits) ?? "n/a"}</span>
             </h4>
             <Suspense fallback={<div style={{ height: SMALL }} />}>
               <Plot
@@ -91,9 +93,10 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
                 y={column.scaled}
                 yUnit={column.unit}
                 at={at / xScale.scale}
+                atText={`${readX(at)} ${xScale.unit}`.trim()}
                 value={values[index]}
                 height={enlarged === column.name ? LARGE : SMALL}
-                onPick={(x) => setAt(x * xScale.scale)}
+                onPick={(x) => setAt(within(x * xScale.scale))}
               />
             </Suspense>
           </section>
@@ -101,7 +104,7 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
       </div>
       <p className="hint">
         Against {midSentence(swept.label)}
-        {xScale.unit && ` in ${xScale.unit}`}. Drag in a plot to zoom, double-click to reset.
+        {xScale.unit && ` in ${xScale.unit}`}. Drag the line to move it, drag elsewhere in a plot to zoom, and double-click to reset.
       </p>
     </div>
   );

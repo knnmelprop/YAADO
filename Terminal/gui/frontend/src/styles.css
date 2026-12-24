@@ -321,10 +321,13 @@ pre { max-height: 220px; margin: 12px 0 0; padding: 12px 14px; overflow: auto; b
 .plots { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 22px 20px; margin-top: 26px; }
 .plot { min-width: 0; }
 .plot.large { grid-column: 1 / -1; }
-.plot h4 { font-size: 14px; }
+.plot h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-right: 10px; font-size: 14px; }
 .plot h4 button { min-height: 28px; padding: 0; border: 0; font-weight: 600; text-align: left; }
 .plot h4 button:hover { background: none; color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
 .plot h4 span { font-weight: 400; color: var(--muted); }
+.plot h4 > .mono { flex: none; font-size: 14px; color: var(--text); }
+.plot .on-line .nsewdrag, .plot .held .nsewdrag { cursor: ew-resize; }
+.plot .held .hoverlayer { display: none; }
 
 .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0 var(--gap); }
 .metrics div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
