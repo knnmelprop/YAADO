@@ -422,7 +422,8 @@ def serve(port: int | None = None, open_browser: bool = True) -> int:
     # uvicorn shuts down in order on Ctrl+C, then raises the interrupt again.
     with contextlib.suppress(KeyboardInterrupt):
         server.run(sockets=[listener])
-    print("YAADO stopped.")
+    # The terminal has just printed ^C, without a new line.
+    print("\nYAADO stopped.")
     return 0
 
 
