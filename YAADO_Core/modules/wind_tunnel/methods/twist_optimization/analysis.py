@@ -65,6 +65,9 @@ SAMPLE_DEG = 2.0
 #: Camber beyond this is outside what a thin section at low Reynolds number does well [%].
 LARGE_CAMBER_PERCENT = 6.0
 
+#: A trimmed wing with a span efficiency below this is no design: twist cannot trim it.
+MIN_TRIM_EFFICIENCY = 0.5
+
 #: RMS of the fitted section drag above this is called a poor fit.
 POOR_FIT_RMS = 0.001
 
@@ -621,6 +624,16 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
 
         def weighted(field: str) -> float:
             return sum(p.weight * getattr(p, field) for p in points)
+
+        if trim is not None:
+            elliptic = self._cl**2 / (math.pi * aspect_ratio)
+            efficiency = float(self._weights @ elliptic / (self._weights @ checked[0][:, 2]))
+            if efficiency < MIN_TRIM_EFFICIENCY:
+                raise ValueError(
+                    f"Twist alone cannot trim this wing (span efficiency {efficiency:.2f} with "
+                    f"{twist[-1]:+.0f} deg at the tip): add sweep, use a reflexed section, or "
+                    "leave the static margin blank and trim with a tail."
+                )
 
         def total(rows: np.ndarray) -> float:
             # Row i is design point i, read with its own section fit.
