@@ -7,7 +7,7 @@ single run routine that executes a solver and saves its FlightLogs artifacts.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +78,7 @@ from YAADO_Core.modules.flight_dynamics.methods.wing_design_loop.analysis import
     DEFAULT_WEIGHTS,
     WingDesignLoop,
     WingDesignResults,
+    plot_mass_passes,
     sized_vehicle,
 )
 from YAADO_Core.modules.powerplant.containers import (
@@ -3116,6 +3117,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         required_components_desc="Any vehicle; mass and turbojet thrust from it or typed below.",
         headline_outputs=(
             ("verdict", "-", "Verdict"),
+            ("mass_trace", "-", "Mass by Pass"),
+            ("mass", "kg", "Take-off Mass"),
+            ("airframe_mass", "kg", "Airframe Mass"),
             ("wing_loading", "Pa", "Wing Loading"),
             ("wing_area", "m^2", "Wing Area"),
             ("span", "m", "Span"),
@@ -3137,6 +3141,26 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Blank takes the one that needs the least thrust",
                 min_value=1.0,
                 placeholder="least thrust",
+            ),
+            SolverParam(
+                name="iterate_mass",
+                label="Iterate Mass",
+                symbol="m(S)",
+                unit="-",
+                param_type=bool,
+                default=True,
+                description="Airframe mass follows the wing (Noth fit) until it converges",
+            ),
+            SolverParam(
+                name="airframe_factor",
+                label="Airframe Mass Factor",
+                symbol="k_af",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Above 1 for a heavier build than a sailplane",
+                min_value=0.1,
+                max_value=10.0,
             ),
             SolverParam(
                 name="taper_ratio",
@@ -3202,7 +3226,13 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 default=False,
                 description="Section polar from NeuralFoil (uv sync --extra neuralfoil)",
             ),
-            *(p for p in _CONSTRAINT_PARAMS if p.name != "wing_area"),
+            *(
+                replace(p, description="With a wing: total. Without: mass without the airframe")
+                if p.name == "mass"
+                else p
+                for p in _CONSTRAINT_PARAMS
+                if p.name != "wing_area"
+            ),
         ),
     ),
 )
@@ -3533,6 +3563,10 @@ def _save_run_artifacts(
     elif isinstance(results, WingDesignResults):
         logger.save_figure(plot_constraints(results.constraint), "constraints.png", show=False)
         logger.save_figure(plot_twist(results.twist), "twist.png", show=False)
+        if results.mass_passes:
+            logger.save_figure(
+                plot_mass_passes(results.mass_passes), "mass_convergence.png", show=False
+            )
         logger.save_artifact("points.csv", format_points_csv(results.twist))
         logger.save_artifact(
             "sized_vehicle.toml",

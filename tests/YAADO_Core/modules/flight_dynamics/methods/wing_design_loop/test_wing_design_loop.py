@@ -13,6 +13,10 @@ from YAADO_Core.modules.flight_dynamics.methods.wing_design_loop.analysis import
     WingDesignResults,
     sized_vehicle,
 )
+from YAADO_Core.modules.flight_dynamics.methods.wing_design_loop.mass import (
+    airframe_mass,
+    converge_mass,
+)
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import avl_problem
 
 pytestmark = pytest.mark.skipif(avl_problem() is not None, reason="AVL is not available")
@@ -32,7 +36,7 @@ def _run(**params: Any) -> WingDesignResults:
 
 
 def test_planform_carries_the_design_wing_loading() -> None:
-    results = _run(wing_loading=250.0)
+    results = _run(wing_loading=250.0, iterate_mass=False)
 
     assert results.wing_area == pytest.approx(20.0 * G0 / 250.0)
     assert results.span**2 / results.wing_area == pytest.approx(8.0)
@@ -57,3 +61,22 @@ def test_weights_are_one_per_condition() -> None:
 def test_an_unswept_cambered_wing_cannot_be_trimmed_by_twist() -> None:
     with pytest.raises(ValueError, match="cannot trim"):
         _run(static_margin=0.05)
+
+
+def test_airframe_mass_matches_the_published_fit() -> None:
+    assert airframe_mass(1.0, 1.0, 1.0) == pytest.approx(5.58 / G0)
+
+
+def test_mass_and_wing_area_agree_when_converged() -> None:
+    results = _run(wing_loading=250.0)
+
+    assert results.airframe_mass is not None
+    assert results.mass == pytest.approx(20.0 + results.airframe_mass, rel=1e-3)
+    assert results.wing_area == pytest.approx(results.mass * G0 / 250.0)
+    assert len(results.mass_passes) > 1
+    assert results.planform.mass == results.mass
+
+
+def test_a_mass_that_runs_away_is_an_error() -> None:
+    with pytest.raises(ValueError, match="does not converge"):
+        converge_mass(200.0, 50.0, 30.0, 3.0)

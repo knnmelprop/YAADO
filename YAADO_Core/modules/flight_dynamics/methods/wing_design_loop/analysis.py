@@ -1,7 +1,8 @@
 """From performance requirements to a twisted wing.
 
 The constraint analysis gives the wing loading, which with the mass and the aspect ratio
-gives the planform. The cruise, climb and turn requirements then give the lift coefficients
+gives the planform. The airframe mass follows the wing, so mass and area are repeated until
+they agree. The cruise, climb and turn requirements then give the lift coefficients
 the twist is optimised for. The span efficiency that comes out is compared with the Oswald
 efficiency the constraint analysis assumed, which closes the loop.
 """
@@ -11,6 +12,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Any, ClassVar
+
+from matplotlib.figure import Figure
 
 from YAADO_Core.ComponentStore import Wings
 from YAADO_Core.Foundation.analysis_base import (
@@ -23,6 +26,7 @@ from YAADO_Core.Foundation.constants import G0, RHO0_ISA
 from YAADO_Core.Foundation.units import (
     Degrees,
     Dimensionless,
+    Kilograms,
     Meters,
     Pascals,
     SquareMeters,
@@ -32,6 +36,13 @@ from YAADO_Core.modules.flight_dynamics.methods.constraint_analysis.analysis imp
     ConstraintAnalysis,
     ConstraintResults,
     Requirements,
+)
+from YAADO_Core.modules.flight_dynamics.methods.wing_design_loop.mass import (
+    AREA_RANGE,
+    ASPECT_RANGE,
+    MassPass,
+    airframe_mass,
+    converge_mass,
 )
 from YAADO_Core.modules.wind_tunnel.methods.twist_optimization.analysis import (
     TwistOptimization,
@@ -57,6 +68,7 @@ class Planform:
         root_chord: Chord on the centreline.
         tip_chord: Chord at the tip.
         aspect_ratio: span^2 / area.
+        mass: Take-off mass the wing carries.
         taper_ratio: Tip chord over root chord.
         sweep: Quarter-chord sweep.
         airfoil: Root airfoil.
@@ -70,6 +82,7 @@ class Planform:
     taper_ratio: Dimensionless
     sweep: Degrees
     airfoil: str
+    mass: Kilograms
 
 
 @dataclass(frozen=True)
@@ -79,6 +92,10 @@ class WingDesignResults(BaseAnalysisResults):
     Attributes:
         verdict: One line with the planform, the tip twist and what is not met.
         wing_loading: Design wing loading.
+        mass: Converged take-off mass.
+        airframe_mass: Airframe mass of the sized wing; None without mass iteration.
+        mass_trace: Take-off mass of every pass, as text.
+        mass_passes: Every pass of the mass iteration.
         wing_area: Reference area of the sized wing.
         span: Span of the sized wing.
         root_chord: Root chord.
@@ -96,6 +113,10 @@ class WingDesignResults(BaseAnalysisResults):
 
     verdict: str
     wing_loading: Pascals
+    mass: Kilograms
+    airframe_mass: Kilograms | None
+    mass_trace: str
+    mass_passes: tuple[MassPass, ...]
     wing_area: SquareMeters
     span: Meters
     root_chord: Meters
@@ -137,6 +158,8 @@ def sized_vehicle(vehicle: BaseVehicleConfig, planform: Planform) -> BaseVehicle
     name, old = next(iter(wings.items()), ("wing", None))
     data = vehicle.model_dump(mode="json", exclude_none=True)
     surfaces = data.setdefault("aero_surfaces", {})
+    if data.get("mass_properties", {}).get("total_mass") is not None:
+        data["mass_properties"]["total_mass"] = planform.mass
     wing = dict(surfaces.get(name, {"type": "wing", "dihedral": 0.0}))
     wing.update(
         aspect_ratio=planform.aspect_ratio,
@@ -149,6 +172,22 @@ def sized_vehicle(vehicle: BaseVehicleConfig, planform: Planform) -> BaseVehicle
         wing["airfoil_tip"] = planform.airfoil
     surfaces[name] = wing
     return BaseVehicleConfig.model_validate(data)
+
+
+def plot_mass_passes(passes: tuple[MassPass, ...]) -> Figure:
+    """Take-off and airframe mass at every pass."""
+    figure = Figure(figsize=(8.0, 4.5), layout="constrained")
+    axes = figure.subplots()
+    number = range(1, len(passes) + 1)
+    axes.plot(number, [p.mass for p in passes], "o-", linewidth=2.0, label="take-off")
+    axes.plot(number, [p.airframe_mass for p in passes], "s--", linewidth=2.0, label="airframe")
+    axes.set_xlabel("Pass")
+    axes.set_ylabel("Mass [kg]")
+    axes.set_ylim(bottom=0.0)
+    axes.set_title("Mass and wing area iteration")
+    axes.grid(alpha=0.3)
+    axes.legend()
+    return figure
 
 
 class WingDesignLoop(BaseAnalysis[WingDesignResults]):
@@ -168,6 +207,9 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
         weights: tuple[float, ...] = DEFAULT_WEIGHTS,
         static_margin: float | None = None,
         profile_drag: bool = False,
+        iterate_mass: bool = True,
+        airframe_factor: float = 1.0,
+        mass: float | None = None,
         **requirements: Any,
     ) -> None:
         if len(weights) != 3:
@@ -188,13 +230,27 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
         self._static_margin = static_margin
         self._profile_drag = profile_drag
         self._requirements_input = requirements
+        start = mass if mass is not None else vehicle.total_mass
+        if start is None:
+            raise ValueError("Not in the vehicle file, enter: mass.")
+        self._mass: Kilograms = float(start)
+        self._iterate = iterate_mass
+        self._factor = airframe_factor
+        # With a wing, the mass includes its airframe; without one, the airframe is added.
+        self._reference_airframe: Kilograms = (
+            airframe_mass(wing.span**2 / wing.aspect_ratio, wing.aspect_ratio, airframe_factor)
+            if wing
+            else 0.0
+        )
+        self._has_wing = wing is not None
 
-    def _constraint(self, wing_area: float) -> ConstraintResults:
+    def _constraint(self, wing_area: float, mass: Kilograms) -> ConstraintResults:
         analysis = ConstraintAnalysis("constraint_analysis")
         analysis.setup(
             self._vehicle,
             enable_logging=False,
             cancel_token=self.cancel_token,
+            mass=mass,
             wing_area=wing_area,
             aspect_ratio=self._aspect_ratio,
             **self._requirements_input,
@@ -203,10 +259,20 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
 
     def _compute(self) -> WingDesignResults:
         # The curves do not depend on the area: any area gives the best wing loading.
-        first = self._constraint(1.0)
+        first = self._constraint(1.0, self._mass)
         loading = self._design_loading or first.best_wing_loading
-        area = first.mass * G0 / loading
-        constraint = self._constraint(area)
+        passes: tuple[MassPass, ...] = ()
+        total, structure = self._mass, None
+        if self._iterate:
+            passes = converge_mass(
+                self._mass - self._reference_airframe,
+                loading,
+                self._aspect_ratio,
+                self._factor,
+            )
+            total, structure = passes[-1].mass, passes[-1].airframe_mass
+        area = total * G0 / loading
+        constraint = self._constraint(area, total)
         span = math.sqrt(self._aspect_ratio * area)
         root = 2.0 * area / (span * (1.0 + self._taper))
         planform = Planform(
@@ -218,6 +284,7 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
             taper_ratio=self._taper,
             sweep=self._sweep,
             airfoil=self._airfoil,
+            mass=total,
         )
         req = constraint.requirements
         cl = mission_lift_coefficients(req, loading)
@@ -243,6 +310,26 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
         twist = optimisation.execute()
 
         notes = []
+        if structure is None:
+            notes.append("The mass is held: the airframe does not follow the wing.")
+        else:
+            basis = (
+                "the entered mass includes the airframe of the present wing"
+                if self._has_wing
+                else "the vehicle has no wing, so the airframe is added to the entered mass"
+            )
+            notes.append(
+                f"Airframe {structure:.2f} kg from Noth's sailplane fit (wing, fuselage and "
+                f"tail, factor {self._factor:g}); {basis}. A powered UAV is often heavier."
+            )
+            if not (
+                AREA_RANGE[0] <= area <= AREA_RANGE[1]
+                and ASPECT_RANGE[0] <= self._aspect_ratio <= ASPECT_RANGE[1]
+            ):
+                notes.append(
+                    f"Area {area:.2f} m^2 or aspect ratio {self._aspect_ratio:g} is outside "
+                    "the data of the airframe mass fit."
+                )
         if not constraint.feasible:
             notes.append(f"Requirements {constraint.verdict}: the wing is sized anyway.")
         if max(cl) > req.cl_max:
@@ -259,8 +346,10 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
         notes.extend(twist.assumptions)
 
         verdict = (
-            f"Wing {area:.2f} m^2, span {span:.2f} m, tip twist {twist.twist_tip:+.1f} deg"
+            f"Mass {total:.1f} kg, wing {area:.2f} m^2, span {span:.2f} m, tip twist "
+            f"{twist.twist_tip:+.1f} deg"
         )
+        trace = " -> ".join(f"{p.mass:.2f}" for p in passes) + " kg" if passes else "held"
         if not constraint.feasible:
             verdict += f"; requirements {constraint.verdict}"
         return WingDesignResults(
@@ -268,6 +357,10 @@ class WingDesignLoop(BaseAnalysis[WingDesignResults]):
             fidelity=self.fidelity,
             verdict=verdict,
             wing_loading=loading,
+            mass=total,
+            airframe_mass=structure,
+            mass_trace=trace,
+            mass_passes=passes,
             wing_area=area,
             span=span,
             root_chord=root,
