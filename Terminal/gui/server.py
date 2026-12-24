@@ -18,7 +18,6 @@ from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
 
 from Terminal.gui.catalog import (
     SOLVERS_BY_ID,
@@ -54,6 +53,10 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 #: The frontend as ``npm run build`` writes it. It is committed, so users need no Node.js.
 BUNDLE = Path(__file__).parent / "static"
+#: Media types of the built page. The system's own list can be wrong, above all on Windows.
+_ASSET_TYPES = {
+    ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2",
+}
 DEFAULT_PORT = 8765
 #: Seconds between two looks at the run while a page watches it.
 POLL_INTERVAL = 0.2
@@ -143,6 +146,11 @@ def _add_page(app: FastAPI, settings: GuiSettings) -> None:
         f"connect-src 'self' ws://127.0.0.1:{settings.port} ws://localhost:{settings.port}; "
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     )
+    # Read once: after an update of YAADO, a running server must not serve the newer page,
+    # which expects the newer API.
+    index = BUNDLE / "index.html"
+    html = index.read_text(encoding="utf-8") if index.is_file() else None
+    assets = {path.name: path.read_bytes() for path in (BUNDLE / "assets").glob("*.*")}
 
     @app.middleware("http")
     async def add_headers(
@@ -155,11 +163,10 @@ def _add_page(app: FastAPI, settings: GuiSettings) -> None:
 
     @app.get("/", include_in_schema=False)
     def page(token: str | None = None) -> HTMLResponse:
-        index = BUNDLE / "index.html"
-        if not index.is_file():
+        if html is None:
             return HTMLResponse("The frontend is not built: see Terminal/gui/README.md.", 500)
         response = HTMLResponse(
-            index.read_text(encoding="utf-8"),
+            html,
             headers={"Content-Security-Policy": policy, "Cache-Control": "no-store"},
         )
         if token is not None:
@@ -168,7 +175,16 @@ def _add_page(app: FastAPI, settings: GuiSettings) -> None:
             )
         return response
 
-    app.mount("/assets", StaticFiles(directory=BUNDLE / "assets", check_dir=False), "assets")
+    @app.get("/assets/{name}", include_in_schema=False)
+    def asset(name: str) -> Response:
+        if name not in assets:
+            raise NotFoundError(f"The page has no file {name}.")
+        return Response(
+            assets[name],
+            media_type=_ASSET_TYPES.get(Path(name).suffix, "application/octet-stream"),
+            # The build puts a hash of the content into each name.
+            headers={"Cache-Control": "max-age=31536000, immutable"},
+        )
 
 
 # ----------------------------------------------------------------------------- catalog

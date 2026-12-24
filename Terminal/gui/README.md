@@ -50,6 +50,8 @@ YAADO_URL='http://127.0.0.1:8765/?token=...' npm run dev
 | `npm test` | Runs the tests. |
 | `npm run build` | Checks the types and writes the page to `static/`. |
 
+A running server keeps the page it started with, so that the page and the API always match. Restart it to see a new build.
+
 Commit `schema.d.ts` and `static/` together with the change: CI builds both again and fails if they differ.
 
 The colors of both modes are in `src/theme.ts`. The drawings of solvers and components are in `src/components/icons.tsx`, by solver id and component type; a new solver without one gets the drawing of its discipline. The texts of the hover cards come from the server: a solver's `description`, and the first paragraphs of a component's docstring.

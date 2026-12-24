@@ -29,11 +29,28 @@ def test_requests_without_the_token_are_refused(stranger: TestClient, path: str)
     assert stranger.get(path, params={"token": "guess"}).status_code == 403
 
 
-def test_opening_the_link_stores_the_token(
-    stranger: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
-    monkeypatch.setattr(server, "BUNDLE", tmp_path)
+@pytest.fixture()
+def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A built page of two files."""
+    folder = tmp_path / "bundle"
+    (folder / "assets").mkdir(parents=True)
+    (folder / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (folder / "assets" / "index-1.js").write_text("first", encoding="utf-8")
+    monkeypatch.setattr(server, "BUNDLE", folder)
+    return folder
+
+
+def test_a_running_server_keeps_its_page_after_an_update(bundle: Path, stranger: TestClient) -> None:
+    (bundle / "index.html").write_text("<!doctype html>newer", encoding="utf-8")
+    (bundle / "assets" / "index-1.js").rename(bundle / "assets" / "index-2.js")
+    assert stranger.get("/", params={"token": "test-token"}).text == "<!doctype html>"
+    script = stranger.get("/assets/index-1.js")
+    assert script.text == "first"
+    assert script.headers["content-type"].startswith("text/javascript")
+    assert stranger.get("/assets/index-2.js").status_code == 404
+
+
+def test_opening_the_link_stores_the_token(bundle: Path, stranger: TestClient) -> None:
     page = stranger.get("/", params={"token": "test-token"})
     cookie = page.headers["set-cookie"]
     assert cookie.startswith(f"{cookie_name(8765)}=test-token")

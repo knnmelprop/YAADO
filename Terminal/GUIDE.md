@@ -10,9 +10,9 @@ Run from the repository root:
 uv run yaado
 ```
 
-(or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled.
+(or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled. After you update YAADO, stop it and start it again.
 
-![The Flight Deck in the browser: solvers on the left, the vehicle and results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
+![The Flight Deck in the browser: solvers on the left, the results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
 
 - **Main**: all vehicles and saved runs, a preview of the one you pick, and every analysis that YAADO offers. Click an analysis to open it in the Flight Deck.
 - **Hangar**: build a vehicle. The reference examples are read-only: use **Copy to edit** to start from one.
