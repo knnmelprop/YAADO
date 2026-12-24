@@ -42,6 +42,18 @@ with the heaviest weight, or `trim_cl`. One fixed twist cannot trim a statically
 two lift coefficients, so the run reports the moment left at the others for an elevator or
 elevons to take.
 
+## Camber
+
+One mean line, scaled by its maximum camber, is used along the whole span. It is read from the
+root airfoil (a symmetric one gets the NACA 2412 line shape at zero camber) and written for AVL
+as a thin section. `--set camber=2` changes it, and the trim twist follows.
+
+`--set optimize_camber=true` also finds the camber, together with the twist. It needs a static
+margin: without trim, camber loads the span like the angle of attack and has no optimum of its
+own. The untwisted and untrimmed reference cases use the camber of the design, so the reported
+saving and trim cost are those of twist and trim alone. The drag is induced drag only, so check a
+large camber against section polars.
+
 ## Checks
 
 * Unswept rectangular wing, aspect ratio 20: the twist at 1/3 and 2/3 span is within
@@ -54,5 +66,4 @@ elevons to take.
 
 ## Not modelled
 
-Body, camber, thickness, profile drag and stall. Camber changes the pitching moment, so the
-twist that trims a cambered wing differs from the one reported.
+Body, thickness, profile drag, stall and camber that varies along the span.

@@ -9,6 +9,7 @@ in AVL again, and those values are the ones reported.
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -28,7 +29,13 @@ from YAADO_Core.Foundation.analysis_base import (
 from YAADO_Core.Foundation.processes import run_in_child
 from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.airframe.airfoil_sections import (
+    Section,
+    naca_section,
+    section_from_airfoil,
+)
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_model import (
+    AvlAirfoil,
     AvlModel,
     AvlSection,
     AvlSurface,
@@ -41,6 +48,12 @@ STATIONS = (1.0 / 3.0, 2.0 / 3.0, 1.0)
 
 #: Twist and angle of attack of the samples the quadratic is fitted to [deg].
 SAMPLE_DEG = 2.0
+
+#: Camber beyond this is outside what a thin section at low Reynolds number does well [%].
+LARGE_CAMBER_PERCENT = 6.0
+
+#: Thickness of the sections written for AVL, which reads only their camber line.
+DECK_THICKNESS = 0.04
 
 #: Twist beyond this to trim means the wing alone is a poor way to do it [deg].
 LARGE_TWIST_DEG = 10.0
@@ -71,8 +84,11 @@ def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, ...], ...], ...]:
     from optvl import OVLSolver
 
     out = []
+    home = Path.cwd()
     for deck, targets in job.runs:
-        solver = OVLSolver(geo_file=deck)
+        # AVL looks for the section files of a deck in the working folder.
+        os.chdir(home / Path(deck).parent)
+        solver = OVLSolver(geo_file=Path(deck).name)
         points = []
         for target in targets:
             if job.trim_to_cl:
@@ -86,6 +102,7 @@ def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, ...], ...], ...]:
                 (alpha, float(totals["CL"]), float(totals["CDff"]), float(totals["Cm"]))
             )
         out.append(tuple(points))
+    os.chdir(home)
     return tuple(out)
 
 
@@ -126,6 +143,7 @@ class TwistResults(BaseAnalysisResults):
         twist_third: Twist at 1/3 semispan, positive nose up.
         twist_two_thirds: Twist at 2/3 semispan.
         twist_tip: Twist at the tip.
+        camber: Maximum camber of the sections [% chord], input or optimised.
         span_efficiency: Weighted e = sum(w cdi_elliptic) / sum(w cdi) with the twist.
         span_efficiency_untwisted: The same for the untwisted wing.
         drag_saving: Weighted induced drag saved against the untwisted wing [%].
@@ -142,6 +160,7 @@ class TwistResults(BaseAnalysisResults):
     twist_third: Degrees
     twist_two_thirds: Degrees
     twist_tip: Degrees
+    camber: Dimensionless
     span_efficiency: Dimensionless
     span_efficiency_untwisted: Dimensionless
     drag_saving: Dimensionless
@@ -155,10 +174,62 @@ class TwistResults(BaseAnalysisResults):
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("verdict", "span_efficiency")
 
 
+@dataclass(frozen=True)
+class MeanLine:
+    """Camber line of the sections, scaled to 1 % maximum camber.
+
+    Attributes:
+        x: Chord fractions.
+        z: Height over chord at 1 % maximum camber.
+    """
+
+    x: tuple[float, ...]
+    z: tuple[float, ...]
+
+    def section(self, camber_percent: float) -> Section:
+        """Thin section with this camber line at the given maximum camber."""
+        base = naca_section(f"00{round(100 * DECK_THICKNESS):02d}")
+        sides = [
+            tuple(
+                (x, z + camber_percent * float(np.interp(x, self.x, self.z))) for x, z in side
+            )
+            for side in (base.upper, base.lower)
+        ]
+        return Section("mean line", sides[0], sides[1], False, base.leading_edge_radius)
+
+
+def mean_line_of(airfoil: str) -> tuple[MeanLine, float]:
+    """Mean line of an airfoil and its maximum camber [%].
+
+    A symmetric airfoil gets the NACA 4-digit mean line with maximum camber at 0.4 chord,
+    so that camber can still be varied, and a camber of 0.
+    """
+    x = np.linspace(0.0, 1.0, 41)
+
+    def camber_of(section: Section) -> np.ndarray:
+        upper, lower = np.array(section.upper), np.array(section.lower)
+        return 0.5 * (np.interp(x, *upper.T) + np.interp(x, *lower.T))
+
+    z = camber_of(section_from_airfoil(airfoil))
+    peak = float(z[np.argmax(np.abs(z))])
+    camber = 100.0 * peak
+    if abs(camber) < 0.05:
+        z, peak, camber = camber_of(naca_section("2412")), 0.02, 0.0
+    shape = z / (100.0 * peak)
+    return MeanLine(tuple(x.tolist()), tuple(shape.tolist())), camber
+
+
 def wing_model(
-    wing: Wings, twist: tuple[float, ...], *, mach: float, n_chord: int, n_span: int
+    wing: Wings,
+    twist: tuple[float, ...],
+    camber_percent: float,
+    mean_line: MeanLine,
+    *,
+    mach: float,
+    n_chord: int,
+    n_span: int,
 ) -> AvlModel:
-    """AVL model of the wing alone, flat sections, with the given twist at :data:`STATIONS`."""
+    """AVL model of the wing alone, with the given twist at :data:`STATIONS` and camber."""
     area = wing.span**2 / wing.aspect_ratio
     root = 2.0 * area / (wing.span * (1.0 + wing.taper_ratio))
     semispan = 0.5 * wing.span
@@ -176,7 +247,7 @@ def wing_model(
                 ),
                 # A pointed tip would give AVL a section of zero chord.
                 chord=max(chord, 0.01 * root),
-                airfoil_file=None,
+                airfoil_file="section.dat",
                 controls=(),
                 n_span=n_span if index < len(STATIONS) else 0,
                 incidence=round(float(incidence), 6),
@@ -190,7 +261,7 @@ def wing_model(
         moment_origin_x=0.25 * root,
         surfaces=(AvlSurface("wing", "wing", n_chord, True, tuple(sections)),),
         body=None,
-        airfoils=(),
+        airfoils=(AvlAirfoil("section.dat", mean_line.section(camber_percent)),),
         control_names=(),
         assumptions=(),
     )
@@ -278,6 +349,8 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         mach: float = DEFAULT_MACH,
         static_margin: float | None = None,
         trim_cl: float | None = None,
+        camber: float | None = None,
+        optimize_camber: bool = False,
         **kwargs: Any,
     ) -> None:
         if kwargs:
@@ -300,6 +373,12 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         self._cl = np.array(cl_points, dtype=float)
         self._weights = np.array(weights, dtype=float) / sum(weights)
         self._mach = mach
+        self._mean_line, airfoil_camber = mean_line_of(self._wing.airfoil_root)
+        self._camber = airfoil_camber if camber is None else camber
+        self._optimize_camber = optimize_camber
+        if optimize_camber and static_margin is None:
+            # Uniform camber loads the span like the angle of attack: only trim tells them apart.
+            raise ValueError("Camber can only be optimised with trim: give a static margin.")
         self._static_margin = static_margin
         self._trim_point: int | None = None
         if static_margin is not None:
@@ -320,12 +399,17 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         *,
         trim_to_cl: bool = False,
     ) -> list[np.ndarray]:
-        """Write one deck per (twist, targets) case and return (alpha, CL, CDi, Cm) rows."""
+        """Write one deck per (geometry, targets) case and return (alpha, CL, CDi, Cm) rows.
+
+        A geometry is the twist at :data:`STATIONS` followed by the camber [%].
+        """
         runs = []
-        for number, (twist, targets) in enumerate(cases):
+        for number, (geometry, targets) in enumerate(cases):
             model = wing_model(
                 self._wing,
-                twist,
+                geometry[:-1],
+                geometry[-1],
+                self._mean_line,
                 mach=self._mach,
                 n_chord=self.CHORDWISE_VORTICES,
                 n_span=self.SPANWISE_VORTICES,
@@ -346,6 +430,9 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             )
         except subprocess.TimeoutExpired as exc:
             raise AvlError(f"AVL did not finish within {self.TIMEOUT_S:g} s") from exc
+        # AVL reports a section file it cannot read only on the console, and uses a flat plate.
+        if "not found" in outcome.log.lower() or "error" in outcome.log.lower():
+            raise AvlError(f"AVL could not read the model:\n{outcome.log.strip()[-2000:]}")
         return [np.array(rows) for rows in outcome.value]
 
     def _compute(self) -> TwistResults:
@@ -354,12 +441,16 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
 
     def _optimise(self, folder: Path) -> TwistResults:
         n = len(STATIONS)
-        unit = np.eye(n) * SAMPLE_DEG
-        twists = [np.zeros(n), *unit, *-unit, *(a + b for a, b in combinations(unit, 2))]
+        unit = np.eye(n + 1) * SAMPLE_DEG
+        offsets = [np.zeros(n + 1), *unit, *-unit, *(a + b for a, b in combinations(unit, 2))]
+        base = np.zeros(n + 1)
+        base[-1] = self._camber
+        geometries = [base + offset for offset in offsets]
         alphas = (-SAMPLE_DEG, 0.0, SAMPLE_DEG, 2.0 * SAMPLE_DEG)
-        sampled = self._run(folder / "samples", [(tuple(t), alphas) for t in twists])
+        sampled = self._run(folder / "samples", [(tuple(g), alphas) for g in geometries])
 
-        x = np.array([(alpha, *twist) for twist in twists for alpha in alphas])
+        # Variables: alpha [deg], twist at the stations [deg], camber off the input [%].
+        x = np.array([(alpha, *offset) for offset in offsets for alpha in alphas])
         rows = np.concatenate(sampled)
         design = np.column_stack([np.ones(len(x)), x])
         linear = np.linalg.lstsq(design, rows[:, 1], rcond=None)[0]
@@ -368,7 +459,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         area = self._wing.span**2 / self._wing.aspect_ratio
         chord = area / self._wing.span
         x_ref = wing_model(
-            self._wing, (0.0,) * n, mach=self._mach, n_chord=1, n_span=4
+            self._wing, (0.0,) * n, 0.0, self._mean_line, mach=self._mach, n_chord=1, n_span=4
         ).moment_origin_x
         trim = None
         x_cg = None
@@ -381,18 +472,46 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             trim = (self._trim_point, float(moment[0]), moment[1:])
 
         def solve(
-            cl: np.ndarray, weights: np.ndarray, with_trim: tuple[int, float, np.ndarray] | None
+            cl: np.ndarray,
+            weights: np.ndarray,
+            with_trim: tuple[int, float, np.ndarray] | None,
         ) -> np.ndarray:
-            return optimum_twist(
-                gradient, hessian, linear[0], linear[1:], cl, weights, with_trim
+            """Optimum geometry: twist at the stations and camber."""
+            # Without trim, camber loads the span like the angle of attack: it is held.
+            size = 1 + n + int(self._optimize_camber and with_trim is not None)
+            held = np.zeros(n + 2)  # in the variables of the fit
+            held[-1] = camber_held - self._camber
+            slopes = with_trim
+            if with_trim is not None:
+                slopes = (
+                    with_trim[0],
+                    with_trim[1] + float(with_trim[2] @ held),
+                    with_trim[2][:size],
+                )
+            offset = optimum_twist(
+                (gradient + hessian @ held)[:size],
+                hessian[:size, :size],
+                linear[0] + float(linear[1:] @ held),
+                linear[1 : 1 + size],
+                cl,
+                weights,
+                slopes,
             )[0]
+            geometry = base + held[1:]
+            geometry[: size - 1] += offset
+            return geometry
 
-        twist = solve(self._cl, self._weights, trim)
+        camber_held = self._camber
+        geometry = solve(self._cl, self._weights, trim)
+        # The untwisted and untrimmed references use the camber of the design.
+        camber_held = float(geometry[n])
+        reference = base.copy()
+        reference[n] = camber_held
         free = solve(self._cl, self._weights, None)
         targets = tuple(float(cl) for cl in self._cl)
         cases = [
-            (tuple(twist), targets),
-            ((0.0,) * n, targets),
+            (tuple(geometry), targets),
+            (tuple(reference), targets),
             (tuple(free), targets),
             *((tuple(solve(np.array([cl]), np.ones(1), None)), (float(cl),)) for cl in self._cl),
         ]
@@ -401,8 +520,12 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             # The moment fit is slightly off at large angles: correct it once with AVL's value.
             point, moment_zero, slopes = trim
             residual = checked[0][point, 3] + checked[0][point, 1] * (x_cg - x_ref) / chord
-            twist = solve(self._cl, self._weights, (point, moment_zero + residual, slopes))
-            checked[0] = self._run(folder / "trimmed", [(tuple(twist), targets)], trim_to_cl=True)[0]
+            camber_held = self._camber
+            geometry = solve(self._cl, self._weights, (point, moment_zero + residual, slopes))
+            checked[0] = self._run(
+                folder / "trimmed", [(tuple(geometry), targets)], trim_to_cl=True
+            )[0]
+        twist, camber = geometry[:n], float(geometry[n])
 
         aspect_ratio = self._wing.span**2 / area
         points = tuple(
@@ -449,6 +572,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             twist_third=float(twist[0]),
             twist_two_thirds=float(twist[1]),
             twist_tip=float(twist[2]),
+            camber=camber,
             span_efficiency=weighted("cdi_elliptic") / shared,
             span_efficiency_untwisted=weighted("cdi_elliptic") / flat,
             drag_saving=saving,
@@ -458,18 +582,18 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             trim_cl=trim_cl,
             trim_cost=cost,
             points=points,
-            assumptions=_notes(self._static_margin, trim_cl, twist),
+            assumptions=_notes(self._static_margin, trim_cl, twist, camber),
         )
 
 
 def _notes(
-    static_margin: float | None, trim_cl: float | None, twist: np.ndarray
+    static_margin: float | None, trim_cl: float | None, twist: np.ndarray, camber: float
 ) -> tuple[str, ...]:
     """What the run leaves out, and whether the trim is a sensible one."""
     notes = [
         (
-            "Wing alone, flat sections, inviscid: induced drag only, no camber, profile drag "
-            "or stall."
+            "Wing alone, thin sections with one camber along the span, inviscid: induced drag "
+            "only, no profile drag or stall."
         )
     ]
     if static_margin is None:
@@ -484,6 +608,10 @@ def _notes(
                 f"Trim needs more than {LARGE_TWIST_DEG:g} deg of twist: this wing needs a "
                 "tail, sweep or a reflexed section instead."
             )
+    if abs(camber) > LARGE_CAMBER_PERCENT:
+        notes.append(f"Camber of {camber:.1f} % is large; check it against section polars.")
+    elif camber < 0.0:
+        notes.append("Negative camber stands for a reflexed section, which will have less lift.")
     return tuple(notes)
 
 

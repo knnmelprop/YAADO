@@ -16,6 +16,7 @@ from YAADO_Core.modules.wind_tunnel.methods.twist_optimization.analysis import (
     TwistOptimization,
     TwistResults,
     fit_quadratic,
+    mean_line_of,
     optimum_twist,
 )
 
@@ -155,3 +156,36 @@ def test_trim_zeroes_the_moment_at_the_chosen_point() -> None:
 def test_trim_cl_needs_a_static_margin() -> None:
     with pytest.raises((ValueError, RuntimeError), match="static margin|optvl|OptVL"):
         _run(_wing(), trim_cl=0.5)
+
+
+def test_mean_line_of_the_airfoil() -> None:
+    line, camber = mean_line_of("NACA2412")
+    symmetric, none = mean_line_of("NACA0009")
+
+    assert camber == pytest.approx(2.0, rel=0.01)
+    assert max(line.z) == pytest.approx(0.01, rel=0.01)
+    assert none == 0.0 and max(symmetric.z) > 0.0
+
+
+@needs_avl
+def test_camber_changes_the_twist_that_trims() -> None:
+    flat = _run(_wing(), static_margin=0.05, camber=0.0)
+    cambered = _run(_wing(), static_margin=0.05, camber=2.0)
+
+    # Camber pitches the nose down, so the wing needs more washout to trim.
+    assert cambered.twist_tip < flat.twist_tip - 0.5
+    assert cambered.points[1].cm == pytest.approx(0.0, abs=2e-4)
+
+
+@needs_avl
+def test_optimised_camber_is_no_worse_than_a_fixed_one() -> None:
+    fixed = _run(_wing(), static_margin=0.05, camber=2.0)
+    free = _run(_wing(), static_margin=0.05, camber=2.0, optimize_camber=True)
+
+    assert free.span_efficiency >= fixed.span_efficiency - 1e-3
+    assert free.points[1].cm == pytest.approx(0.0, abs=5e-4)
+
+
+def test_camber_is_only_optimised_with_trim() -> None:
+    with pytest.raises((ValueError, RuntimeError), match="static margin|optvl|OptVL"):
+        _run(_wing(), optimize_camber=True)
