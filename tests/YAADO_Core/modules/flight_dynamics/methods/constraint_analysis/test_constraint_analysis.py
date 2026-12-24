@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,10 +22,10 @@ from YAADO_Core.modules.flight_dynamics.methods.constraint_analysis.analysis imp
 
 REPO_ROOT = Path(__file__).resolve().parents[6]
 HARPOON_TOML = REPO_ROOT / "Hangar" / "examples" / "AGM-84_HARPOON" / "AGM-84_HARPOON.toml"
-UAV = {"mass": 25.0, "thrust": 180.0, "wing_area": 0.9, "aspect_ratio": 8.0}
+UAV: dict[str, Any] = {"mass": 25.0, "thrust": 180.0, "wing_area": 0.9, "aspect_ratio": 8.0}
 
 
-def _run(vehicle: BaseVehicleConfig | None = None, **params: float) -> ConstraintResults:
+def _run(vehicle: BaseVehicleConfig | None = None, **params: Any) -> ConstraintResults:
     analysis = ConstraintAnalysis("constraint_analysis")
     analysis.setup(vehicle or BaseVehicleConfig(name="uav"), enable_logging=False, **params)
     return analysis.execute()
