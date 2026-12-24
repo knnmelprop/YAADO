@@ -14,11 +14,22 @@ uv run yaado
 
 ![The Flight Deck in the browser: solvers on the left, the vehicle and results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
 
-- **Main**: all vehicles and saved runs, with a preview of the one you pick.
-- **Hangar**: view the vehicle in 3D, add components from the Component Store and edit their values. A valid edit is saved at once; a wrong value is marked and not saved. The reference examples are read-only: use **Copy to edit** to start from one.
+- **Main**: all vehicles and saved runs, a preview of the one you pick, and every analysis that YAADO offers. Click an analysis to open it in the Flight Deck.
+- **Hangar**: build a vehicle. The reference examples are read-only: use **Copy to edit** to start from one.
 - **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing.
 
+Change the vehicle with its name at the top. Point at a solver or a component to read what it does.
+
+In the Hangar:
+
+- To add a component, click **Add** or drag it from the Component Store onto the vehicle. Fins and wings land where you drop them.
+- To select a component, click it in the 3D view or in the list. `Ctrl`+click selects several, to remove them together. **Undo** brings them back.
+- To move selected fins, wings or the center of gravity, drag them along the body.
+- Values are saved as you type. A wrong value is marked and not saved.
+
 The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or click in a plot. Drag in a plot to zoom, and double-click to reset. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
+
+Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
 
 Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends.
 
@@ -28,6 +39,8 @@ Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU
 | `r` | Run the solver |
 | `a`, `x`, `c` | Add to the pipeline, run it, clear it |
 | `k` | Cancel the run |
+| `Delete` | Remove the selected components in the Hangar |
+| `Esc` | Clear the selection |
 | `d` | Switch between dark and light mode |
 
 | Option | Effect |

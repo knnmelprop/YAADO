@@ -24,7 +24,7 @@
 
 The server imports no vehicle and no solver by name: solvers come from `REPAIRED_SOLVERS`, components from the registries in `ComponentStore`. Values cross the API in SI units; the frontend picks kilometers or kilopascals for display.
 
-The server can run solvers and write files, so it listens on `127.0.0.1` only. A request needs the token of this start (in a cookie or the `X-YAADO-Token` header), the right `Host`, and no foreign `Origin`. Only the files in `static/assets/` load without a token.
+The server can run solvers and write files, so it listens on `127.0.0.1` only. A request needs the token of this start (in a cookie or the `X-YAADO-Token` header), the right `Host`, and no foreign `Origin`. Only the files in `static/assets/` load without a token. `POST /api/flightlog/open` hands a file to the system's program for it, so it takes only the file types in `_OPENABLE`: a run folder may come from someone else, and must not be able to start a program.
 
 ## Working on the Frontend
 
@@ -52,7 +52,9 @@ YAADO_URL='http://127.0.0.1:8765/?token=...' npm run dev
 
 Commit `schema.d.ts` and `static/` together with the change: CI builds both again and fails if they differ.
 
-The colors of both modes are in `src/theme.ts`. Do not write types for API data by hand; import them from `src/api/client.ts`.
+The colors of both modes are in `src/theme.ts`. The drawings of solvers and components are in `src/components/icons.tsx`, by solver id and component type; a new solver without one gets the drawing of its discipline. The texts of the hover cards come from the server: a solver's `description`, and the first paragraphs of a component's docstring.
+
+Do not write types for API data by hand; import them from `src/api/client.ts`.
 
 ## Tests
 
