@@ -652,3 +652,24 @@ def test_neuralfoil_agrees_with_thin_airfoil_theory_on_a_naca_2412() -> None:
     assert slope == pytest.approx(2.0 * math.pi, rel=0.12)
     assert -result.cl[0] / slope == pytest.approx(math.radians(-2.1), abs=math.radians(0.5))
     assert result.min_confidence > 0.7
+
+
+@pytest.mark.skipif(xfoil_runner.xfoil_problem() is not None, reason="needs a working XFOIL")
+def test_tripped_naca_0012_matches_the_ladson_wind_tunnel_data() -> None:
+    """Ladson, NASA TM 4074 (1988): Re 6e6, M 0.15, 180 grit trip; alpha, CL, CD."""
+    measured = ((0.04, -0.0013, 0.00811), (4.06, 0.4365, 0.00814), (10.18, 1.0809, 0.01165))
+    run = xfoil_runner.run_xfoil(
+        xfoil_runner.xfoil_executable() or "",
+        xfoil_runner.resolve_airfoil("NACA0012"),
+        6e6,
+        0.15,
+        9.0,
+        xfoil_runner.alpha_schedule(0.0, 11.0, 1.0),
+        100,
+        30.0,
+        xtr_top=0.05,
+        xtr_bottom=0.05,
+    )
+    for alpha, cl, cd in measured:
+        assert np.interp(alpha, run.polar.alpha, run.polar.cl) == pytest.approx(cl, abs=0.08)
+        assert np.interp(alpha, run.polar.alpha, run.polar.cd) == pytest.approx(cd, rel=0.05)

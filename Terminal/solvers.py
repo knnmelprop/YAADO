@@ -126,6 +126,7 @@ from YAADO_Core.modules.wind_tunnel.methods.airfoil_screening import (
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.flap_schedule import analysis as flaps
 from YAADO_Core.modules.wind_tunnel.methods.induced_drag.analysis import (
     TrefftzInducedDragAnalysis,
     TrefftzInducedDragResults,
@@ -1442,6 +1443,145 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="How many of the best NeuralFoil candidates XFOIL recomputes",
                 min_value=1,
                 max_value=10,
+            ),
+            SolverParam(
+                name="mach",
+                label="Flight Mach",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_MACH,
+                description="Flight Mach number",
+                min_value=0.0,
+                max_value=XFOILAnalysis.MAX_MACH,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Flight Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA flight altitude above MSL",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            SolverParam(
+                name="n_crit",
+                label="Transition Ncrit",
+                symbol="Ncrit",
+                unit="-",
+                param_type=float,
+                default=XFOILAnalysis.DEFAULT_N_CRIT,
+                description="9 average wind tunnel, 11-13 clean free flight, 4-8 turbulent air",
+                min_value=0.1,
+                max_value=20.0,
+            ),
+            SolverParam(
+                name="xtr_top",
+                label="Trip Upper x/c",
+                symbol="xtr↑",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="xtr_bottom",
+                label="Trip Lower x/c",
+                symbol="xtr↓",
+                unit="-",
+                param_type=float,
+                default=1.0,
+                description="Forced transition; 1 leaves it free",
+                min_value=0.001,
+                max_value=1.0,
+            ),
+            SolverParam(
+                name="reynolds",
+                label="Reynolds Number",
+                symbol="Re",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Blank uses the surface chord, Mach and altitude",
+                min_value=XFOILAnalysis.MIN_REYNOLDS,
+                placeholder="flight",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="flap_schedule",
+        name="Flap Schedule (XFOIL)",
+        discipline="AERODYNAMICS",
+        fidelity=flaps.FlapScheduleAnalysis.fidelity,
+        solver_cls=flaps.FlapScheduleAnalysis,
+        description=(
+            "XFOIL polars of a plain flap at several deflections and the deflection with the "
+            "least drag at each flight point, checked against thin-airfoil theory."
+        ),
+        required_components_desc="A wing or fin set with an airfoil, and xfoil on PATH.",
+        headline_outputs=(
+            ("schedule", "-", "Best Deflection per Flight Point (XFOIL)"),
+            ("flap_effectiveness", "-", "Flap Lift, XFOIL / Thin Airfoil"),
+            ("flap_lift_slope_xfoil", "1/rad", "Flap Lift Slope (XFOIL)"),
+            ("flap_lift_slope_thin", "1/rad", "Flap Lift Slope (Thin Airfoil)"),
+            ("reynolds", "-", "Reynolds Number"),
+        ),
+        parameters=(
+            SolverParam(
+                name="surface",
+                label="Surface",
+                symbol="surf",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Surface that carries the flap",
+                placeholder="only one",
+                choices=aero_surface_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="airfoil",
+                label="Airfoil",
+                symbol="foil",
+                unit="",
+                param_type=str,
+                default=None,
+                description="Blank uses the surface's airfoil",
+                placeholder="surface's own",
+                choices=airfoil_choices,
+            ),
+            SolverParam(
+                name="flap_chord_ratio",
+                label="Flap Chord",
+                symbol="cf/c",
+                unit="-",
+                param_type=float,
+                default=flaps.FlapScheduleAnalysis.DEFAULT_FLAP_CHORD_RATIO,
+                description="Flap chord as a fraction of the section chord",
+                min_value=0.05,
+                max_value=0.5,
+            ),
+            SolverParam(
+                name="deflections_deg",
+                label="Deflections",
+                symbol="δ",
+                unit="deg",
+                param_type=str,
+                default=flaps.FlapScheduleAnalysis.DEFAULT_DEFLECTIONS,
+                description="Flap angles, comma separated, positive down",
+            ),
+            SolverParam(
+                name="flight_cl",
+                label="Flight CL",
+                symbol="CL",
+                unit="-",
+                param_type=str,
+                default=flaps.FlapScheduleAnalysis.DEFAULT_FLIGHT_CL,
+                description="Lift coefficients to pick a deflection for, comma separated",
             ),
             SolverParam(
                 name="mach",
@@ -3004,6 +3144,15 @@ def check_solver_compatibility(
             return False, "Missing wing or fin set (the chord sets the Reynolds number)"
         return True, f"Ready ({', '.join(surfaces)})"
 
+    if descriptor.solver_id == "flap_schedule":
+        problem = xfoil_runner.xfoil_problem()
+        if problem is not None:
+            return False, problem
+        surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
+        if not surfaces:
+            return False, "Missing wing or fin set to carry the flap"
+        return True, f"Ready ({', '.join(surfaces)})"
+
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
         if not surfaces:
@@ -3161,6 +3310,9 @@ def _save_run_artifacts(
     elif isinstance(results, screening.AirfoilScreeningResults):
         logger.save_figure(screening.plot_screening(results), "screening.png", show=False)
         logger.save_artifact("screening.csv", screening.format_csv(results))
+    elif isinstance(results, flaps.FlapScheduleResults):
+        logger.save_figure(flaps.plot_flap_schedule(results), "flap_schedule.png", show=False)
+        logger.save_artifact("flap_polars.csv", flaps.format_csv(results))
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
     elif isinstance(results, AvlResults):

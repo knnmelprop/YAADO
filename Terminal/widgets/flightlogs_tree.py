@@ -80,6 +80,7 @@ class FlightLogsTree(Tree[Path | None]):
         "datcom_class_stability": "DATCOM-Class Stability",
         "ackeret_fin_check": "Ackeret Fin Check",
         "airfoil_screening": "Airfoil Screening",
+        "flap_schedule": "Flap Schedule",
         "xfoil_polar": "XFOIL Polar",
         "avl_vortex_lattice": "AVL Vortex Lattice",
         "su2_euler_decks": "SU2 Euler Decks",

@@ -30,6 +30,7 @@ ANALYSIS_DISPLAY_NAMES: dict[str, str] = {
     "datcom_class_stability": "DATCOM-Class Supersonic Stability",
     "ackeret_fin_check": "Ackeret Supersonic Fin Check",
     "airfoil_screening": "Airfoil Screening",
+    "flap_schedule": "Flap Schedule",
     "xfoil_polar": "XFOIL Section Polar",
     "avl_vortex_lattice": "AVL Vortex Lattice",
     "su2_euler_decks": "SU2 Euler Config Decks",

@@ -51,6 +51,14 @@ For example, NACA 2412 at $`Re = 5 \times 10^5`$, $`M = 0`$, `n_crit` 9, -4 to 1
 | free | 0.0063 | 0.006 | 0.0001 |
 | tripped at 0.05 | 0.0127 | 0.004 | 0.0001 |
 
+### Comparison with wind tunnel data
+
+NACA 0012 at $`Re = 6 \times 10^6`$, $`M = 0.15`$, against Ladson, NASA TM 4074 (1988), 180 grit trip, as distributed by the [Turbulence Modeling Resource](https://tmbwg.github.io/turbmodels/naca0012_val.html). XFOIL with `n_crit` 9:
+
+![XFOIL against Ladson's NACA 0012 data](images/ladson_naca0012.png)
+
+With transition tripped at 0.05, like the tunnel model, drag is within 5 % from -4 to 11 deg and about 7 % high at 12-13 deg. Lift agrees to about 0.01 within 2 deg of zero and is 6-8 % high from 4 to 13 deg. Leaving transition free instead underpredicts the drag by about a third near zero lift. This is one section at one high Reynolds number; it says nothing about low Reynolds numbers.
+
 **Limits:**
 * A 2-D section. A finite surface has a lower lift slope and an earlier stall, and it adds induced drag. Use a vortex-lattice method for the whole surface.
 * Below a Reynolds number of about 50 000, laminar separation bubbles dominate and XFOIL is less reliable; the run warns.

@@ -388,16 +388,31 @@ def parse_geometry(text: str) -> AirfoilGeometry:
 
 
 def paneled_geometry(
-    executable: str, source: AirfoilSource, cancel_token: CancelToken | None = None
+    executable: str,
+    source: AirfoilSource,
+    cancel_token: CancelToken | None = None,
+    flap: tuple[float, float] | None = None,
 ) -> AirfoilGeometry:
     """Coordinates of a section as XFOIL panels it, without solving any flow.
+
+    Args:
+        executable: XFOIL executable.
+        source: Airfoil to panel.
+        cancel_token: Kills the running XFOIL call when cancelled.
+        flap: Hinge x/c and deflection [deg, positive down] of a plain flap hinged at
+            mid thickness.
 
     Raises:
         RuntimeError: If XFOIL crashes or cannot build the airfoil.
         RunCancelledError: If the run was cancelled.
     """
     load = f"NACA {source.naca_digits}" if source.naca_digits else f"LOAD {_AIRFOIL_FILE}"
-    deck = "\n".join(["PLOP", "G F", "", load, "PANE", f"SAVE {_GEOMETRY_FILE}", "", "QUIT"]) + "\n"
+    bend = []
+    if flap is not None:
+        # GDES FLAP: hinge x, 999 to give y as a fraction of thickness, that fraction, angle.
+        bend = ["GDES", "FLAP", f"{flap[0]:g}", "999", "0.5", f"{flap[1]:g}", "eXec", ""]
+    lines = ["PLOP", "G F", "", load, *bend, "PANE", f"SAVE {_GEOMETRY_FILE}", "", "QUIT"]
+    deck = "\n".join(lines) + "\n"
     cannot_build = f"XFOIL could not build the airfoil '{source.name}': {BUILD_HINT}"
     with tempfile.TemporaryDirectory(prefix="yaado_xfoil_") as tmp:
         workdir = Path(tmp)
