@@ -60,7 +60,7 @@ function grouped(value: number, digits: number, trim: boolean): string {
   return text.replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, "\u2009");
 }
 
-/** `12-24 10:04`, as the cockpit writes the time of a run. */
+/** The time of a run as `12-24 10:04`. */
 export function formatRunTime(iso: string | null | undefined): string {
   return iso ? `${iso.slice(5, 10)} ${iso.slice(11, 16)}` : "";
 }

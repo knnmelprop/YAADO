@@ -9,7 +9,7 @@ export interface Installed {
   component: Record<string, unknown> & { type?: string };
 }
 
-/** Components of a vehicle in the order the cockpit lists them. */
+/** Components of a vehicle in the order the Hangar lists them. */
 export function installedComponents(config: VehicleConfig): Installed[] {
   const groups = (["bodies", "aero_surfaces", "propulsion"] as const).flatMap((store) =>
     Object.entries(config[store] ?? {}).map(([name, component]) => ({ store, name, component: { ...component } })),

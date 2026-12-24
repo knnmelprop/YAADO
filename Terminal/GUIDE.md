@@ -1,6 +1,6 @@
-# YAADO Terminal Guide
+# YAADO Guide
 
-YAADO runs in three ways: in the browser, for building vehicles and exploring results; as a cockpit inside the terminal; and as a one-line bare mode for scripts and batch jobs.
+YAADO runs in two ways: in the browser, for building vehicles and exploring results; and as a one-line bare mode for scripts and batch jobs.
 
 ## Browser GUI
 
@@ -11,6 +11,9 @@ uv run yaado
 ```
 
 (or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled. After you update YAADO, stop it and start it again.
+
+> [!IMPORTANT]
+> YAADO keeps your vehicles in `Hangar/` and your runs in `FlightLogs/` of the folder you start it in, so always start it from the same one. In a folder without a `Hangar/`, it uses those of the repository.
 
 ![The Flight Deck in the browser: solvers on the left, the results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
 
@@ -31,7 +34,7 @@ The results of a run have a slider: move it to read every quantity at that time,
 
 Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
 
-Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends.
+Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends. A cancelled solver saves no run, and the rest of the pipeline is skipped.
 
 | Key | Action |
 |---|---|
@@ -55,29 +58,9 @@ The page is only for your computer: YAADO listens on `127.0.0.1`, and the addres
 ssh -L 8765:127.0.0.1:8765 user@machine
 ```
 
-## Cockpit in the Terminal
-
-```bash
-uv run yaado tui
-```
-
-> [!IMPORTANT]
-> Saved vehicles and solver outputs are written to `Hangar/` and `FlightLogs/` relative to the current directory, so launch from the repository root to keep them where the cockpit lists them. The browser GUI does the same; started from a folder without a `Hangar/`, it uses the repository.
-
-> [!TIP]
-> The cockpit needs a terminal of at least 110 columns by 28 rows; below that it hides the UI and asks you to maximize the window.
-
-The cockpit has three tabs, and the footer always shows the keys available in the focused panel:
-
-- **Main**: landing dashboard with solver readiness, the active vehicle and recent FlightLogs runs.
-- **Hangar**: browse vehicles in `Hangar/`, fork the read-only references in `Hangar/examples/`, and assemble or edit vehicles from the Component Store.
-- **Flight Deck**: tune solver parameters, stage and run pipelines, and review past runs in `FlightLogs/`.
-
-Flight Deck solvers run in the background, so you can keep using the cockpit while a slow solver such as XFOIL runs. The results card shows the solver that is running, and the results replace it when the solver finishes. Only one run at a time is possible: the run buttons are disabled until it finishes. To cancel the run, press `k` or `Esc` on the Flight Deck. XFOIL, Gmsh and SU2 are stopped at once; the other solvers are quick and stop when their calculation ends. A cancelled solver saves no FlightLogs run, and the later stages of a pipeline do not run. If you quit during a run, YAADO cancels it and exits at once.
-
 ## Bare Mode (`-b`)
 
-`yaado -b` runs a single solver in one line, with no prompts and no UI. Results and FlightLogs artifacts are identical to a Flight Deck run.
+`yaado -b` runs a single solver in one line, with no prompts and no GUI. Results and FlightLogs artifacts are identical to a Flight Deck run.
 
 ```bash
 # List solvers, their parameters, defaults and units

@@ -1,7 +1,8 @@
-"""Tests for the UI-free solver catalog: parameter parsing and shared solver execution."""
+"""Tests for the UI-free solver catalog: compatibility, parameter parsing and execution."""
 
 from __future__ import annotations
 
+import re
 import signal
 import subprocess
 from pathlib import Path
@@ -14,6 +15,7 @@ from Terminal.solvers import (
     COMMON_AIRFOILS,
     REPAIRED_SOLVERS,
     Choice,
+    PipelineStage,
     SolverDescriptor,
     SolverParam,
     aero_surface_choices,
@@ -24,8 +26,12 @@ from Terminal.solvers import (
     mesh_domain_choices,
     mesh_file_choices,
     mesh_surface_choices,
+    resolve_fins_name,
+    run_stage,
     step_file_choices,
 )
+from YAADO_Core.ComponentStore import RamjetEngine
+from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -38,6 +44,9 @@ from YAADO_Core.modules.airframe.generator_methods import openvsp
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
 from YAADO_Core.modules.airframe.mesher_methods import gmsh_euler
 from YAADO_Core.modules.flight_dynamics.containers import PointMassBoostResults
+from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
+    PointMass3DOFBoostAnalysis,
+)
 from YAADO_Core.modules.powerplant.containers import (
     ConicalInletResults,
     GrzywkaCycleResults,
@@ -45,11 +54,17 @@ from YAADO_Core.modules.powerplant.containers import (
     MultiShockInletResults,
     RamjetCycleResults,
 )
+from YAADO_Core.modules.powerplant.cycle_methods.heiser_pratt import (
+    HeiserPrattCycleAnalysis,
+)
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
     BarrowmanExtendedResults,
     BarrowmanStabilityResults,
     DatcomStabilityResults,
+)
+from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
+    BarrowmanStabilityAnalysis,
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
     AvlResults,
@@ -62,6 +77,100 @@ from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
 HARPOON_PATH = Path("Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml")
 ALVRJ_PATH = Path("Hangar/examples/ALVRJ/ALVRJ.toml").resolve()
+
+# Pictographs. Greek letters, arrows and mathematical symbols stay allowed.
+EMOJI = re.compile("[\U0001f1e6-\U0001faff\u2600-\u27bf]")
+
+
+def test_catalog_lists_only_repaired_solvers() -> None:
+    """The catalog holds the verified solvers, in the order the interfaces show them."""
+    assert [d.solver_id for d in REPAIRED_SOLVERS] == [
+        "point_mass_3dof_boost",
+        "parachute_descent",
+        "heiser_pratt_cycle",
+        "mattingly_cycle",
+        "grzywka_nozzle",
+        "conical_inlet",
+        "multi_shock_inlet",
+        "xfoil_polar",
+        "avl_vortex_lattice",
+        "su2_euler_decks",
+        "su2_euler",
+        "gmsh_euler_mesh",
+        "gmsh_step_slicer",
+        "openvsp_model",
+        "barrowman_stability",
+        "barrowman_extended",
+        "datcom_class_stability",
+        "ackeret_fin_check",
+        "launch_angle_optimizer",
+        "bates_grain",
+    ]
+
+    trajectory = REPAIRED_SOLVERS[0]
+    assert trajectory.solver_cls is PointMass3DOFBoostAnalysis
+    assert trajectory.fidelity == FidelityLevel.LEVEL_0
+    assert trajectory.discipline == "FLIGHT DYNAMICS"
+
+    ramjet = _ramjet_descriptor()
+    assert ramjet.solver_cls is HeiserPrattCycleAnalysis
+    assert ramjet.fidelity == FidelityLevel.LEVEL_2
+    assert ramjet.discipline == "PROPULSION"
+
+    assert _stability_descriptor().solver_cls is BarrowmanStabilityAnalysis
+
+
+def test_catalog_texts_have_no_emojis() -> None:
+    """No text of a solver that an interface shows contains an emoji."""
+    for d in REPAIRED_SOLVERS:
+        texts = [d.name, d.discipline, d.description, d.required_components_desc]
+        texts += [text for _, unit, title in d.headline_outputs for text in (unit, title)]
+        texts += [text for p in d.parameters for text in (p.label, p.unit, p.description)]
+        assert not [text for text in texts if EMOJI.search(text)], d.solver_id
+
+
+def test_boost_compatibility_names_the_missing_part() -> None:
+    """The boost needs a vehicle with a booster, a body and a mass, and says which is missing."""
+    boost = REPAIRED_SOLVERS[0]
+    ready, message = check_solver_compatibility(boost, None)
+    assert not ready
+    assert "No active vehicle loaded" in message
+
+    no_booster = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    no_booster.propulsion.clear()
+    no_body = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    no_body.bodies.clear()
+    no_mass = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    no_mass.mass_properties = None
+    for vehicle, missing in (
+        (BaseVehicleConfig(name="EmptyRocket"), "booster propulsion"),
+        (no_booster, "booster propulsion"),
+        (no_body, "fuselage/body"),
+        (no_mass, "positive total_mass"),
+    ):
+        ready, message = check_solver_compatibility(boost, vehicle)
+        assert not ready
+        assert missing in message
+
+
+@pytest.mark.parametrize("path", [HARPOON_PATH, ALVRJ_PATH])
+def test_boost_is_ready_for_the_reference_examples(path: Path) -> None:
+    """Both reference vehicles can run the boost."""
+    ready, message = check_solver_compatibility(
+        REPAIRED_SOLVERS[0], BaseVehicleConfig.from_toml(path)
+    )
+    assert ready
+    assert "Ready" in message
+
+
+def test_boost_picks_the_fins_among_the_surfaces() -> None:
+    """The fin set is chosen by its name, and a vehicle without surfaces has none."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    assert next(iter(vehicle.aero_surfaces)) != "aft_control_fins"
+    assert resolve_fins_name(vehicle) == "aft_control_fins"
+
+    vehicle.aero_surfaces.clear()
+    assert resolve_fins_name(vehicle) is None
 
 
 def _param(
@@ -153,6 +262,65 @@ def test_execute_solver_skips_sweep_artifacts(
 
 def _ramjet_descriptor() -> SolverDescriptor:
     return next(d for d in REPAIRED_SOLVERS if d.solver_id == "heiser_pratt_cycle")
+
+
+def test_ramjet_compatibility_follows_the_vehicle_propulsion() -> None:
+    """The ramjet cycle is ready only for a vehicle with exactly one ramjet."""
+    descriptor = _ramjet_descriptor()
+    ready, message = check_solver_compatibility(
+        descriptor, BaseVehicleConfig.from_toml(ALVRJ_PATH)
+    )
+    assert ready
+    assert "sustainer" in message
+
+    ready, message = check_solver_compatibility(
+        descriptor, BaseVehicleConfig.from_toml(HARPOON_PATH)
+    )
+    assert not ready
+    assert "Missing ramjet" in message
+
+    engine = RamjetEngine(design_mach=2.5, combustor_temp=2000.0, nozzle_area_ratio=2.0)
+    twin = BaseVehicleConfig(name="twin", propulsion={"left": engine, "right": engine})
+    ready, message = check_solver_compatibility(descriptor, twin)
+    assert not ready
+    assert "left" in message and "right" in message
+
+
+def test_ramjet_takes_blank_parameters_from_the_vehicle() -> None:
+    """Mach and Tt4 come from the TOML while blank, and given values replace them."""
+    vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
+    results = execute_solver(_ramjet_descriptor(), vehicle, enable_logging=False).results
+    assert isinstance(results, HeiserPrattResults)
+    assert results.inputs.mach == 2.6
+    assert results.inputs.tt4 == 2150.0
+    assert results.thrust_real > 10000.0
+
+    params = {"mach": 3.0, "altitude_m": 12000.0, "eta_inlet": 0.7}
+    results = execute_solver(_ramjet_descriptor(), vehicle, params, enable_logging=False).results
+    assert isinstance(results, HeiserPrattResults)
+    assert results.inputs.mach == 3.0
+    assert results.inputs.altitude == 12000.0
+    assert results.inputs.eta_inlet == 0.7
+
+
+def test_ramjet_without_a_throat_needs_a_mass_flow() -> None:
+    """A throatless ramjet can run, but fails with a message until the flow is set."""
+    engine = RamjetEngine(design_mach=2.5, combustor_temp=2000.0, nozzle_area_ratio=2.0)
+    vehicle = BaseVehicleConfig(name="no_throat", propulsion={"ramjet": engine})
+    descriptor = _ramjet_descriptor()
+    ready, message = check_solver_compatibility(descriptor, vehicle)
+    assert ready
+    assert "air mass flow" in message
+
+    failed = run_stage(vehicle, PipelineStage(descriptor, {}), enable_logging=False)
+    assert failed.run is None
+    assert failed.error
+
+    stage = PipelineStage(descriptor, {"mdot_air": 12.0})
+    outcome = run_stage(vehicle, stage, enable_logging=False)
+    assert outcome.run is not None
+    assert isinstance(outcome.run.results, HeiserPrattResults)
+    assert outcome.run.results.mdot_air == 12.0
 
 
 def test_execute_ramjet_saves_figures_and_mach_sweep(

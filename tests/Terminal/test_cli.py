@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from Terminal.app import YaadoApp
 from Terminal.cli import main
 
 HARPOON_PATH = Path("Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml").resolve()
@@ -85,8 +84,6 @@ def test_bare_logged_run_matches_flight_deck_artifacts(
         [*BARE_RUN, "--set", "launch_angle_deg"],
         ["--vehicle", str(HARPOON_PATH), "--solver", "point_mass_3dof_boost"],
         [*BARE_RUN, "--port", "9000"],
-        ["tui", "--no-browser"],
-        ["tui", "-b", "--list-solvers"],
     ],
 )
 def test_bare_usage_errors_exit_2(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
@@ -107,19 +104,11 @@ def test_bare_runtime_errors_exit_1(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "booster propulsion" in capsys.readouterr().err
 
 
-def test_tui_launches_cockpit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify ``yaado tui`` starts the Textual app."""
-    launched: list[YaadoApp] = []
-    monkeypatch.setattr(YaadoApp, "run", lambda self: launched.append(self))
-    assert _exit_code(["tui"]) is None
-    assert len(launched) == 1
-
-
 @pytest.mark.parametrize(
     ("argv", "port", "open_browser"),
     [([], None, True), (["--port", "9000", "--no-browser"], 9000, False)],
 )
-def test_no_interface_opens_the_browser_gui(
+def test_plain_yaado_opens_the_browser_gui(
     monkeypatch: pytest.MonkeyPatch, argv: list[str], port: int | None, open_browser: bool
 ) -> None:
     """Verify plain ``yaado`` serves the GUI and passes its options on."""

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-/** Single-key shortcuts, as in the cockpit. They pause while the user types or a dialog is open. */
+/** Single-key shortcuts. They pause while the user types or a dialog is open. */
 export function useKeys(actions: Record<string, () => void>): void {
   const current = useRef(actions);
   current.current = actions;

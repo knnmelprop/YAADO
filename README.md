@@ -24,7 +24,7 @@ uv pip install -e .
 
 A clone made before the submodules were removed still holds their checkouts in `external/`. Run `./external/bootstrap_submodules.sh` once to see which ones you can delete.
 
-Some solvers start programs that you install on their own. Install only those you need; the Flight Deck marks a solver **[INAPPLICABLE]** and links to its guide while its program is missing:
+Some solvers start programs that you install on their own. Install only those you need; the Flight Deck grays out a solver while its program is missing, and links to its guide:
 * [Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh): the STEP slicer and the Euler mesher (one system library on Linux).
 * [SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2): the SU2 Euler flow.
 * [XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil): the XFOIL section polar.
@@ -42,9 +42,8 @@ This opens YAADO in your browser:
 ```bash
 yaado
 ```
-To work inside the terminal instead, type `yaado tui`.
 
-To run a solver as a one-liner without the interactive UI (for scripts and batch jobs), use bare mode:
+To run a solver as a one-liner without the GUI (for scripts and batch jobs), use bare mode:
 ```bash
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver point_mass_3dof_boost
 ```
