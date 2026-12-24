@@ -1496,7 +1496,7 @@ def test_solver_runs_in_the_background_and_keeps_the_ui_responsive(
     release = threading.Event()
     calls: list[tuple[str, bool]] = []
     monkeypatch.setattr(
-        "Terminal.screens.flight_deck.execute_solver", _blocking_execute(release, calls)
+        "Terminal.solvers.execute_solver", _blocking_execute(release, calls)
     )
 
     async def _test() -> None:
@@ -1575,7 +1575,7 @@ def test_background_pipeline_reports_a_failed_stage_and_goes_on(
             raise ValueError("Air mass flow is not set")
         return execute_solver(descriptor, vehicle, params, enable_logging=False)
 
-    monkeypatch.setattr("Terminal.screens.flight_deck.execute_solver", execute)
+    monkeypatch.setattr("Terminal.solvers.execute_solver", execute)
     trajectory = REPAIRED_SOLVERS[0]
 
     async def _test() -> None:
@@ -1619,7 +1619,7 @@ def test_cancel_key_stops_a_background_run_and_the_ui_recovers(
     calls: list[str] = []
     stopped = threading.Event()
     monkeypatch.setattr(
-        "Terminal.screens.flight_deck.execute_solver", _cancellable_execute(calls, stopped)
+        "Terminal.solvers.execute_solver", _cancellable_execute(calls, stopped)
     )
     trajectory = REPAIRED_SOLVERS[0]
 
@@ -1711,7 +1711,7 @@ def test_quitting_during_a_run_stops_the_solver(
     calls: list[str] = []
     stopped = threading.Event()
     monkeypatch.setattr(
-        "Terminal.screens.flight_deck.execute_solver", _cancellable_execute(calls, stopped)
+        "Terminal.solvers.execute_solver", _cancellable_execute(calls, stopped)
     )
 
     async def _test() -> None:

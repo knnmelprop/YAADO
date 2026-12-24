@@ -8,7 +8,6 @@ and interactively review historical runs stored in FlightLogs.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -34,9 +33,9 @@ from Terminal.solvers import (
     REPAIRED_SOLVERS,
     PipelineStage,
     SolverDescriptor,
-    SolverRun,
+    StageOutcome,
     check_solver_compatibility,
-    execute_solver,
+    run_stage,
 )
 from Terminal.widgets import (
     FlightLogsTree,
@@ -45,7 +44,7 @@ from Terminal.widgets import (
     render_flightlog_preview,
 )
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults, FidelityLevel
-from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
+from YAADO_Core.Foundation.cancellation import CancelToken
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 if TYPE_CHECKING:
@@ -59,61 +58,6 @@ FIDELITY_BADGES: dict[FidelityLevel, str] = {
     FidelityLevel.LEVEL_2: "[L2]",
     FidelityLevel.LEVEL_3: "[L3]",
 }
-
-# Solver errors shown to the user as a failed run; other exceptions propagate.
-_RUN_ERRORS: tuple[type[Exception], ...] = (RuntimeError, ValueError, KeyError, OSError, TypeError)
-
-
-@dataclass(frozen=True)
-class StageOutcome:
-    """Outcome of one solver stage run from the Flight Deck.
-
-    Attributes:
-        descriptor: Solver that ran.
-        vehicle_name: Name of the vehicle it ran on.
-        run: Solver outcome, or None if the solver failed or was cancelled.
-        error: Why the solver failed, or None.
-        cancelled: Whether the run was cancelled before it finished.
-    """
-
-    descriptor: SolverDescriptor
-    vehicle_name: str
-    run: SolverRun | None
-    error: str | None = None
-    cancelled: bool = False
-
-
-def run_stage(
-    vehicle: BaseVehicleConfig,
-    stage: PipelineStage,
-    enable_logging: bool = True,
-    cancel_token: CancelToken | None = None,
-) -> StageOutcome:
-    """Execute one solver stage, turning the expected solver errors into an outcome.
-
-    Args:
-        vehicle: Vehicle configuration to analyze.
-        stage: Solver and parameter overrides to run.
-        enable_logging: Whether FlightLogger writes the run to disk.
-        cancel_token: Lets another thread stop the solver.
-
-    Returns:
-        The solver outcome, the error message if the solver failed, or a cancelled
-        outcome.
-    """
-    try:
-        run = execute_solver(
-            stage.descriptor,
-            vehicle,
-            stage.params,
-            enable_logging=enable_logging,
-            cancel_token=cancel_token,
-        )
-    except RunCancelledError:
-        return StageOutcome(stage.descriptor, vehicle.name, None, cancelled=True)
-    except _RUN_ERRORS as exc:
-        return StageOutcome(stage.descriptor, vehicle.name, None, str(exc))
-    return StageOutcome(stage.descriptor, vehicle.name, run)
 
 
 class SolverTile(Widget, can_focus=True):
