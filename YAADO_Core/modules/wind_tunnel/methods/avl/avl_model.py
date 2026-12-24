@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from YAADO_Core.ComponentStore import AERO_COMPONENTS
-from YAADO_Core.Foundation.units import Dimensionless, Meters, SquareMeters
+from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import Section
 from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
@@ -67,6 +67,7 @@ class AvlSection:
         airfoil_file: Coordinate file of the camber line, or None for a flat plate.
         controls: Control surfaces from this section to the next one that has them.
         n_span: Spanwise vortices from this section to the next; 0 on the last section.
+        incidence: Twist of the section, positive nose up (AVL's Ainc) [deg].
     """
 
     leading_edge: tuple[Meters, Meters, Meters]
@@ -74,6 +75,7 @@ class AvlSection:
     airfoil_file: str | None
     controls: tuple[AvlControl, ...]
     n_span: int
+    incidence: Degrees = 0.0
 
 
 @dataclass(frozen=True)
@@ -491,7 +493,10 @@ def format_avl_deck(model: AvlModel) -> str:
             lines += [
                 "SECTION",
                 "#Xle Yle Zle Chord Ainc Nspan Sspace",
-                f"{x:.6f} {y:.6f} {z:.6f} {section.chord:.6f} 0.0{spacing}",
+                (
+                    f"{x:.6f} {y:.6f} {z:.6f} {section.chord:.6f} "
+                    f"{float(section.incidence)}{spacing}"
+                ),
             ]
             if section.airfoil_file is not None:
                 lines += ["AFILE", section.airfoil_file]

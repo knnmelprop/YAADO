@@ -177,6 +177,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "multi_shock_inlet",
         "trefftz_induced_drag",
         "xfoil_polar",
+        "wing_twist",
         "avl_vortex_lattice",
         "su2_euler_decks",
         "su2_euler",
