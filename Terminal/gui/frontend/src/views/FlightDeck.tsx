@@ -12,7 +12,6 @@ import { useKeys } from "../keys";
 import { currentForm, stageRequest, type Deck } from "./deck";
 import { RunPanel } from "./RunPanel";
 import { SolverList } from "./SolverList";
-import { VehicleStage } from "./VehicleStage";
 
 /** Solvers on the left, their form and results in the middle, saved runs on the right. */
 export function FlightDeck({ deck, run }: { deck: Deck; run: RunStatus | null }) {
@@ -96,12 +95,15 @@ function Loaded(props: {
         <div className="scroll">
           {!ready && readiness && <p className="problem"><LinkedText text={readiness.message} /></p>}
           <p className="hint">{solver.description}</p>
-          <div className="inspector">
-            <VehicleStage vehicle={vehicle} />
-            <Parameters key={solver.id} solver={solver} form={form} onChange={(values) => deck.edit(solver.id, values)} />
-          </div>
+          <Parameters key={solver.id} solver={solver} form={form} onChange={(values) => deck.edit(solver.id, values)} />
           {showRun && <RunPanel run={run} cancelling={run.cancelling || run.id === cancelledRun} onCancel={cancel} onClose={() => setClosedRun(run.id)} />}
           {!running && route.log && <Results logId={route.log} />}
+          {!showRun && !route.log && (
+            <>
+              <Head title="Results" />
+              <p className="hint">Run the solver to see its results here, or open a saved run from the FlightLogs history.</p>
+            </>
+          )}
         </div>
         <section className="dock" aria-label="Analysis pipeline">
           <Head title={<>Analysis pipeline {deck.pipeline.length === 0 && <span className="light">Add solvers to run them one after another</span>}</>}>
@@ -133,7 +135,7 @@ function Loaded(props: {
   );
 }
 
-const SHORT = 5;
+const SHORT = 6;
 
 function Parameters(props: {
   solver: SolverInfo;

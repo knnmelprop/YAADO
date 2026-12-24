@@ -193,6 +193,10 @@ main.drop.over .stage { outline: 2px solid var(--accent); outline-offset: -2px; 
 .inspector { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; gap: 12px var(--gap); padding: 4px 0 10px; }
 .inspector > .parts { margin-top: 0; border-top: 0; }
 
+.parameters { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); align-items: start; gap: 0 var(--gap); padding: 2px 0 8px; }
+.parameters > .link { grid-column: 1 / -1; justify-self: start; }
+.crash { padding: 0 0 20px; }
+.crash p { padding-top: 8px; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; border-bottom: 1px solid var(--line); }
 .field:focus-within { border-color: var(--text); }
 .field label { padding: 6px 8px 6px 0; font-size: 14px; line-height: 1.3; color: var(--muted); }
@@ -225,11 +229,12 @@ main > .stage, section > .stage { height: clamp(260px, 48vh, 520px); }
 .canvas { width: 100%; height: 100%; overflow: hidden; cursor: grab; }
 .canvas:active { cursor: grabbing; }
 .canvas canvas { display: block; }
-.viewer-note { position: absolute; left: 0; bottom: 6px; font-size: 13px; color: var(--muted); pointer-events: none; }
-.viewer-note span { display: inline-block; width: 8px; height: 8px; margin-right: 4px; background: var(--focus); transform: rotate(45deg); }
+.viewer-foot { position: absolute; inset: auto 0 0 0; display: flex; align-items: center; gap: 16px; pointer-events: none; }
+.viewer-foot p { flex: 1; min-width: 0; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.viewer-foot span { display: inline-block; width: 8px; height: 8px; margin-right: 4px; background: var(--focus); transform: rotate(45deg); }
 .viewer-name { position: absolute; left: 0; top: 4px; font-size: 14px; pointer-events: none; }
-.viewer-reset { position: absolute; right: 0; bottom: 0; opacity: 0; }
-.viewer:hover .viewer-reset, .viewer-reset:focus-visible { opacity: 1; }
+.viewer-foot button.link { flex: none; margin-left: auto; opacity: 0; pointer-events: auto; }
+.viewer:hover .viewer-foot button, .viewer-foot button:focus-visible { opacity: 1; }
 .assumptions { margin-top: 8px; border-top: 1px solid var(--line); }
 
 .surface-controls { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 14px; color: var(--muted); }

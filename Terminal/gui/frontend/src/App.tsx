@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRun } from "./api/live";
 import { useVehicle, useVehicles } from "./api/queries";
+import { CrashGuard } from "./components/CrashGuard";
 import { Logo, ModeButton } from "./components/ui";
 import { useKeys } from "./keys";
 import { SessionContext, TABS, useRoute, useSession, type NoticeAction, type Session, type Tab } from "./session";
@@ -83,9 +84,11 @@ export function App() {
         <ModeButton />
       </header>
       {!connected && <p className="problem offline" role="alert">YAADO stopped answering. Check the terminal it runs in.</p>}
-      {route.tab === "main" && <MainView deck={deck} />}
-      {route.tab === "hangar" && <HangarView />}
-      {route.tab === "flight-deck" && <FlightDeck deck={deck} run={run} />}
+      <CrashGuard resetOn={route}>
+        {route.tab === "main" && <MainView deck={deck} />}
+        {route.tab === "hangar" && <HangarView />}
+        {route.tab === "flight-deck" && <FlightDeck deck={deck} run={run} />}
+      </CrashGuard>
       {notice && (
         <div className="notice" role="alert">
           {notice.message}

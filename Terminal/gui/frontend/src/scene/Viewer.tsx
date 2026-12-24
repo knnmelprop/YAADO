@@ -174,14 +174,16 @@ export default function Viewer(props: ViewerProps) {
           {dragged === null ? pointed!.replaceAll("_", " ") : `${dragged} m from the nose`}
         </p>
       )}
-      {cg !== null && cg !== undefined && (
-        <p className="viewer-note">
-          <span aria-hidden="true" /> Center of gravity, {formatNumber(cg)} m from the nose
-        </p>
-      )}
-      <button type="button" className="link viewer-reset" onClick={() => stage.current && reset(stage.current)}>
-        Reset view
-      </button>
+      <div className="viewer-foot">
+        {cg !== null && cg !== undefined && (
+          <p>
+            <span aria-hidden="true" /> Center of gravity, {formatNumber(cg)} m from the nose
+          </p>
+        )}
+        <button type="button" className="link" onClick={() => stage.current && reset(stage.current)}>
+          Reset view
+        </button>
+      </div>
     </div>
   );
 }
