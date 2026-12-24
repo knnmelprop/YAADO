@@ -77,6 +77,7 @@ ide/Wing/SUAVE.wpr
 /docs/latex
 
 !/docs/suave_logo.png
+!/YAADO_Core/modules/wind_tunnel/methods/induced_drag/images/*.png
 
 # Generated solver run configs/outputs (SU2 config generator writes here)
 /runs/
