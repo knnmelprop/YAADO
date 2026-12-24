@@ -1,0 +1,95 @@
+"""Surfaces for the 3D view."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from Terminal.gui.errors import GuiError
+from Terminal.gui.surfaces import read_surface
+
+#: Two wall triangles in the plane y = 0.5, a symmetry plane at y = 0, and a farfield.
+MESH = """NDIME= 3
+NELEM= 1
+10 0 1 2 3 0
+NPOIN= 8
+0 0.5 0 0
+1 0.5 0 1
+1 0.5 1 2
+0 0.5 1 3
+0 0 0 4
+5 0 0 5
+0 0 5 6
+9 9 9 7
+NMARK= 3
+MARKER_TAG= airframe
+MARKER_ELEMS= 2
+5 0 1 2
+5 0 2 3
+MARKER_TAG= farfield
+MARKER_ELEMS= 1
+5 5 6 7
+MARKER_TAG= symmetry
+MARKER_ELEMS= 1
+5 4 5 6
+"""
+
+
+@pytest.fixture
+def mesh(tmp_path: Path) -> Path:
+    path = tmp_path / "airframe.su2"
+    path.write_text(MESH, encoding="utf-8")
+    return path
+
+
+def test_su2_mesh_keeps_the_walls_only(mesh: Path) -> None:
+    surface = read_surface(mesh)
+    assert surface.triangles == [0, 1, 2, 0, 2, 3]
+    assert len(surface.vertices) == 12
+    assert surface.mirror_axis == "y"
+
+
+def test_su2_solution_colors_the_nodes(mesh: Path) -> None:
+    solution = mesh.with_name("surface.csv")
+    header = '"PointID","x","y","z","Pressure_Coefficient","Mach"\n'
+    rows = ["3,0,0.5,1,-0.3,2.3", "0,0,0.5,0,0.0,2.0", "1,1,0.5,0,-0.1,2.1", "2,1,0.5,1,-0.2,2.2"]
+    solution.write_text(header + "\n".join(rows), encoding="utf-8")
+    fields = {f.name: f.values for f in read_surface(mesh, solution).fields}
+    assert fields["Pressure_Coefficient"] == [0.0, -0.1, -0.2, -0.3]
+    assert fields["Mach"] == [2.0, 2.1, 2.2, 2.3]
+
+    solution.write_text(header + "\n".join(rows).replace("0,0,0.5,0", "0,7,0.5,0"), encoding="utf-8")
+    with pytest.raises(GuiError, match="another mesh"):
+        read_surface(mesh, solution)
+    solution.write_text(header + rows[0], encoding="utf-8")
+    with pytest.raises(GuiError, match="does not cover"):
+        read_surface(mesh, solution)
+
+
+def test_stl_corners_are_joined(tmp_path: Path) -> None:
+    corners = np.array([[[0, 0, 0], [1, 0, 0], [1, 1, 0]], [[0, 0, 0], [1, 1, 0], [0, 1, 0]]], dtype="<f4")
+    ascii_file = tmp_path / "ascii.stl"
+    facets = "".join(
+        "facet normal 0 0 1\nouter loop\n"
+        + "".join(f"vertex {x:.6e} {y:.6e} {z:.6e}\n" for x, y, z in triangle)
+        + "endloop\nendfacet\n"
+        for triangle in corners
+    )
+    ascii_file.write_text(f"solid test\n{facets}endsolid test\n", encoding="utf-8")
+    binary_file = tmp_path / "binary.stl"
+    body = b"".join(np.zeros(3, "<f4").tobytes() + t.tobytes() + b"\0\0" for t in corners)
+    binary_file.write_bytes(b"solid".ljust(80, b"\0") + (2).to_bytes(4, "little") + body)
+    for path in (ascii_file, binary_file):
+        surface = read_surface(path)
+        assert len(surface.vertices) == 4 * 3
+        assert len(surface.triangles) == 2 * 3
+        assert surface.mirror_axis is None
+
+
+def test_a_file_without_a_surface_is_refused(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.stl"
+    empty.write_text("solid nothing\nendsolid\n", encoding="utf-8")
+    with pytest.raises(GuiError, match="no triangles"):
+        read_surface(empty)

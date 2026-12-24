@@ -1,0 +1,112 @@
+"""Names and units of the quantities that solvers write to FlightLogs.
+
+Results carry the units of their scalars, but the columns of sampled data only hint at
+theirs through a suffix, such as ``q_pa``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Quantity:
+    """Label and SI unit of a column. The unit is empty for a plain number."""
+
+    label: str
+    unit: str = ""
+
+
+#: Columns whose name does not explain itself.
+_KNOWN: dict[str, Quantity] = {
+    "t": Quantity("Time", "s"),
+    "t_s": Quantity("Time", "s"),
+    "x_m": Quantity("Distance", "m"),
+    "h_m": Quantity("Altitude", "m"),
+    "v_ms": Quantity("Speed", "m/s"),
+    "vx_ms": Quantity("Horizontal speed", "m/s"),
+    "vh_ms": Quantity("Vertical speed", "m/s"),
+    "q_pa": Quantity("Dynamic pressure", "Pa"),
+    "mach": Quantity("Mach"),
+    "reynolds": Quantity("Reynolds number"),
+    "alpha": Quantity("Angle of attack", "deg"),
+    "alpha_deg": Quantity("Angle of attack", "deg"),
+    "cl": Quantity("Lift coefficient"),
+    "cd": Quantity("Drag coefficient"),
+    "cdp": Quantity("Pressure drag coefficient"),
+    "cd_induced": Quantity("Induced drag coefficient"),
+    "cm": Quantity("Pitching moment coefficient"),
+    "cl_over_cd": Quantity("Lift to drag ratio"),
+    "xtr_top": Quantity("Transition on top, x/c"),
+    "xtr_bottom": Quantity("Transition below, x/c"),
+    "x_cp_m": Quantity("Center of pressure", "m"),
+    "x_cp": Quantity("Center of pressure", "m"),
+    "cp": Quantity("Center of pressure", "m"),
+    "cg": Quantity("Center of gravity", "m"),
+    "cn_alpha": Quantity("Normal force slope", "1/rad"),
+    "cn_alpha_total_per_rad": Quantity("Normal force slope", "1/rad"),
+    "q_max": Quantity("Peak dynamic pressure", "Pa"),
+    "n_oblique_shocks": Quantity("Oblique shocks"),
+    "web_burned": Quantity("Web burned", "m"),
+    "burn_area": Quantity("Burn area", "m^2"),
+    "chamber_pressure": Quantity("Chamber pressure", "Pa"),
+    "thrust": Quantity("Thrust", "N"),
+    "propellant_mass": Quantity("Propellant mass", "kg"),
+    "mdot_air": Quantity("Air mass flow", "kg/s"),
+    "mdot_exit": Quantity("Exit mass flow", "kg/s"),
+    "thrust_real": Quantity("Thrust", "N"),
+    "thrust_ideal": Quantity("Ideal thrust", "N"),
+    "p_exit_over_p0": Quantity("Exit to ambient pressure"),
+    "burnout_range": Quantity("Burnout range", "m"),
+    "optimum_recovery": Quantity("Best pressure recovery"),
+    "x": Quantity("x"),
+    "y": Quantity("y"),
+    "area": Quantity("Area", "m^2"),
+    "outline_area": Quantity("Outline area", "m^2"),
+    "max_radius": Quantity("Largest radius", "m"),
+    "span": Quantity("Span", "m"),
+    "tsfc": Quantity("Thrust-specific fuel consumption", "kg/(N*s)"),
+}
+#: Spelling of abbreviations inside a name that is not listed above.
+_WORDS = {
+    "alpha": "α", "cd": "CD", "cg": "CG", "cl": "CL", "cm": "Cm", "cn": "CN", "cp": "CP",
+    "mach": "Mach", "reynolds": "Reynolds", "ackeret": "Ackeret", "barrowman": "Barrowman",
+}
+#: Unit suffixes of column names, longest first.
+_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("_per_rad", "1/rad"),
+    ("_deg", "deg"),
+    ("_cal", "cal"),
+    ("_m2", "m^2"),
+    ("_ms", "m/s"),
+    ("_pa", "Pa"),
+    ("_kg", "kg"),
+    ("_s", "s"),
+    ("_m", "m"),
+    ("_n", "N"),
+)
+
+
+def describe(name: str, units: Mapping[str, str]) -> Quantity:
+    """Label and unit of a result or column.
+
+    Args:
+        name: Field or column name.
+        units: Units recorded with the run's scalars, which win over the name's suffix.
+
+    Returns:
+        The quantity. An unknown name becomes its own label.
+    """
+    recorded = units.get(name, "").removesuffix("-")
+    known = _KNOWN.get(name)
+    if known is not None:
+        return Quantity(known.label, recorded or known.unit)
+    stem, unit = name, ""
+    if not recorded:
+        for suffix, suffix_unit in _SUFFIXES:
+            if name.endswith(suffix) and len(name) > len(suffix):
+                stem, unit = name.removesuffix(suffix), suffix_unit
+                break
+    words = " ".join(_WORDS.get(word, word) for word in stem.split("_") if word)
+    return Quantity(words[:1].upper() + words[1:] if words[:1] != "α" else words, recorded or unit)
