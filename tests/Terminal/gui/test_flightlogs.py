@@ -114,6 +114,7 @@ def test_files_tables_and_delete(client: TestClient, workspace: Path) -> None:
     assert image.headers["content-security-policy"] == "sandbox"
     table = client.get("/api/flightlog/table", params={"id": log_id, "path": "artifacts/cp_vs_mach.csv"}).json()
     assert table["columns"][0]["name"] == "mach"
+    assert all(isinstance(row[0], float) for row in table["rows"])
     for path in ("../../../Hangar/examples/ALVRJ/ALVRJ.toml", "/etc/passwd", "figures"):
         assert client.get("/api/flightlog/file", params={"id": log_id, "path": path}).status_code == 404
 
@@ -122,3 +123,32 @@ def test_files_tables_and_delete(client: TestClient, workspace: Path) -> None:
         assert client.delete("/api/flightlog", params={"id": bad}).status_code == 404
     assert client.delete("/api/flightlog", params={"id": log_id}).status_code == 200
     assert client.get("/api/flightlogs").json() == []
+
+
+def test_files_open_in_the_system_viewer(
+    client: TestClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = workspace / "FlightLogs" / "Test" / "old_run"
+    folder.mkdir(parents=True)
+    for name in ("polar.csv", "airframe.step", "setup.bat"):
+        (folder / name).write_text("1", encoding="utf-8")
+    opened: list[Path] = []
+
+    def record(path: Path) -> tuple[bool, str]:
+        opened.append(path)
+        return True, "Opened"
+
+    monkeypatch.setattr("Terminal.gui.server.open_path_in_system", record)
+    monkeypatch.setattr("Terminal.gui.server.open_folder_in_system", record)
+    monkeypatch.setattr("Terminal.gui.server._has_display", lambda: True)
+
+    def ask(**params: str) -> int:
+        return client.post("/api/flightlog/open", params={"id": "Test/old_run", **params}).status_code
+
+    assert [ask(), ask(path="polar.csv"), ask(path="airframe.step")] == [200] * 3
+    assert opened == [folder, folder / "polar.csv", folder / "airframe.step"]
+    assert ask(path="setup.bat") == 400
+    assert ask(path="../../../Hangar/examples/ALVRJ/ALVRJ.toml") == 404
+    monkeypatch.setattr("Terminal.gui.server._has_display", lambda: False)
+    assert ask(path="polar.csv") == 400
+    assert len(opened) == 3

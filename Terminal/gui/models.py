@@ -88,6 +88,7 @@ class ComponentInfo(ApiModel):
     type: str
     label: str
     group: str
+    description: str
     store: ComponentStoreName
     fields: list[FormField]
     example: AnyComponent
@@ -115,9 +116,13 @@ class SolverReadiness(ApiModel):
 
 
 class ShapePart(ApiModel):
-    """Triangles of one component. Vertices are flat x, y, z triples; x runs aft."""
+    """Triangles of one component. Vertices are flat x, y, z triples; x runs aft.
+
+    ``position`` is the root leading edge of a wing or fin set, measured from the nose [m].
+    """
 
     name: str
+    position: float | None = None
     vertices: list[float]
     triangles: list[int]
 
@@ -134,9 +139,13 @@ class VehicleShape(ApiModel):
 
 
 class VehicleDetail(ApiModel):
-    """A loaded vehicle, its geometry, and what each solver makes of it."""
+    """A loaded vehicle, its geometry, and what each solver makes of it.
+
+    ``path`` is the full path of its file on this computer.
+    """
 
     id: str
+    path: str
     read_only: bool
     config: BaseVehicleConfig
     shape: VehicleShape
@@ -210,9 +219,10 @@ class LogFile(ApiModel):
 
 
 class FlightLogSummary(ApiModel):
-    """A saved run. ``id`` is its folder relative to FlightLogs."""
+    """A saved run. ``id`` is its folder relative to FlightLogs, ``folder`` the full path."""
 
     id: str
+    folder: str
     vehicle: str
     solver_id: str
     label: str
@@ -269,12 +279,16 @@ class Series(ApiModel):
 
 
 class RecordTable(ApiModel):
-    """Rows that are read rather than plotted, such as one row per component."""
+    """Rows that are read rather than plotted, such as one row per component.
+
+    ``hidden_rows`` counts the rows of a long table that were left out.
+    """
 
     name: str
     label: str
     columns: list[HeadlineOutput]
     rows: list[list[bool | float | str | None]]
+    hidden_rows: int = 0
 
 
 class NoteGroup(ApiModel):

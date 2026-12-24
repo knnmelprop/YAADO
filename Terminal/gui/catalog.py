@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import types
 import typing
@@ -124,6 +125,7 @@ def component_catalog() -> list[ComponentInfo]:
                 type=component.model_fields["type"].default,
                 label=re.sub(r"(?<!^)(?=[A-Z])", " ", component.__name__),
                 group=group,
+                description=_summary(component),
                 store=store,
                 fields=schema_fields(component),
                 example=typing.cast(AnyComponent, VehicleTemplateGenerator.prefill_component_values(component)),
@@ -131,6 +133,12 @@ def component_catalog() -> list[ComponentInfo]:
         )
     order = [group for _, _, group in _STORES]
     return sorted(catalog, key=lambda c: order.index(c.group) if c.group in order else len(order))
+
+
+def _summary(model: type[BaseModel]) -> str:
+    """What a class says about itself, above the sections of its docstring."""
+    text = re.split(r"\n\s*\w+:\s*\n", inspect.getdoc(model) or "")[0]
+    return " ".join(text.replace("`", "").split())
 
 
 def _store_of(component: type[BaseModel]) -> tuple[ComponentStoreName, str]:

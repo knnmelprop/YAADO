@@ -97,7 +97,7 @@ def _panel_part(name: str, panels: list[Panel]) -> ShapePart:
         vertices += rings
         triangles.append(np.concatenate(faces) + offset)
         offset += 2 * count
-    return _part(name, np.concatenate(vertices), np.concatenate(triangles))
+    return _part(name, np.concatenate(vertices), np.concatenate(triangles), panels[0].root_le)
 
 
 def _outline(upper: tuple[tuple[float, float], ...], lower: tuple[tuple[float, float], ...]) -> np.ndarray:
@@ -117,9 +117,12 @@ def _strip_triangles(rings: int, size: int) -> np.ndarray:
     return np.array(faces)
 
 
-def _part(name: str, vertices: np.ndarray, triangles: np.ndarray) -> ShapePart:
+def _part(
+    name: str, vertices: np.ndarray, triangles: np.ndarray, position: float | None = None
+) -> ShapePart:
     return ShapePart(
         name=name,
+        position=position,
         vertices=vertices.round(6).ravel().tolist(),
         triangles=triangles.ravel().tolist(),
     )

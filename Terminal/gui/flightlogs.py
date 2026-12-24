@@ -173,6 +173,7 @@ class FlightLogLibrary:
         ]
         return FlightLogSummary(
             id=self.id_of(folder),
+            folder=str(folder.resolve()),
             vehicle=folder.parent.name,
             solver_id=solver_id,
             label=solver.name if solver else solver_id.replace("_", " ").capitalize(),
@@ -182,7 +183,7 @@ class FlightLogLibrary:
 
 
 def read_table(path: Path) -> RecordTable:
-    """Read a CSV file as text cells, for viewing.
+    """Read a CSV file for viewing, with its numbers as numbers.
 
     Args:
         path: CSV file of a run.
@@ -201,8 +202,18 @@ def read_table(path: Path) -> RecordTable:
         name=path.name,
         label=path.name,
         columns=[HeadlineOutput(name=cell, unit="", label=cell) for cell in header],
-        rows=[[*row] for row in body[:MAX_TABLE_ROWS]],
+        rows=[[_number(text) for text in row] for row in body[:MAX_TABLE_ROWS]],
+        hidden_rows=max(0, len(body) - MAX_TABLE_ROWS),
     )
+
+
+def _number(text: str) -> float | str:
+    """A finite number, or the text as it is."""
+    try:
+        value = float(text)
+    except ValueError:
+        return text
+    return value if math.isfinite(value) else text
 
 
 # ------------------------------------------------------------------------ results.json
@@ -306,6 +317,7 @@ def _record_tables(details: Mapping[str, Any], units: Mapping[str, str]) -> Iter
                 label=describe(f"{parent}_{key}" if parent else key, {}).label,
                 columns=columns,
                 rows=[[_cell(row.get(n)) for n in names] for row in rows[:MAX_TABLE_ROWS]],
+                hidden_rows=max(0, len(rows) - MAX_TABLE_ROWS),
             )
 
 

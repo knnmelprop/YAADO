@@ -45,7 +45,7 @@ class VehicleLibrary:
             NotFoundError: If there is no such file.
             GuiError: If the file is not a valid vehicle.
         """
-        path = self._path(vehicle_id)
+        path = self.path(vehicle_id)
         try:
             return BaseVehicleConfig.from_toml(path)
         except ValueError as exc:
@@ -53,7 +53,7 @@ class VehicleLibrary:
 
     def is_read_only(self, vehicle_id: str) -> bool:
         """Whether a vehicle is a reference example."""
-        return self._path(vehicle_id).is_relative_to(self.examples)
+        return self.path(vehicle_id).is_relative_to(self.examples)
 
     def save(self, vehicle_id: str, config: BaseVehicleConfig) -> None:
         """Overwrite a vehicle file.
@@ -79,7 +79,7 @@ class VehicleLibrary:
         Raises:
             ConflictError: If the Hangar already has a folder with that name.
         """
-        source = self._path(copy_of) if copy_of is not None else None
+        source = self.path(copy_of) if copy_of is not None else None
         config = (
             self.load(copy_of) if copy_of is not None else BaseVehicleConfig(name=name)
         )
@@ -146,7 +146,7 @@ class VehicleLibrary:
     def _id(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
-    def _path(self, vehicle_id: str) -> Path:
+    def path(self, vehicle_id: str) -> Path:
         """Resolve an id, refusing anything outside the Hangar."""
         path = (self.root / vehicle_id).resolve()
         if not path.is_relative_to(self.root) or path.suffix != ".toml" or not path.is_file():
@@ -154,7 +154,7 @@ class VehicleLibrary:
         return path
 
     def _writable_path(self, vehicle_id: str) -> Path:
-        path = self._path(vehicle_id)
+        path = self.path(vehicle_id)
         if path.is_relative_to(self.examples):
             raise ReadOnlyError("Reference examples are read-only. Make a copy to change it.")
         return path

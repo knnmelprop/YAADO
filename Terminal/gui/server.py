@@ -49,7 +49,7 @@ from Terminal.gui.shapes import vehicle_shape
 from Terminal.gui.surfaces import read_surface
 from Terminal.gui.vehicles import VehicleLibrary
 from Terminal.solvers import PipelineStage, SolverParam
-from Terminal.system_utils import open_folder_in_system
+from Terminal.system_utils import open_folder_in_system, open_path_in_system
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 #: The frontend as ``npm run build`` writes it. It is committed, so users need no Node.js.
@@ -63,6 +63,12 @@ _INLINE_TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
     ".json": "text/plain", ".log": "text/plain", ".txt": "text/plain", ".csv": "text/plain",
     ".cfg": "text/plain", ".vspscript": "text/plain",
+}
+#: File endings handed to the system's program for them. A run folder may come from someone
+#: else, and some systems would start a script or a program instead of showing it.
+_OPENABLE = {
+    *_INLINE_TYPES, ".avl", ".dat", ".mass", ".pdf", ".step", ".stl", ".stp", ".su2", ".vsp3",
+    ".vtu", ".xlsx",
 }
 
 
@@ -188,6 +194,7 @@ def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
         config = vehicles.load(vehicle_id)
         return VehicleDetail(
             id=vehicle_id,
+            path=str(vehicles.path(vehicle_id)),
             read_only=vehicles.is_read_only(vehicle_id),
             config=config,
             shape=vehicle_shape(config),
@@ -315,9 +322,17 @@ def _add_flight_logs(app: FastAPI, logs: FlightLogLibrary) -> None:
         return Message(message=f"Deleted {id}")
 
     @app.post("/api/flightlog/open")
-    def open_flight_log(id: str) -> Message:
-        """Show a run's folder in the system's file manager."""
-        opened, message = open_folder_in_system(logs.folder(id))
+    def open_flight_log(id: str, path: str | None = None) -> Message:
+        """Open a file of a run with the system's program for it, or show the run's folder."""
+        if not _has_display():
+            raise GuiError("YAADO runs on a computer without a display, so it cannot open windows.")
+        if path is None:
+            opened, message = open_folder_in_system(logs.folder(id))
+        else:
+            file = logs.file(id, path)
+            if file.suffix.lower() not in _OPENABLE:
+                raise GuiError(f"YAADO does not open {file.suffix or 'such'} files. Open the folder instead.")
+            opened, message = open_path_in_system(file)
         if not opened:
             raise GuiError(message)
         return Message(message=message)

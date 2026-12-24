@@ -76,7 +76,7 @@ export interface paths {
         put?: never;
         /**
          * Open Flight Log
-         * @description Show a run's folder in the system's file manager.
+         * @description Open a file of a run with the system's program for it, or show the run's folder.
          */
         post: operations["open_flight_log_api_flightlog_open_post"];
         delete?: never;
@@ -271,7 +271,10 @@ export interface components {
     schemas: {
         /**
          * AxisymmetricBody
-         * @description Axisymmetric body definition.
+         * @description Body of revolution with a nose, a cylinder and a flat base.
+         *
+         *     Its frontal area and diameter are the reference of most solvers, so start a vehicle
+         *     with it.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -386,6 +389,8 @@ export interface components {
          * @description A component type in the store, with its form and a ready-made example.
          */
         ComponentInfo: {
+            /** Description */
+            description: string;
             /** Example */
             example: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["Fins"] | components["schemas"]["Wings"];
             /** Fields */
@@ -468,7 +473,9 @@ export interface components {
         };
         /**
          * Fins
-         * @description Rocket fin set definition.
+         * @description Set of equal fins, evenly spaced around the body.
+         *
+         *     The stability solvers need at least one set with a root and a tip chord.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -598,11 +605,13 @@ export interface components {
         };
         /**
          * FlightLogSummary
-         * @description A saved run. ``id`` is its folder relative to FlightLogs.
+         * @description A saved run. ``id`` is its folder relative to FlightLogs, ``folder`` the full path.
          */
         FlightLogSummary: {
             /** Files */
             files: components["schemas"]["LogFile"][];
+            /** Folder */
+            folder: string;
             /** Id */
             id: string;
             /** Label */
@@ -708,7 +717,10 @@ export interface components {
         };
         /**
          * MassProperties
-         * @description Vehicle mass properties.
+         * @description Mass and center of gravity, of the whole vehicle or of one component.
+         *
+         *     The flight solvers need the total mass, and the stability solvers the center of
+         *     gravity.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -790,7 +802,9 @@ export interface components {
         };
         /**
          * RamjetEngine
-         * @description Ramjet engine definition.
+         * @description Ramjet, defined by its design Mach number, fuel, nozzle and losses.
+         *
+         *     The ramjet cycle and inlet solvers need it.
          *
          *     Note:
          *         Example values are taken from the ALVRJ (Advanced Low-Volume Ramjet).
@@ -896,10 +910,17 @@ export interface components {
         /**
          * RecordTable
          * @description Rows that are read rather than plotted, such as one row per component.
+         *
+         *     ``hidden_rows`` counts the rows of a long table that were left out.
          */
         RecordTable: {
             /** Columns */
             columns: components["schemas"]["HeadlineOutput"][];
+            /**
+             * Hidden Rows
+             * @default 0
+             */
+            hidden_rows: number;
             /** Label */
             label: string;
             /** Name */
@@ -991,10 +1012,14 @@ export interface components {
         /**
          * ShapePart
          * @description Triangles of one component. Vertices are flat x, y, z triples; x runs aft.
+         *
+         *     ``position`` is the root leading edge of a wing or fin set, measured from the nose [m].
          */
         ShapePart: {
             /** Name */
             name: string;
+            /** Position */
+            position?: number | null;
             /** Triangles */
             triangles: number[];
             /** Vertices */
@@ -1002,7 +1027,9 @@ export interface components {
         };
         /**
          * SolidMotor
-         * @description Solid Rocket Motor (SRM) definition.
+         * @description Solid rocket motor, defined by its thrust, burn time and propellant.
+         *
+         *     The flight solvers launch the vehicle with it.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -1196,7 +1223,9 @@ export interface components {
         };
         /**
          * TurbojetEngine
-         * @description Turbojet engine definition.
+         * @description Turbojet, defined by its thrust, fuel consumption and Mach range.
+         *
+         *     It describes the engine of the vehicle; no solver uses it yet.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -1313,11 +1342,15 @@ export interface components {
         /**
          * VehicleDetail
          * @description A loaded vehicle, its geometry, and what each solver makes of it.
+         *
+         *     ``path`` is the full path of its file on this computer.
          */
         VehicleDetail: {
             config: components["schemas"]["BaseVehicleConfig"];
             /** Id */
             id: string;
+            /** Path */
+            path: string;
             /** Read Only */
             read_only: boolean;
             shape: components["schemas"]["VehicleShape"];
@@ -1372,7 +1405,9 @@ export interface components {
         };
         /**
          * Wings
-         * @description Fixed-wing planform definition.
+         * @description Wing with two equal halves, defined by its span, aspect ratio, sweep and taper.
+         *
+         *     Give it a position on the body: solvers leave out a wing without one.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -1587,6 +1622,7 @@ export interface operations {
         parameters: {
             query: {
                 id: string;
+                path?: string | null;
             };
             header?: never;
             path?: never;

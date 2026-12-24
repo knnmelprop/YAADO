@@ -3,6 +3,7 @@ import type { RunStatus, SolverInfo, VehicleDetail, VehicleSummary } from "../ap
 
 export const ROCKET: VehicleDetail = {
   id: "Rocket/Rocket.toml",
+  path: "/home/club/YAADO/Hangar/Rocket/Rocket.toml",
   read_only: false,
   config: {
     name: "Rocket",

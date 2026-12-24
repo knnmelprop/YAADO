@@ -27,6 +27,8 @@ def test_every_component_has_a_form_and_a_valid_example() -> None:
         part: object = info.example if info.store == "mass_properties" else {"part": info.example}
         BaseVehicleConfig.model_validate({"name": "Test", info.store: part})
         assert all(f.name != "type" and f.label for f in info.fields)
+        assert info.description.endswith(".")
+        assert "Example values" not in info.description
 
 
 def test_component_fields_carry_units_bounds_and_choices() -> None:

@@ -8,6 +8,7 @@ import pytest
 from Terminal.gui.models import ShapePart
 from Terminal.gui.shapes import vehicle_shape
 from tests.Terminal.gui.conftest import ALVRJ, HARPOON, REPO
+from YAADO_Core.ComponentStore import Fins
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 
@@ -36,6 +37,19 @@ def test_every_fin_triangle_belongs_to_a_fin() -> None:
     vehicle = BaseVehicleConfig.from_toml(REPO / "Hangar" / ALVRJ)
     fins = vehicle_shape(vehicle).parts[1]
     assert max(fins.triangles) == len(fins.vertices) // 3 - 1
+
+
+def test_a_fin_set_knows_its_position() -> None:
+    vehicle = BaseVehicleConfig.from_toml(REPO / "Hangar" / HARPOON)
+    parts = {part.name: part for part in vehicle_shape(vehicle).parts}
+    assert parts["mid_body_wings"].position == vehicle.aero_surfaces["mid_body_wings"].root_le_from_nose
+    # Without a position in the file, the fins end at the base.
+    tail = vehicle.aero_surfaces["aft_control_fins"]
+    assert isinstance(tail, Fins)
+    assert tail.chord_root is not None
+    flush = vehicle.bodies["fuselage"].length - tail.chord_root
+    assert parts["aft_control_fins"].position == pytest.approx(flush)
+    assert parts["fuselage"].position is None
 
 
 def test_an_unfinished_vehicle_says_what_is_missing() -> None:
