@@ -47,7 +47,7 @@ from YAADO_Core.modules.wind_tunnel.methods.avl.avl_model import (
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AvlError, avl_problem
 from YAADO_Core.modules.wind_tunnel.methods.twist_optimization.section_drag import (
-    CL_MARGIN,
+    NEAR_STALL_FRACTION,
     SectionDrag,
     fit_section_drag,
     terms,
@@ -87,17 +87,20 @@ class TwistJob:
         trim_to_cl: Whether the targets are lift coefficients, for which AVL finds the
             angle of attack, or angles of attack [deg].
         cambers: Camber of each run above that of ``drag`` [% chord].
-        drag: Section profile drag, or None for induced drag alone.
+        drag: Section profile drag fitted around each design point, empty for induced drag
+            alone.
+        n_points: Number of design points.
     """
 
     runs: tuple[tuple[str, tuple[float, ...]], ...]
     trim_to_cl: bool
     cambers: tuple[float, ...]
-    drag: SectionDrag | None
+    drag: tuple[SectionDrag, ...]
+    n_points: int
 
 
 def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, ...], ...], ...]:
-    """(alpha, CL, Trefftz-plane CDi, Cm, profile CD) of every target of every deck.
+    """(alpha, CL, Trefftz-plane CDi, Cm, profile CD by each fit) of every target of every deck.
 
     Runs in the child process.
     """
@@ -118,14 +121,17 @@ def solve_twist_job(job: TwistJob) -> tuple[tuple[tuple[float, ...], ...], ...]:
             solver.execute_run()
             totals = solver.get_total_forces()
             alpha = float(solver.get_parameter("alpha")) if job.trim_to_cl else target
-            profile = 0.0
-            if job.drag is not None:
+            profile = [0.0] * job.n_points
+            if job.drag:
                 area = float(solver.get_reference_data()["Sref"])
                 for strips in solver.get_strip_forces().values():
-                    cd = terms(np.asarray(strips["CL"]), camber) @ np.array(job.drag.coefficients)
-                    profile += float(np.sum(cd * strips["chord"] * strips["width"])) / area
+                    columns = terms(np.asarray(strips["CL"]), camber)
+                    strip_area = strips["chord"] * strips["width"]
+                    for i, fit in enumerate(job.drag):
+                        cd = columns @ np.array(fit.coefficients)
+                        profile[i] += float(np.sum(cd * strip_area)) / area
             points.append(
-                (alpha, float(totals["CL"]), float(totals["CDff"]), float(totals["Cm"]), profile)
+                (alpha, float(totals["CL"]), float(totals["CDff"]), float(totals["Cm"]), *profile)
             )
         out.append(tuple(points))
     os.chdir(home)
@@ -325,8 +331,8 @@ def optimum_twist(
     """Shared twist and per-point angle of attack of least weighted induced drag.
 
     Args:
-        gradient: Gradient of CDi in (alpha, twist...) at zero.
-        hessian: Hessian of CDi in the same variables.
+        gradient: Gradient of the drag in (alpha, twist...) at zero, or one row per point.
+        hessian: Hessian of the drag in the same variables, or one matrix per point.
         cl_zero: CL at zero.
         cl_slopes: dCL / d(alpha, twist...).
         cl: Target lift coefficients.
@@ -337,7 +343,9 @@ def optimum_twist(
     Returns:
         (twist, alphas).
     """
-    n_twist, n_points = len(gradient) - 1, len(cl)
+    n_twist, n_points = gradient.shape[-1] - 1, len(cl)
+    gradients = np.broadcast_to(gradient, (n_points, n_twist + 1))
+    hessians = np.broadcast_to(hessian, (n_points, n_twist + 1, n_twist + 1))
     size = n_twist + n_points
     big_h = np.zeros((size, size))
     big_g = np.zeros(size)
@@ -349,8 +357,8 @@ def optimum_twist(
         select = np.zeros((n_twist + 1, size))
         select[0, n_twist + i] = 1.0
         select[1:, :n_twist] = np.eye(n_twist)
-        big_h += weights[i] * select.T @ hessian @ select
-        big_g += weights[i] * select.T @ gradient
+        big_h += weights[i] * select.T @ hessians[i] @ select
+        big_g += weights[i] * select.T @ gradients[i]
         constraints[i] = cl_slopes @ select
         targets[i] = cl[i] - cl_zero
         if trim is not None and i == trim[0]:
@@ -413,7 +421,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         if optimize_camber and static_margin is None:
             # Uniform camber loads the span like the angle of attack: only trim tells them apart.
             raise ValueError("Camber can only be optimised with trim: give a static margin.")
-        self._drag: SectionDrag | None = None
+        self._drag: tuple[SectionDrag, ...] = ()
         self._reynolds: float | None = None
         if profile_drag:
             air = isa_atmosphere(altitude)
@@ -429,7 +437,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
                 self._camber,
                 self._reynolds,
                 mach,
-                (min(cl_points) - CL_MARGIN, max(cl_points) + CL_MARGIN),
+                tuple(cl_points),
             )
         self._static_margin = static_margin
         self._trim_point: int | None = None
@@ -451,7 +459,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         *,
         trim_to_cl: bool = False,
     ) -> list[np.ndarray]:
-        """Write one deck per (geometry, targets) case and return (alpha, CL, CDi, Cm, CDp) rows.
+        """Write one deck per (geometry, targets) case and return (alpha, CL, CDi, Cm, CDp per point) rows.
 
         A geometry is the twist at :data:`STATIONS` followed by the camber [%].
         """
@@ -478,6 +486,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
                     trim_to_cl,
                     tuple(float(g[-1]) - self._camber for g, _ in cases),
                     self._drag,
+                    len(self._cl),
                 ),
                 error=AvlError,
                 tool="AVL",
@@ -511,7 +520,9 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
         rows = np.concatenate(sampled)
         design = np.column_stack([np.ones(len(x)), x])
         linear = np.linalg.lstsq(design, rows[:, 1], rcond=None)[0]
-        _, gradient, hessian = fit_quadratic(x, rows[:, 2] + rows[:, 4])
+        fitted = [fit_quadratic(x, rows[:, 2] + rows[:, 4 + i]) for i in range(len(self._cl))]
+        gradients = np.stack([f[1] for f in fitted])
+        hessians = np.stack([f[2] for f in fitted])
 
         area = self._wing.span**2 / self._wing.aspect_ratio
         chord = area / self._wing.span
@@ -529,6 +540,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             trim = (self._trim_point, float(moment[0]), moment[1:])
 
         def solve(
+            index: list[int],
             cl: np.ndarray,
             weights: np.ndarray,
             with_trim: tuple[int, float, np.ndarray] | None,
@@ -546,8 +558,8 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
                     with_trim[2][:size],
                 )
             offset = optimum_twist(
-                (gradient + hessian @ held)[:size],
-                hessian[:size, :size],
+                (gradients[index] + hessians[index] @ held)[:, :size],
+                hessians[index, :size, :size],
                 linear[0] + float(linear[1:] @ held),
                 linear[1 : 1 + size],
                 cl,
@@ -558,19 +570,23 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             geometry[: size - 1] += offset
             return geometry
 
+        every = list(range(len(self._cl)))
         camber_held = self._camber
-        geometry = solve(self._cl, self._weights, trim)
+        geometry = solve(every, self._cl, self._weights, trim)
         # The untwisted and untrimmed references use the camber of the design.
         camber_held = float(geometry[n])
         reference = base.copy()
         reference[n] = camber_held
-        free = solve(self._cl, self._weights, None)
+        free = solve(every, self._cl, self._weights, None)
         targets = tuple(float(cl) for cl in self._cl)
         cases = [
             (tuple(geometry), targets),
             (tuple(reference), targets),
             (tuple(free), targets),
-            *((tuple(solve(np.array([cl]), np.ones(1), None)), (float(cl),)) for cl in self._cl),
+            *(
+                (tuple(solve([i], np.array([cl]), np.ones(1), None)), (float(cl),))
+                for i, cl in enumerate(self._cl)
+            ),
         ]
         checked = self._run(folder / "optimum", cases, trim_to_cl=True)
         if trim is not None and x_cg is not None:
@@ -578,7 +594,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             point, moment_zero, slopes = trim
             residual = checked[0][point, 3] + checked[0][point, 1] * (x_cg - x_ref) / chord
             camber_held = self._camber
-            geometry = solve(self._cl, self._weights, (point, moment_zero + residual, slopes))
+            geometry = solve(every, self._cl, self._weights, (point, moment_zero + residual, slopes))
             checked[0] = self._run(
                 folder / "trimmed", [(tuple(geometry), targets)], trim_to_cl=True
             )[0]
@@ -595,7 +611,7 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
                 cdi=float(checked[0][i, 2]),
                 cdi_own_optimum=float(checked[3 + i][0, 2]),
                 cdi_elliptic=float(cl**2 / (math.pi * aspect_ratio)),
-                cdp=None if self._drag is None else float(checked[0][i, 4]),
+                cdp=float(checked[0][i, 4 + i]) if self._drag else None,
                 cm=None
                 if x_cg is None
                 else float(checked[0][i, 3] + checked[0][i, 1] * (x_cg - x_ref) / chord),
@@ -607,18 +623,19 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             return sum(p.weight * getattr(p, field) for p in points)
 
         def total(rows: np.ndarray) -> float:
-            return float(np.dot(self._weights, rows[:, 2] + rows[:, 4]))
+            # Row i is design point i, read with its own section fit.
+            return float(np.dot(self._weights, rows[:, 2] + rows[:, 4:].diagonal()))
 
         shared, flat = total(checked[0]), total(checked[1])
         saving = 100.0 * (1.0 - shared / flat)
         untrimmed = total(checked[2])
         own = float(
             sum(
-                w * (checked[3 + i][0, 2] + checked[3 + i][0, 4])
+                w * (checked[3 + i][0, 2] + checked[3 + i][0, 4 + i])
                 for i, w in enumerate(self._weights)
             )
         )
-        drag = "induced drag" if self._drag is None else "induced and profile drag"
+        drag = "induced and profile drag" if self._drag else "induced drag"
         trim_cl = None if self._trim_point is None else float(self._cl[self._trim_point])
         cost = None if x_cg is None else 100.0 * (shared / untrimmed - 1.0)
         if x_cg is not None:
@@ -649,10 +666,12 @@ class TwistOptimization(BaseAnalysis[TwistResults]):
             cg_from_apex=x_cg,
             trim_cl=trim_cl,
             trim_cost=cost,
-            profile_cd=None if self._drag is None else weighted("cdp"),
+            profile_cd=weighted("cdp") if self._drag else None,
             reynolds=self._reynolds,
             points=points,
-            assumptions=_notes(self._static_margin, trim_cl, twist, camber, self._drag),
+            assumptions=_notes(
+                self._static_margin, trim_cl, twist, camber, self._drag, self._cl
+            ),
         )
 
 
@@ -661,24 +680,29 @@ def _notes(
     trim_cl: float | None,
     twist: np.ndarray,
     camber: float,
-    drag: SectionDrag | None,
+    drag: tuple[SectionDrag, ...],
+    cl: np.ndarray,
 ) -> tuple[str, ...]:
     """What the run leaves out, and whether the trim is a sensible one."""
     notes = ["Wing alone, thin sections with one camber along the span, no stall."]
-    if drag is None:
+    if not drag:
         notes.append("Induced drag only: tick profile drag to add the section polar.")
     else:
+        rms = max(fit.rms for fit in drag)
         notes.append(
-            f"Profile drag: NeuralFoil polar of the root airfoil at Re {drag.reynolds:.2g} "
-            f"(mean chord), fitted in cl and camber to {drag.rms:.5f} RMS; strips are read "
-            "unswept."
+            f"Profile drag: NeuralFoil polar of the root airfoil at Re {drag[0].reynolds:.2g} "
+            f"(mean chord), fitted in cl and camber around each lift point to {rms:.5f} RMS "
+            "or better; strips are read unswept."
         )
-        if drag.rms > POOR_FIT_RMS:
+        near = [f"{v:g}" for v in cl if v > NEAR_STALL_FRACTION * drag[0].cl_max]
+        if near:
             notes.append(
-                "The quadratic fits this polar poorly, likely near stall: lower the largest CL "
-                "or trust the profile drag only as a trend."
+                f"CL {', '.join(near)} is near the section's stall (largest cl "
+                f"{drag[0].cl_max:.2f}): profile drag there is only a trend."
             )
-        if drag.min_confidence < LOW_CONFIDENCE:
+        elif rms > POOR_FIT_RMS:
+            notes.append("The quadratic fits this polar poorly: read profile drag as a trend.")
+        if min(fit.min_confidence for fit in drag) < LOW_CONFIDENCE:
             notes.append("NeuralFoil has low confidence in part of this polar.")
     if static_margin is None:
         notes.append("No pitch trim: give a static margin to add it.")
