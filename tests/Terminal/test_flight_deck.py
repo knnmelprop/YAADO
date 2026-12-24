@@ -190,6 +190,7 @@ def test_repaired_solvers_catalog_contains_only_repaired() -> None:
         "ackeret_fin_check",
         "launch_angle_optimizer",
         "bates_grain",
+        "constraint_analysis",
     ], "Only repaired solvers must be in catalog"
 
     trajectory = REPAIRED_SOLVERS[0]
