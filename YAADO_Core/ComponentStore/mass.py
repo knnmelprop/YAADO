@@ -8,7 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class MassProperties(BaseModel):
-    """Vehicle mass properties.
+    """Mass and center of gravity, of the whole vehicle or of one component.
+
+    The flight solvers need the total mass, and the stability solvers the center of
+    gravity.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.

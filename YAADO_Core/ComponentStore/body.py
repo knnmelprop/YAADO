@@ -12,7 +12,10 @@ from .mass import MassProperties
 
 
 class AxisymmetricBody(BaseModel):
-    """Axisymmetric body definition.
+    """Body of revolution with a nose, a cylinder and a flat base.
+
+    Its frontal area and diameter are the reference of most solvers, so start a vehicle
+    with it.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
