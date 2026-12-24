@@ -36,7 +36,9 @@ def _wing(**changes: Any) -> BaseVehicleConfig:
         "airfoil_root": "NACA0009",
         **changes,
     }
-    return BaseVehicleConfig(name="swept_demo", aero_surfaces={"wing": wing})
+    return BaseVehicleConfig.model_validate(
+        {"name": "swept_demo", "aero_surfaces": {"wing": wing}}
+    )
 
 
 def _run(vehicle: BaseVehicleConfig, **params: Any) -> TwistResults:
@@ -146,7 +148,7 @@ def test_trim_zeroes_the_moment_at_the_chosen_point() -> None:
     free = _run(_wing())
     trimmed = _run(_wing(), static_margin=0.05, trim_cl=0.5)
 
-    moments = {point.cl: point.cm for point in trimmed.points}
+    moments = {point.cl: point.cm for point in trimmed.points if point.cm is not None}
     assert moments[0.5] == pytest.approx(0.0, abs=2e-4)
     assert moments[0.3] > 2e-3 > -2e-3 > moments[0.8]
     assert trimmed.trim_cost is not None and trimmed.trim_cost >= -0.1
