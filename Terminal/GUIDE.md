@@ -1,8 +1,8 @@
 # YAADO Terminal Guide
 
-YAADO runs from the terminal in two ways: an interactive cockpit for building vehicles and exploring results, and a one-line bare mode for scripts and batch jobs.
+YAADO runs in three ways: in the browser, for building vehicles and exploring results; as a cockpit inside the terminal; and as a one-line bare mode for scripts and batch jobs.
 
-## Interactive Cockpit
+## Browser GUI
 
 Run from the repository root:
 
@@ -10,10 +10,43 @@ Run from the repository root:
 uv run yaado
 ```
 
-(or plain `yaado` with the project's virtual environment activated).
+(or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled.
+
+- **Main**: all vehicles and saved runs, with a preview of the one you pick.
+- **Hangar**: view the vehicle in 3D, add components from the Component Store and edit their values. A valid edit is saved at once; a wrong value is marked and not saved. The reference examples are read-only: use **Copy to edit** to start from one.
+- **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing.
+
+The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or click in a plot. Drag in a plot to zoom, and double-click to reset. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
+
+Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends.
+
+| Key | Action |
+|---|---|
+| `m`, `h`, `f` | Open Main, Hangar or Flight Deck |
+| `r` | Run the solver |
+| `a`, `x`, `c` | Add to the pipeline, run it, clear it |
+| `k` | Cancel the run |
+| `d` | Switch between dark and light mode |
+
+| Option | Effect |
+|---|---|
+| `--port N` | Listen on this port instead of the first free one from 8765 on. |
+| `--no-browser` | Print the address without opening it. |
+
+The page is only for your computer: YAADO listens on `127.0.0.1`, and the address holds a secret token that is new at every start. To use YAADO on another machine, forward the port with SSH and open the printed address on your side:
+
+```bash
+ssh -L 8765:127.0.0.1:8765 user@machine
+```
+
+## Cockpit in the Terminal
+
+```bash
+uv run yaado tui
+```
 
 > [!IMPORTANT]
-> Saved vehicles and solver outputs are written to `Hangar/` and `FlightLogs/` relative to the current directory, so launch from the repository root to keep them where the cockpit lists them.
+> Saved vehicles and solver outputs are written to `Hangar/` and `FlightLogs/` relative to the current directory, so launch from the repository root to keep them where the cockpit lists them. The browser GUI does the same; started from a folder without a `Hangar/`, it uses the repository.
 
 > [!TIP]
 > The cockpit needs a terminal of at least 110 columns by 28 rows; below that it hides the UI and asks you to maximize the window.

@@ -38,10 +38,11 @@ To make everything work, you only need to interact with two main directories:
 ```
 
 ### 3. Running YAADO
-To launch an app you simply type
+This opens YAADO in your browser:
 ```bash
 yaado
 ```
+To work inside the terminal instead, type `yaado tui`.
 
 To run a solver as a one-liner without the interactive UI (for scripts and batch jobs), use bare mode:
 ```bash
