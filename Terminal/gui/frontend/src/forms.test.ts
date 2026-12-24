@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import type { FormField } from "./api/client";
+import {
+  checkField,
+  checkForm,
+  componentToForm,
+  defaultValues,
+  formToComponent,
+  freeName,
+  refreshChoices,
+  serverErrors,
+} from "./forms";
+
+function field(name: string, changes: Partial<FormField> = {}): FormField {
+  return {
+    name,
+    label: name,
+    kind: "number",
+    required: false,
+    unit: "",
+    description: "",
+    exclusive_minimum: false,
+    preselect: false,
+    placeholder: "",
+    ...changes,
+  } as FormField;
+}
+
+const BODY = [
+  field("length", { required: true, minimum: 0, exclusive_minimum: true }),
+  field("nose_type", { kind: "choice", required: true }),
+  field("nose_length"),
+  field("mass.total_mass"),
+  field("mass.cg_from_nose", { required: true }),
+  field("mass.cg_source", { kind: "text", required: true }),
+];
+
+describe("checkField", () => {
+  it("applies bounds, and knows whether the bound itself is allowed", () => {
+    expect(checkField(BODY[0]!, "0")).toBe("Must be more than 0");
+    expect(checkField(field("a", { minimum: 0 }), "0")).toBeNull();
+    expect(checkField(field("a", { maximum: 90 }), "91")).toBe("Must be at most 90");
+  });
+
+  it("rejects text, fractions of whole numbers, and missing required values", () => {
+    expect(checkField(field("a"), "fast")).toBe("Enter a number");
+    expect(checkField(field("a", { kind: "integer" }), "2.5")).toBe("Enter a whole number");
+    expect(checkField(BODY[0]!, " ")).toBe("Enter a value");
+    expect(checkField(field("a"), "")).toBeNull();
+  });
+
+  it("checks every entry of a list of numbers", () => {
+    const machs = field("mach", { kind: "numbers", minimum: 0 });
+    expect(checkField(machs, "0.8, 1.5, 2")).toBeNull();
+    expect(checkField(machs, "0.8, x")).toBe("Enter numbers separated by commas");
+    expect(checkField(machs, "0.8, -1")).toBe("Must be at least 0");
+  });
+});
+
+describe("component forms", () => {
+  const body = {
+    type: "axisymmetric_body",
+    length: 4.57,
+    nose_type: "ogive",
+    nose_length: null,
+    mass: { type: "mass", total_mass: 1020, cg_from_nose: 2.1, cg_source: "Reference" },
+  };
+
+  it("returns the same component when nothing was edited", () => {
+    expect(formToComponent(BODY, componentToForm(BODY, body), body)).toEqual(body);
+  });
+
+  it("changes nested values without losing what the form does not show", () => {
+    const values = { ...componentToForm(BODY, body), "mass.total_mass": "990", nose_length: "0.95" };
+    expect(formToComponent(BODY, values, body)).toEqual({
+      ...body,
+      nose_length: 0.95,
+      mass: { ...body.mass, total_mass: 990 },
+    });
+  });
+
+  it("drops a nested model whose numbers are all empty, instead of asking for them", () => {
+    const values = { ...componentToForm(BODY, body), "mass.total_mass": "", "mass.cg_from_nose": "" };
+    expect(checkForm(BODY, values)).toEqual({});
+    expect(formToComponent(BODY, values, body).mass).toBeNull();
+    expect(checkForm(BODY, { ...values, "mass.total_mass": "5" })).toEqual({ "mass.cg_from_nose": "Enter a value" });
+  });
+
+  it("names the record and field of a problem in a list", () => {
+    const fins = [field("control_surfaces", { kind: "list", items: [field("max_deflection", { maximum: 90 })] })];
+    const values = componentToForm(fins, { control_surfaces: [{ max_deflection: 30 }, { max_deflection: 95 }] });
+    expect(checkForm(fins, values)).toEqual({ "control_surfaces.1.max_deflection": "Must be at most 90" });
+  });
+});
+
+describe("choices that depend on the vehicle", () => {
+  const wing = field("surface", { kind: "choice", preselect: true });
+  const offered = { surface: [{ value: "wing", label: "Wing" }, { value: "tail", label: "Tail" }] };
+
+  it("starts with the first choice and keeps a valid one", () => {
+    expect(defaultValues([wing], offered)).toEqual({ surface: "wing" });
+    expect(refreshChoices([wing], { surface: "tail" }, offered)).toEqual({ surface: "tail" });
+  });
+
+  it("replaces a choice that another vehicle does not have", () => {
+    expect(refreshChoices([wing], { surface: "canard" }, offered)).toEqual({ surface: "wing" });
+  });
+});
+
+it("maps the server's problems to fields", () => {
+  const problems = [
+    { path: ["bodies", "fuselage", "axisymmetric_body", "nose_length"], message: "too long" },
+    { path: ["bodies", "other", "axisymmetric_body", "length"], message: "not ours" },
+  ];
+  expect(serverErrors(problems, ["bodies", "fuselage", "axisymmetric_body"])).toEqual({ nose_length: "too long" });
+});
+
+it("finds a free name", () => {
+  expect(freeName("fins", [])).toBe("fins");
+  expect(freeName("fins", ["fins", "fins_2"])).toBe("fins_3");
+});
