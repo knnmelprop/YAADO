@@ -1,7 +1,7 @@
 """Run Gmsh work in a child process.
 
 Gmsh holds one global model per process, writes OpenCASCADE messages straight to stdout,
-and cannot be interrupted. A child process keeps that output off the cockpit, can be
+and cannot be interrupted. A child process keeps that output off the terminal, can be
 killed when a run is cancelled, and takes a Gmsh crash with it.
 """
 

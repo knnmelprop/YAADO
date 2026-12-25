@@ -1,7 +1,7 @@
 """Command-line entry point for YAADO.
 
-``yaado`` opens the interactive Textual cockpit. ``yaado -b`` runs one solver as a
-one-liner with no prompts or UI rendering, printing plain text or JSON to stdout.
+``yaado`` opens the GUI in the browser. ``yaado -b`` runs one solver as a one-liner with
+no prompts and no GUI, printing plain text or JSON to stdout.
 """
 
 from __future__ import annotations
@@ -29,20 +29,27 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the ``yaado`` command.
 
     Returns:
-        Parser covering the cockpit launch and all bare-mode options.
+        Parser covering the browser GUI and all bare-mode options.
     """
     parser = argparse.ArgumentParser(
         prog="yaado",
-        description="Open the YAADO cockpit, or run a solver without the UI using -b.",
+        description="Open YAADO in the browser, or run a solver without the GUI using -b.",
         epilog=(
-            "example:\n"
+            "examples:\n"
+            "  yaado\n"
             "  yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml \\\n"
             "           --solver point_mass_3dof_boost --set launch_angle_deg=45"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "-b", "--bare", action="store_true", help="run without the interactive UI"
+    parser.add_argument("-b", "--bare", action="store_true", help="run without the GUI")
+
+    gui = parser.add_argument_group("browser GUI options")
+    gui.add_argument(
+        "--port", type=int, metavar="N", help="port on 127.0.0.1 (default: a free one from 8765 on)"
+    )
+    gui.add_argument(
+        "--no-browser", action="store_true", help="print the address without opening it"
     )
 
     bare = parser.add_argument_group("bare mode options (require -b)")
@@ -77,22 +84,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Run the ``yaado`` command: the Textual cockpit, or bare mode with ``-b``.
+    """Run the ``yaado`` command: the browser GUI, or bare mode with ``-b``.
 
     Args:
         argv: Command-line arguments. Defaults to ``sys.argv[1:]``.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    gui_options = args.port is not None or args.no_browser
+    if gui_options and args.bare:
+        parser.error("--port and --no-browser are options of the browser GUI")
     if args.bare:
         sys.exit(run_bare(parser, args))
-    if any(value for name, value in vars(args).items() if name != "bare"):
+    others = ("bare", "port", "no_browser")
+    if any(value for name, value in vars(args).items() if name not in others):
         parser.error("solver options require -b")
 
-    # Imported here so bare mode never loads Textual.
-    from Terminal.app import YaadoApp
+    # Imported here so bare mode does not load the web server.
+    from Terminal.gui.server import serve
 
-    sys.exit(YaadoApp().run())
+    try:
+        sys.exit(serve(args.port, open_browser=not args.no_browser))
+    except OSError as exc:
+        print(f"yaado: error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 def run_bare(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:

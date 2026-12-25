@@ -12,7 +12,9 @@ from .mass import MassProperties
 
 
 class SolidMotor(BaseModel):
-    """Solid Rocket Motor (SRM) definition.
+    """Solid rocket motor, defined by its thrust, burn time and propellant.
+
+    The flight solvers launch the vehicle with it.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
@@ -151,7 +153,9 @@ class SolidMotor(BaseModel):
 
 
 class RamjetEngine(BaseModel):
-    """Ramjet engine definition.
+    """Ramjet, defined by its design Mach number, fuel, nozzle and losses.
+
+    The ramjet cycle and inlet solvers need it.
 
     Note:
         Example values are taken from the ALVRJ (Advanced Low-Volume Ramjet).
@@ -295,7 +299,9 @@ class RamjetEngine(BaseModel):
         return self
 
 class TurbojetEngine(BaseModel):
-    """Turbojet engine definition.
+    """Turbojet, defined by its thrust, fuel consumption and Mach range.
+
+    It describes the engine of the vehicle; no solver uses it yet.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.

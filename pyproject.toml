@@ -18,8 +18,10 @@ dependencies = [
     "ambiance>=1.3.1",
     "mypy>=2.3.1",
     "ruff>=0.16.7",
-    "textual>=8.2.8",
     "optvl==2.5.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=13",
 ]
 
 [project.scripts]
@@ -29,6 +31,9 @@ YAADO = "Terminal.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["YAADO_Core*", "Terminal*"]
+
+[tool.setuptools.package-data]
+"Terminal.gui" = ["static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -48,3 +53,8 @@ extend-exclude = ["external", ".claude"]
 # Package directories follow the project's CamelCase layout (Terminal, YAADO_Core,
 # ComponentStore, ...); module files themselves must still be snake_case.
 "**/__init__.py" = ["N999"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.2",
+]
