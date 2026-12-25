@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { FakeSocket, ROCKET, serve } from "./test/server";
 
@@ -68,6 +68,91 @@ it("runs the stages of the pipeline in order", async () => {
   await user.click(button("Run pipeline"));
   const body = sent[0]!.body as { stages: { params: object }[] };
   expect(body.stages.map((stage) => stage.params)).toEqual([{ angle: "83" }, { angle: "60" }]);
+});
+
+describe("a stage of the pipeline", () => {
+  const stage = (index: number) => document.querySelectorAll<HTMLButtonElement>(".pipeline .step")[index]!;
+  const angle = () => screen.getByLabelText<HTMLInputElement>("Launch angle");
+  const type = async (user: Awaited<ReturnType<typeof open>>, value: string) => {
+    await user.clear(angle());
+    await user.type(angle(), value);
+  };
+
+  /** Two stages of one solver: the first with its default angle, the second at 60 degrees. */
+  async function openWithStages() {
+    const sent = serve({ "POST /api/run": () => ({ id: 1 }) });
+    const user = await open();
+    await user.click(button("Add to pipeline"));
+    await type(user, "60");
+    await user.click(button("Add to pipeline"));
+    const angles = () => (sent.at(-1)!.body as { stages: { params: { angle: string } }[] }).stages.map((item) => item.params.angle);
+    return { user, sent, angles };
+  }
+
+  it("says what differs from the defaults", async () => {
+    await openWithStages();
+    expect(stage(0).textContent).toBe("1Boost");
+    expect(stage(1).textContent).toBe("2BoostLaunch angle 60 deg");
+  });
+
+  it("opens with its own values, and a change stays in it", async () => {
+    const { user, angles } = await openWithStages();
+    await user.click(stage(0));
+    expect(stage(0).getAttribute("aria-pressed")).toBe("true");
+    expect(angle().value).toBe("83");
+    await type(user, "45");
+    expect(stage(0).textContent).toBe("1BoostLaunch angle 45 deg");
+    await user.click(button("Done"));
+    expect(angle().value).toBe("60");
+    await user.click(button("Run pipeline"));
+    expect(angles()).toEqual(["45", "60"]);
+  });
+
+  it("runs alone", async () => {
+    const { user, angles } = await openWithStages();
+    await user.click(stage(0));
+    await user.click(button("Run stage"));
+    expect(angles()).toEqual(["83"]);
+  });
+
+  it("keeps the pipeline from running with a wrong value", async () => {
+    const { user, sent } = await openWithStages();
+    await user.click(stage(1));
+    await type(user, "95");
+    await user.click(button("Done"));
+    expect(stage(1).textContent).toBe("2BoostLaunch angle: must be at most 90");
+    expect(button("Run pipeline").disabled).toBe(true);
+    await user.keyboard("x");
+    expect(sent).toEqual([]);
+  });
+
+  it("opens when the server refuses one of its values", async () => {
+    const { user } = await openWithStages();
+    const detail = [{ loc: ["body", "stages", 0, "params", "angle"], msg: "not allowed here" }];
+    serve({ "POST /api/run": () => Response.json({ detail }, { status: 422 }) });
+    await user.click(button("Run pipeline"));
+    await screen.findByText("not allowed here");
+    expect(stage(0).getAttribute("aria-pressed")).toBe("true");
+    expect(angle().value).toBe("83");
+    expect(angle().getAttribute("aria-invalid")).toBe("true");
+    await user.click(button("Done"));
+    expect(angle().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("closes with Escape, with a click on a solver, and when it is removed", async () => {
+    const { user } = await openWithStages();
+    await user.click(stage(0));
+    await user.keyboard("{Escape}");
+    expect(angle().value).toBe("60");
+    await user.click(stage(0));
+    await user.click(screen.getByRole("button", { name: /^Boost/ }));
+    expect(button("Add to pipeline")).toBeTruthy();
+    await user.click(stage(0));
+    await user.keyboard("{Delete}");
+    expect(button("Add to pipeline")).toBeTruthy();
+    expect(document.querySelectorAll(".pipeline li").length).toBe(1);
+    expect(stage(0).textContent).toBe("1BoostLaunch angle 60 deg");
+  });
 });
 
 it("follows a run and opens its results at the end", async () => {

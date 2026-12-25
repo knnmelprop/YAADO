@@ -270,11 +270,21 @@ main > .stage, section > .stage { height: clamp(260px, 48vh, 520px); }
 pre { max-height: 220px; margin: 12px 0 0; padding: 12px 14px; overflow: auto; background: var(--stage); font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .pipeline { display: flex; flex-wrap: wrap; gap: 8px 2px; margin-top: 14px; }
-.pipeline li { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px 0 24px; background: var(--stage); clip-path: var(--slant); font-size: 14px; }
-.pipeline .mono { color: var(--muted); }
-.pipeline button { display: grid; place-items: center; width: 32px; min-height: 44px; padding: 0; border: 0; }
-.pipeline svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.pipeline li { display: flex; max-width: 400px; min-height: 46px; background: var(--stage); clip-path: var(--slant); font-size: 14px; }
+.pipeline button { border: 0; }
 .pipeline button:focus-visible { outline-offset: -6px; }
+.step { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 12px 0 24px; font-weight: 400; line-height: 1.3; text-align: left; }
+.step > span:last-child { min-width: 0; }
+.step small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.step .mono, .step small { color: var(--muted); }
+.step small.wrong { color: var(--problem); }
+.step:hover:not(:disabled) { background: none; color: inherit; }
+.step:hover .mono, .step:hover small:not(.wrong) { color: inherit; }
+.pipeline li:has(.step:hover:not([aria-pressed="true"])) { background: var(--track); }
+.remove { display: grid; flex: none; place-items: center; width: 40px; padding: 0 14px 0 0; }
+.remove svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.pipeline li:has([aria-pressed="true"]) { background: var(--text); color: var(--bg); }
+.step[aria-pressed="true"] .mono, .step[aria-pressed="true"] small { color: inherit; opacity: 0.8; }
 
 /* ---- Results ---- */
 
@@ -412,7 +422,7 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); }
   .scroll { flex: 1; min-height: 0; }
   .dock { flex: none; padding-bottom: 12px; }
   .dock .head { margin-top: 0; }
-  .dock .pipeline { max-height: 100px; overflow-y: auto; }
+  .dock .pipeline { max-height: 104px; overflow-y: auto; }
 
   .hangar main > .stage { flex: 1 3 340px; height: auto; min-height: 200px; }
   .hangar .scroll { flex: 0 1 auto; min-height: 120px; }

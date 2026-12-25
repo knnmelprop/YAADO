@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FormField } from "./api/client";
 import {
+  changedValues,
   checkField,
   checkForm,
   componentToForm,
@@ -105,6 +106,22 @@ describe("choices that depend on the vehicle", () => {
   it("replaces a choice that another vehicle does not have", () => {
     expect(refreshChoices([wing], { surface: "canard" }, offered)).toEqual({ surface: "wing" });
   });
+});
+
+it("writes out what differs from the defaults", () => {
+  const fields = [
+    field("mach", { label: "Mach Number", default: 0.3, required: true }),
+    field("area", { label: "Reference Area", unit: "m^2", placeholder: "body" }),
+    field("body", { label: "Model the Body", kind: "boolean", default: true }),
+    field("surface", { label: "Surface", kind: "choice", preselect: true }),
+    field("limit", { label: "Speed Limit", default: 10, placeholder: "none" }),
+  ];
+  const options = { surface: [{ value: "wing", label: "Main wing" }, { value: "tail", label: "Tail fins" }] };
+  const texts = (changes: object) =>
+    changedValues(fields, { ...defaultValues(fields, options), ...changes }, options).map((change) => change.text);
+  expect(texts({})).toEqual([]);
+  expect(texts({ mach: "0.5", area: "0.2" })).toEqual(["Mach Number 0.5", "Reference Area 0.2 m²"]);
+  expect(texts({ body: "false", surface: "tail", limit: "" })).toEqual(["Model the Body no", "Surface Tail fins", "Speed Limit none"]);
 });
 
 it("maps the server's problems to fields", () => {

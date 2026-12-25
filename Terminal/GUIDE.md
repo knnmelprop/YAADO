@@ -19,7 +19,7 @@ uv run yaado
 
 - **Main**: all vehicles and saved runs, a preview of the one you pick, and every analysis that YAADO offers. Click an analysis to open it in the Flight Deck.
 - **Hangar**: build a vehicle. The reference examples are read-only: use **Copy to edit** to start from one.
-- **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing.
+- **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing. Each stage of the pipeline shows the values you changed. Click a stage to change more of them, or to run it alone with **Run stage**; **Done** goes back to the solver.
 
 Change the vehicle with its name at the top. Point at a solver or a component to read what it does.
 
@@ -43,8 +43,8 @@ Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU
 | `a`, `x`, `c` | Add to the pipeline, run it, clear it |
 | `k` | Cancel the run |
 | `Space` | Show all data again in zoomed plots |
-| `Delete` | Remove the selected components in the Hangar |
-| `Esc` | Clear the selection |
+| `Delete` | Remove the selected components in the Hangar, or the open stage of the pipeline |
+| `Esc` | Clear the selection, or close the open stage |
 | `d` | Switch between dark and light mode |
 
 | Option | Effect |

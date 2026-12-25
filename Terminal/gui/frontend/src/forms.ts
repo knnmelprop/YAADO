@@ -1,4 +1,5 @@
 import type { FieldOption, FieldProblem, FormField } from "./api/client";
+import { prettyUnit } from "./format";
 
 /** Contents of a form as the user typed them. List fields hold one entry per record. */
 export type FormValues = { [name: string]: string | FormValues[] };
@@ -35,6 +36,23 @@ export function refreshChoices(fields: FormField[], values: FormValues, options:
       return [field.name, stale || (field.preselect && current === "") ? fresh[field.name]! : current];
     }),
   );
+}
+
+/** What a form changes about the defaults, written out: `Launch Angle 75 deg`. */
+export function changedValues(fields: FormField[], values: FormValues, options: FormOptions = {}): { name: string; text: string }[] {
+  const defaults = defaultValues(fields, options);
+  return fields.flatMap((field) => {
+    const value = values[field.name];
+    if (typeof value !== "string" || value.trim() === defaults[field.name]) return [];
+    return [{ name: field.name, text: `${field.label} ${inWords(field, value.trim(), options[field.name])}` }];
+  });
+}
+
+function inWords(field: FormField, value: string, offered?: FieldOption[]): string {
+  if (value === "") return field.placeholder || "not set";
+  if (field.kind === "boolean") return value === "true" ? "yes" : "no";
+  const label = (offered ?? field.options ?? []).find((option) => option.value === value)?.label;
+  return label ?? `${value} ${prettyUnit(field.unit)}`.trim();
 }
 
 /** What is wrong with the text of one input, or null. The server checks again. */

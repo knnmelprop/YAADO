@@ -14,20 +14,36 @@ export function useDeck() {
   const [forms, setForms] = useState<Record<string, FormValues>>({});
   const [errors, setErrors] = useState<FormErrors>({});
   const [pipeline, setPipeline] = useState<Stage[]>([]);
+  // Key of the stage whose form is shown in place of the selected solver's own.
+  const [open, setOpen] = useState<number | null>(null);
 
-  const select = useCallback((id: string) => {
-    setSolverId(id);
+  const openStage = useCallback((key: number | null) => {
+    setOpen(key);
     setErrors({});
   }, []);
+  const select = useCallback((id: string) => {
+    setSolverId(id);
+    openStage(null);
+  }, [openStage]);
   const edit = (id: string, values: FormValues) => {
     setForms((old) => ({ ...old, [id]: values }));
     setErrors({});
   };
+  const editStage = (key: number, values: FormValues) => {
+    setPipeline((old) => old.map((item) => (item.key === key ? { ...item, values } : item)));
+    setErrors({});
+  };
   const stage = (id: string, values: FormValues) =>
     setPipeline((old) => [...old, { key: Math.max(0, ...old.map((item) => item.key)) + 1, solverId: id, values }]);
-  const unstage = (key: number) => setPipeline((old) => old.filter((item) => item.key !== key));
-  const clear = () => setPipeline([]);
-  return { solverId, select, forms, edit, errors, setErrors, pipeline, stage, unstage, clear };
+  const unstage = (key: number) => {
+    setPipeline((old) => old.filter((item) => item.key !== key));
+    if (key === open) openStage(null);
+  };
+  const clear = () => {
+    setPipeline([]);
+    if (open !== null) openStage(null);
+  };
+  return { solverId, select, forms, edit, errors, setErrors, pipeline, stage, unstage, clear, open, openStage, editStage };
 }
 
 export type Deck = ReturnType<typeof useDeck>;
@@ -37,12 +53,11 @@ export function optionsFor(vehicle: VehicleDetail, solverId: string): FormOption
   return vehicle.solvers.find((item) => item.solver_id === solverId)?.options ?? {};
 }
 
-/** Current contents of a solver's form on a vehicle, and what is wrong with them. */
-export function currentForm(deck: Deck, solver: SolverInfo, vehicle: VehicleDetail) {
+/** Contents of a solver's form on a vehicle, and what is wrong with them. Without saved values, the defaults. */
+export function stageForm(solver: SolverInfo, vehicle: VehicleDetail, saved?: FormValues) {
   const options = optionsFor(vehicle, solver.id);
-  const saved = deck.forms[solver.id];
   const values = saved ? refreshChoices(solver.parameters, saved, options) : defaultValues(solver.parameters, options);
-  return { options, values, errors: { ...checkForm(solver.parameters, values), ...deck.errors } };
+  return { options, values, errors: checkForm(solver.parameters, values) };
 }
 
 /** Request body of a stage: solver parameters are plain text. */
