@@ -20,9 +20,9 @@ Point-mass equations in the vertical launch plane:
 
 where:
 * $`(u_x, u_h) = (v_{rel,x} / V_{rel}, v_h / V_{rel})`$ is the unit vector of the velocity relative to the air, $`\vec{v}_{rel} = (v_x - v_w(h), v_h)`$ (see 1a).
-* $`T(t) = \dot{m} \cdot g_0 \cdot I_{sp}(h)`$ is the altitude-compensated thrust during motor burn ($`t \le t_{burn}`$). Its direction is the launch angle $`\theta_{launch}`$ by default (see 1b).
+* $`T(t) = \dot{m} \cdot g_0 \cdot I_{sp}(h)`$ is the altitude-compensated thrust during motor burn ($`t \le t_{burn}`$), or the thrust curve of a motor file (see 1c). Its direction is the launch angle $`\theta_{launch}`$ by default (see 1b).
 * $`D = \frac{1}{2} \rho(h) V_{rel}^2 C_D(M_{rel}) A_{ref}`$ is aerodynamic drag opposing the relative velocity. Speed, Mach number and dynamic pressure use $`\vec{v}_{rel}`$.
-* $`m(t)`$ decreases linearly from `launch_mass` to dry burnout mass over `burn_time`.
+* $`m(t)`$ decreases linearly from `launch_mass` to dry burnout mass over `burn_time`. With a motor file, it decreases in proportion to the impulse.
 
 ### 1a. Wind (optional)
 
@@ -50,6 +50,19 @@ The wind effect shows in `flight_range`, `apogee_altitude` and the burnout state
 | `burnout_elevation_deg` | none | Required for `"pitch_schedule"`. |
 
 With a rail, the results report `rail_departure_time`, `rail_departure_velocity` and `left_rail` (false if the vehicle never reached the end of the rail). With the defaults (no wind, no rail, `"fixed"`) the trajectory is identical to the earlier fixed-angle model.
+
+### 1c. Real thrust curve (optional)
+
+`motor_file` flies the vehicle on the thrust curve of a RASP `.eng` file, for example a commercial motor from thrustcurve.org or the `motor.eng` of a BATES grain run (see the [motor README](../../powerplant/motor_methods/README.md#real-motors-and-thrust-curves)). The vehicle then needs no motor of its own.
+
+* The thrust is linear between the points of the file. The Isp is constant over the burn and over the altitude, because the file has no vacuum Isp.
+* The launch mass stays `mass_properties.total_mass`, so it must include this motor. The run repeats this as a warning.
+* The vehicle stands still until the thrust lifts it.
+* A motor whose peak thrust cannot lift the vehicle, or whose propellant weighs more than the vehicle, is refused before the flight.
+
+![Flight of a 58 g rocket on the measured curve of the Estes C6 and on its mean thrust](images/real_motor_flight.png)
+
+The picture shows a 58 g rocket on the measured curve of the Estes C6 (apogee 575.0 m) and on a `SolidMotor` with the same impulse and burn time at constant thrust (571.0 m). A separate RK4 integration with 0.5 ms steps gives the same 575.0 m.
 
 ### 2. Environment & Atmosphere
 Atmospheric conditions ($`\rho, p, T, a`$) are evaluated via the centralized standard atmosphere in [`YAADO_Core.Foundation.atmosphere`](../../Foundation/atmosphere.py) (`isa_atmosphere` for scalar ODE steps, `isa_atmosphere_array` for vectorized trajectory postprocessing). The model supports launch sites above sea level or in terrain depressions below sea level ($`h_{ground} \lt 0`$).
@@ -96,7 +109,7 @@ The analysis returns a standardized `AnalysisResults` container:
   * `apogee_altitude`, `apogee_time`, `apogee_range` (when `stop_at_burnout=False`)
   * `flight_time`, `flight_range`, `impact_velocity` (when `stop_at_burnout=False`)
 * **`results.metadata`**: Rich metadata containing:
-  * `_boost_samples`: Frozen [`TrajectorySamples`](point_mass_3dof.py) dataclass for the powered boost phase (typed NumPy arrays: `t_s`, `x_m`, `h_m`, `v_ms`, `mach`, `q_pa`).
+  * `_boost_samples`: Frozen [`TrajectorySamples`](point_mass_3dof.py) dataclass for the powered boost phase (typed NumPy arrays: `t_s`, `x_m`, `h_m`, `v_ms`, `mach`, `q_pa`, `thrust_n`, `mass_kg`).
   * `_samples`: Frozen `TrajectorySamples` dataclass for the complete flight.
   * Model documentation, warnings, ground impact flags.
 

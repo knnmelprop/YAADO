@@ -42,6 +42,11 @@ from YAADO_Core.modules.flight_dynamics.containers import (
     PointMassBoostResults,
     TrajectorySamples,
 )
+from YAADO_Core.modules.powerplant.containers import ThrustCurve
+from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
+    curve_assumptions,
+    read_eng,
+)
 
 ThrustDirectionMode = Literal["fixed", "gravity_turn", "pitch_schedule"]
 """Thrust direction after the vehicle leaves the launch rail (see :func:`thrust_elevation_rad`)."""
@@ -145,6 +150,7 @@ class PointMass3DOFBoostAnalysis(BaseAnalysis[PointMassBoostResults]):
         thrust_direction: ThrustDirectionMode = DEFAULT_THRUST_DIRECTION,
         pitch_over_time_s: float = DEFAULT_PITCH_OVER_TIME_S,
         burnout_elevation_deg: float | None = None,
+        motor_file: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Bind the analysis to a vehicle config and operating conditions."""
@@ -174,7 +180,10 @@ class PointMass3DOFBoostAnalysis(BaseAnalysis[PointMassBoostResults]):
             thrust_direction=thrust_direction,
             pitch_over_time_s=pitch_over_time_s,
             burnout_elevation_deg=burnout_elevation_deg,
+            motor_file=motor_file,
         )
+        for assumption in self._params.assumptions:
+            self.logger.info(assumption)
 
         self.logger.info(
             "Configured PointMass3DOFBoostAnalysis for vehicle '%s' (launch_angle=%.1f deg, h0=%.1f m, stop_at_burnout=%s)",
@@ -237,6 +246,8 @@ class PointMass3DOFBoostAnalysis(BaseAnalysis[PointMassBoostResults]):
             left_rail=metrics.left_rail,
             samples=full_samples,
             boost_samples=boost_samples,
+            motor=self._params.motor,
+            assumptions=self._params.assumptions,
         )
 
         if results.ground_impact_before_burnout:
@@ -343,6 +354,8 @@ class BoosterParams:
             ``burnout_elevation_deg``, starting at ``pitch_over_time_s``).
         pitch_over_time_s: Start of the pitch schedule [s after ignition].
         burnout_elevation_deg: Thrust elevation at burnout for ``"pitch_schedule"`` [deg].
+        motor: Name of the motor.
+        thrust_curve: Thrust over the burn at sea level; None is the constant ``thrust_sl_N``.
     """
 
     launch_mass_kg: float
@@ -371,13 +384,20 @@ class BoosterParams:
     thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION
     pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S
     burnout_elevation_deg: float | None = None
+    motor: str = ""
+    thrust_curve: ThrustCurve | None = None
 
     def __post_init__(self) -> None:
-        """Validate the wind, rail and thrust-direction settings.
+        """Validate the masses, wind, rail and thrust-direction settings.
 
         Raises:
             ValueError: If a value is out of range or ``thrust_direction`` is unknown.
         """
+        if self.propellant_mass_kg >= self.launch_mass_kg:
+            raise ValueError(
+                f"The propellant ({self.propellant_mass_kg:g} kg) weighs as much as the vehicle "
+                f"at launch ({self.launch_mass_kg:g} kg)."
+            )
         if self.wind_ref_height_m <= 0.0:
             raise ValueError("wind_ref_height_m must be positive.")
         if self.wind_shear_exponent < 0.0:
@@ -413,6 +433,13 @@ class BoosterParams:
         """Impulse-consistent thrust at sea level, ``Isp_sl * mdot * g0`` [N]."""
         return self.isp_sl_s * self.mdot_kg_s * const.G0
 
+    @property
+    def assumptions(self) -> tuple[str, ...]:
+        """What the flight assumes about a motor from a file."""
+        if self.thrust_curve is None:
+            return ()
+        return curve_assumptions(self.thrust_curve, self.launch_mass_kg)
+
 
 def resolve_booster_params_from_vehicle(
     vehicle: BaseVehicleConfig,
@@ -439,6 +466,7 @@ def resolve_booster_params_from_vehicle(
     thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
     pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
     burnout_elevation_deg: float | None = None,
+    motor_file: str | None = None,
 ) -> BoosterParams:
     """Resolve stage-1 booster parameters from a validated vehicle config.
 
@@ -478,18 +506,22 @@ def resolve_booster_params_from_vehicle(
         thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
         pitch_over_time_s: Start of the pitch schedule [s].
         burnout_elevation_deg: Burnout thrust elevation for ``"pitch_schedule"`` [deg].
+        motor_file: RASP ``.eng`` file with a thrust curve to fly instead of the vehicle's
+            motor. The launch mass stays that of the vehicle.
 
     Returns:
         Resolved :class:`BoosterParams` with the impulse-consistent thrust
         caveat already computed (see :attr:`BoosterParams.thrust_sl_N`).
 
     Raises:
+        FileNotFoundError: If there is no ``motor_file``.
+        ValueError: If ``motor_file`` is not readable or its motor cannot lift the vehicle.
         ValueError: If ``vehicle`` has no boost-capable propulsion component,
             no body component, no ``mass_properties.total_mass``, or if multiple
             components of a subsystem exist without specifying the component name.
         TypeError: If a specified component name refers to an unregistered component type.
     """
-    propulsion = vehicle.find_single_component(BOOSTER_COMPONENTS, name=motor_name)
+    curve = read_eng(motor_file) if motor_file else None
     body = vehicle.find_single_component(BODY_COMPONENTS, name=body_name)
 
     fins: BaseModel | None
@@ -508,8 +540,23 @@ def resolve_booster_params_from_vehicle(
         raise ValueError("vehicle.mass_properties.total_mass is required")
 
     launch_mass_kg = vehicle.total_mass
-    propellant_mass_kg = propulsion.propellant_mass
-    burn_time_s = propulsion.burn_time
+    if curve is None:
+        propulsion = vehicle.find_single_component(BOOSTER_COMPONENTS, name=motor_name)
+        motor = motor_name or next(iter(vehicle.get_components_by_type(BOOSTER_COMPONENTS)))
+        propellant_mass_kg, burn_time_s = propulsion.propellant_mass, propulsion.burn_time
+        isp_sl_s, isp_vacuum_s = propulsion.isp_sl, propulsion.isp_vacuum
+        thrust_mean_N = propulsion.thrust_mean
+    else:
+        motor = curve.designation
+        propellant_mass_kg, burn_time_s = curve.propellant_mass, curve.burn_time
+        isp_sl_s = isp_vacuum_s = curve.specific_impulse
+        thrust_mean_N = curve.average_thrust
+        weight_N = launch_mass_kg * const.G0
+        if curve.peak_thrust * math.sin(math.radians(launch_angle_deg)) <= weight_N:
+            raise ValueError(
+                f"The motor {motor} cannot lift the vehicle: its peak thrust is "
+                f"{curve.peak_thrust:.0f} N, and the vehicle weighs {weight_N:.0f} N."
+            )
 
     d_ref_m = getattr(body, "diameter", None)
     if d_ref_m is None:
@@ -529,9 +576,9 @@ def resolve_booster_params_from_vehicle(
         launch_mass_kg=launch_mass_kg,
         propellant_mass_kg=propellant_mass_kg,
         burn_time_s=burn_time_s,
-        isp_sl_s=propulsion.isp_sl,
-        isp_vacuum_s=getattr(propulsion, "isp_vacuum", propulsion.isp_sl),
-        thrust_mean_config_N=getattr(propulsion, "thrust_mean", 0.0),
+        isp_sl_s=isp_sl_s,
+        isp_vacuum_s=isp_vacuum_s,
+        thrust_mean_config_N=thrust_mean_N,
         a_ref_m2=a_ref_m2,
         cd_fins=cd_fins,
         launch_angle_deg=launch_angle_deg,
@@ -552,6 +599,8 @@ def resolve_booster_params_from_vehicle(
         thrust_direction=thrust_direction,
         pitch_over_time_s=pitch_over_time_s,
         burnout_elevation_deg=burnout_elevation_deg,
+        motor=motor,
+        thrust_curve=curve,
     )
 
 
@@ -589,8 +638,27 @@ def drag_coefficient(mach: float, params: BoosterParams) -> float:
     return cd_body + params.cd_fins
 
 
+def thrust_at(t_s: float, altitude_m: float, params: BoosterParams) -> float:
+    """Thrust [N] at a time and altitude, zero after burnout.
+
+    The mass flow follows the thrust curve, or is constant without one, and the Isp grows
+    from its sea-level to its vacuum value with altitude.
+
+    Args:
+        t_s: Time since ignition [s].
+        altitude_m: Geometric altitude [m].
+        params: Booster parameters.
+    """
+    if t_s > params.burn_time_s:
+        return 0.0
+    isp_s = specific_impulse_s(altitude_m, params)
+    if params.thrust_curve is None:
+        return params.mdot_kg_s * const.G0 * isp_s
+    return params.thrust_curve.thrust_at(t_s) * isp_s / params.isp_sl_s
+
+
 def mass_at_time(t_s: float, params: BoosterParams) -> float:
-    """Instantaneous vehicle mass under constant mass-flow depletion.
+    """Instantaneous vehicle mass; the propellant burns in proportion to the thrust.
 
     Args:
         t_s: Time since ignition [s].
@@ -601,6 +669,8 @@ def mass_at_time(t_s: float, params: BoosterParams) -> float:
     """
     if t_s >= params.burn_time_s:
         return params.burnout_mass_kg
+    if params.thrust_curve is not None:
+        return params.burnout_mass_kg + params.thrust_curve.propellant_left_at(t_s)
     return params.launch_mass_kg - params.mdot_kg_s * t_s
 
 
@@ -702,6 +772,9 @@ def boost_dynamics(t_s: float, state: np.ndarray, params: BoosterParams) -> list
     (no wind, no rail, ``"fixed"``) thrust acts along the fixed launch angle, and the
     trajectory arcs over under gravity (zero-lift, angle-of-attack effects neglected).
 
+    A measured thrust curve starts from zero: without a rail, the vehicle stands still until
+    the thrust lifts it.
+
     Args:
         t_s: Time since ignition [s].
         state: Current state ``[x, h, vx, vh]``.
@@ -723,12 +796,7 @@ def boost_dynamics(t_s: float, state: np.ndarray, params: BoosterParams) -> list
     else:
         ux, uh = 0.0, 0.0
 
-    if t_s <= params.burn_time_s:
-        isp_s = specific_impulse_s(h, params)
-        thrust_N = params.mdot_kg_s * const.G0 * isp_s
-    else:
-        thrust_N = 0.0
-
+    thrust_N = thrust_at(t_s, h, params)
     mass_kg = mass_at_time(t_s, params)
     on_rail = params.rail_length_m > 0.0 and rail_distance_m(x, h, params) < params.rail_length_m
     angle_rad = thrust_elevation_rad(t_s, (vx_rel, vh), params, on_rail)
@@ -744,6 +812,12 @@ def boost_dynamics(t_s: float, state: np.ndarray, params: BoosterParams) -> list
 
     thrust_x_N = thrust_N * math.cos(angle_rad)
     thrust_h_N = thrust_N * math.sin(angle_rad)
+    if (
+        params.thrust_curve is not None
+        and vx == vh == 0.0
+        and thrust_h_N <= mass_kg * const.G0
+    ):
+        return [0.0, 0.0, 0.0, 0.0]
 
     ax_ms2 = (thrust_x_N - drag_N * ux) / mass_kg
     ah_ms2 = (thrust_h_N - drag_N * uh) / mass_kg - const.G0
@@ -754,12 +828,15 @@ def boost_dynamics(t_s: float, state: np.ndarray, params: BoosterParams) -> list
 def _ground_impact_event(t_s: float, state: np.ndarray, params: BoosterParams) -> float:
     """Zero-crossing event: altitude reaching ground level (terminal, decreasing).
 
+    A vehicle that still waits on the pad for its thrust to build up has not landed.
+
     Note:
         solve_ivp appends `args` to every callable passed via `events` as
         well as `fun`, so `_ground_impact_event` must accept `params` as a
         positional arg directly.
     """
-    if t_s < PointMass3DOFBoostAnalysis.IGNITION_PAD_CLEAR_TIME_S:
+    waiting = params.thrust_curve is not None and state[2] == state[3] == 0.0
+    if waiting or t_s < PointMass3DOFBoostAnalysis.IGNITION_PAD_CLEAR_TIME_S:
         return PointMass3DOFBoostAnalysis.IGNITION_PAD_CLEAR_ALTITUDE_MARGIN_M
     return state[1] - params.ground_altitude_m
 
@@ -850,16 +927,14 @@ class TrajectoryMetrics:
 def _evaluate_samples(
     sol: OptimizeResult,
     t_eval: np.ndarray,
-    burn_time_s: float,
-    ground_altitude_m: float = PointMass3DOFBoostAnalysis.DEFAULT_GROUND_ALTITUDE_M,
+    params: BoosterParams,
 ) -> TrajectorySamples:
     """Sample the ODE solution densely and compute aerodynamic flow state.
 
     Args:
         sol: OptimizeResult object from scipy.integrate.solve_ivp with dense_output=True.
         t_eval: Monotonically increasing time evaluation points [s].
-        burn_time_s: Motor burn time [s].
-        ground_altitude_m: Ground impact plane altitude [m].
+        params: Booster parameters of the flight.
 
     Returns:
         TrajectorySamples instance containing dense arrays and trajectory metrics.
@@ -875,6 +950,17 @@ def _evaluate_samples(
     mach_eval = np.where(sos > 0.0, speed_eval / sos, 0.0)
     q_eval = 0.5 * rho * speed_eval**2
 
+    curve = params.thrust_curve
+    if curve is None:
+        thrust_sl_N = np.where(t_eval <= params.burn_time_s, params.thrust_sl_N, 0.0)
+        burned = np.minimum(t_eval / params.burn_time_s, 1.0)
+        mass_kg = params.launch_mass_kg - params.propellant_mass_kg * burned
+    else:
+        thrust_sl_N = np.interp(t_eval, curve.time, curve.thrust, right=0.0)
+        mass_kg = params.burnout_mass_kg + curve.propellant_left(t_eval)
+    isp_growth = params.isp_vacuum_s / params.isp_sl_s - 1.0
+    thrust_N = thrust_sl_N * (1.0 + isp_growth * np.clip(h_eval / params.isp_alt_ref_m, 0.0, 1.0))
+
     q_max_idx = int(np.argmax(q_eval))
     apogee_idx = int(np.argmax(h_eval))
     return TrajectorySamples(
@@ -884,10 +970,12 @@ def _evaluate_samples(
         v_ms=speed_eval,
         mach=mach_eval,
         q_pa=q_eval,
+        thrust_n=thrust_N,
+        mass_kg=mass_kg,
         q_max_idx=q_max_idx,
         apogee_idx=apogee_idx,
-        burn_time_s=burn_time_s,
-        ground_altitude_m=ground_altitude_m,
+        burn_time_s=params.burn_time_s,
+        ground_altitude_m=params.ground_altitude_m,
     )
 
 
@@ -912,16 +1000,12 @@ def derive_trajectory_metrics(
 
     # Dense samples specifically for the boost phase (0 to t_burnout_nominal)
     t_boost = np.linspace(0.0, t_burnout_nominal, PointMass3DOFBoostAnalysis.N_DENSE_SAMPLES)
-    boost_samples = _evaluate_samples(
-        sol, t_boost, params.burn_time_s, ground_altitude_m=params.ground_altitude_m
-    )
+    boost_samples = _evaluate_samples(sol, t_boost, params)
 
     # Dense samples for full flight (0 to t_end_s)
     if not params.stop_at_burnout and (t_end_s > t_burnout_nominal + 1e-3):
         t_fine = np.linspace(0.0, t_end_s, PointMass3DOFBoostAnalysis.N_DENSE_SAMPLES)
-        full_samples = _evaluate_samples(
-            sol, t_fine, params.burn_time_s, ground_altitude_m=params.ground_altitude_m
-        )
+        full_samples = _evaluate_samples(sol, t_fine, params)
     else:
         full_samples = boost_samples
 
@@ -1203,6 +1287,7 @@ def run_launch_angle_sweep(
     thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
     pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
     burnout_elevation_deg: float | None = None,
+    motor_file: str | None = None,
 ) -> list[LaunchAngleSweepPoint]:
     """Sweep the fixed launch angle and report burnout/impact metrics per angle.
 
@@ -1228,6 +1313,7 @@ def run_launch_angle_sweep(
         thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
         pitch_over_time_s: Start of the pitch schedule [s after ignition].
         burnout_elevation_deg: Thrust elevation at burnout for ``"pitch_schedule"`` [deg].
+        motor_file: RASP ``.eng`` file with a motor to fly instead of the vehicle's.
 
     Returns:
         One typed result per launch angle. Full-flight metrics are None
@@ -1258,6 +1344,7 @@ def run_launch_angle_sweep(
         thrust_direction=thrust_direction,
         pitch_over_time_s=pitch_over_time_s,
         burnout_elevation_deg=burnout_elevation_deg,
+        motor_file=motor_file,
     )
 
     for angle_deg in angles_deg:

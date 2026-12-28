@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -266,6 +267,22 @@ def test_setup_sizes_drogue_from_scalar_options(generic_rocket: BaseVehicleConfi
     )
     results = analysis.execute()
     assert results.drogue_descent_speed == pytest.approx(20.0, rel=0.02)
+
+
+def test_motor_file_sets_the_flight_and_the_burnout_mass(
+    generic_rocket: BaseVehicleConfig, tmp_path: Path
+) -> None:
+    """The descent flies on the motor of the file, with the mass that motor leaves."""
+    path = tmp_path / "half.eng"
+    path.write_text("HALF 100 500 P 4.0 6.0 X\n0.1 2000\n3.0 2000\n3.1 0\n", encoding="utf-8")
+    analysis = ParachuteDescentAnalysis()
+    analysis.setup(generic_rocket, motor_file=str(path), enable_logging=False)
+    results = analysis.execute()
+    assert results.mass == pytest.approx(16.0)
+    assert results.main_descent_speed == pytest.approx(
+        ParachuteDescentAnalysis.DEFAULT_LANDING_SPEED_TARGET_MS, rel=0.02
+    )
+    assert "HALF" in results.assumptions[0]
 
 
 def test_execute_before_setup_raises() -> None:
