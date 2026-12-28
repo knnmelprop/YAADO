@@ -1,4 +1,4 @@
-"""Tests for the cooperative cancel token shared by the cockpit and the solvers."""
+"""Tests for the cooperative cancel token shared by the GUI and the solvers."""
 
 from __future__ import annotations
 

@@ -115,3 +115,48 @@ jobs:
 
       - name: Mypy
         run: uv run mypy
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Terminal/gui/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          uv sync
+          npm ci --prefix Terminal/gui/frontend
+
+      - name: Build the API types and the page
+        working-directory: Terminal/gui/frontend
+        run: |
+          npm run types
+          npm run build
+
+      - name: Check that the committed types and page match their source
+        run: |
+          changed="$(git status --porcelain -- Terminal/gui)"
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::Run 'npm run types' and 'npm run build' in Terminal/gui/frontend, and commit the result."
+            exit 1
+          fi
+
+      - name: Test
+        working-directory: Terminal/gui/frontend
+        run: npm test
+

@@ -2,7 +2,7 @@
 
 OptVL is a Python module built from AVL (Drela and Youngren). It runs in a child process
 inside the run folder: AVL opens the airfoil and body files the deck names from there,
-its console output stays off the cockpit, and a cancelled run kills it.
+its console output stays off the terminal, and a cancelled run kills it.
 
 Applicability: inviscid, linear potential flow with a Prandtl-Glauert correction, so
 Mach below about 0.6 and angles of attack below about 15 deg.

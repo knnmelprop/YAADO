@@ -1,8 +1,8 @@
-# YAADO Terminal Guide
+# YAADO Guide
 
-YAADO runs from the terminal in two ways: an interactive cockpit for building vehicles and exploring results, and a one-line bare mode for scripts and batch jobs.
+YAADO runs in two ways: in the browser, for building vehicles and exploring results; and as a one-line bare mode for scripts and batch jobs.
 
-## Interactive Cockpit
+## Browser GUI
 
 Run from the repository root:
 
@@ -10,25 +10,57 @@ Run from the repository root:
 uv run yaado
 ```
 
-(or plain `yaado` with the project's virtual environment activated).
+(or plain `yaado` with the project's virtual environment activated). The page opens in your browser. Keep the terminal open while you work, and press `Ctrl+C` there to stop YAADO; a solver that is still running is cancelled. After you update YAADO, stop it and start it again.
 
 > [!IMPORTANT]
-> Saved vehicles and solver outputs are written to `Hangar/` and `FlightLogs/` relative to the current directory, so launch from the repository root to keep them where the cockpit lists them.
+> YAADO keeps your vehicles in `Hangar/` and your runs in `FlightLogs/` of the folder you start it in, so always start it from the same one. In a folder without a `Hangar/`, it uses those of the repository.
 
-> [!TIP]
-> The cockpit needs a terminal of at least 110 columns by 28 rows; below that it hides the UI and asks you to maximize the window.
+![The Flight Deck in the browser: solvers on the left, the results in the middle, saved runs on the right](gui/images/flight-deck-dark.png)
 
-The cockpit has three tabs, and the footer always shows the keys available in the focused panel:
+- **Main**: all vehicles and saved runs, a preview of the one you pick, and every analysis that YAADO offers. Click an analysis to open it in the Flight Deck.
+- **Hangar**: build a vehicle. The reference examples are read-only: use **Copy to edit** to start from one.
+- **Flight Deck**: pick a solver, set its parameters and run it, or line up several in the analysis pipeline. A solver that cannot run on the vehicle says what is missing. Each stage of the pipeline shows the values you changed. Click a stage to change more of them, or to run it alone with **Run stage**; **Done** goes back to the solver.
 
-- **Main**: landing dashboard with solver readiness, the active vehicle and recent FlightLogs runs.
-- **Hangar**: browse vehicles in `Hangar/`, fork the read-only references in `Hangar/examples/`, and assemble or edit vehicles from the Component Store.
-- **Flight Deck**: tune solver parameters, stage and run pipelines, and review past runs in `FlightLogs/`.
+Change the vehicle with its name at the top. Point at a solver or a component to read what it does.
 
-Flight Deck solvers run in the background, so you can keep using the cockpit while a slow solver such as XFOIL runs. The results card shows the solver that is running, and the results replace it when the solver finishes. Only one run at a time is possible: the run buttons are disabled until it finishes. To cancel the run, press `k` or `Esc` on the Flight Deck. XFOIL, Gmsh and SU2 are stopped at once; the other solvers are quick and stop when their calculation ends. A cancelled solver saves no FlightLogs run, and the later stages of a pipeline do not run. If you quit during a run, YAADO cancels it and exits at once.
+In the Hangar:
+
+- To add a component, click **Add** or drag it from the Component Store onto the vehicle. Fins and wings land where you drop them.
+- To select a component, click it in the 3D view or in the list. `Ctrl`+click selects several, to remove them together. **Undo** brings them back.
+- To move selected fins, wings or the center of gravity, drag them along the body.
+- Values are saved as you type. A wrong value is marked and not saved.
+
+The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom. Double-click the plot or press `Space` to go back. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
+
+Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
+
+Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends. A cancelled solver saves no run, and the rest of the pipeline is skipped.
+
+| Key | Action |
+|---|---|
+| `m`, `h`, `f` | Open Main, Hangar or Flight Deck |
+| `r` | Run the solver |
+| `a`, `x`, `c` | Add to the pipeline, run it, clear it |
+| `k` | Cancel the run |
+| `Space` | Show all data again in zoomed plots |
+| `Delete` | Remove the selected components in the Hangar, or the open stage of the pipeline |
+| `Esc` | Clear the selection, or close the open stage |
+| `d` | Switch between dark and light mode |
+
+| Option | Effect |
+|---|---|
+| `--port N` | Listen on this port instead of the first free one from 8765 on. |
+| `--no-browser` | Print the address without opening it. |
+
+The page is only for your computer: YAADO listens on `127.0.0.1`, and the address holds a secret token that is new at every start. To use YAADO on another machine, forward the port with SSH and open the printed address on your side:
+
+```bash
+ssh -L 8765:127.0.0.1:8765 user@machine
+```
 
 ## Bare Mode (`-b`)
 
-`yaado -b` runs a single solver in one line, with no prompts and no UI. Results and FlightLogs artifacts are identical to a Flight Deck run.
+`yaado -b` runs a single solver in one line, with no prompts and no GUI. Results and FlightLogs artifacts are identical to a Flight Deck run.
 
 ```bash
 # List solvers, their parameters, defaults and units

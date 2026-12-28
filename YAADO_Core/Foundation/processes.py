@@ -120,7 +120,7 @@ def run_in_child(
     """Call ``function(argument)`` in a child Python process.
 
     For compiled libraries that write to the console, hold global state or cannot be
-    interrupted: the child keeps their output off the cockpit, can be killed when a run is
+    interrupted: the child keeps their output off the terminal, can be killed when a run is
     cancelled, and takes a crash with it.
 
     Args:

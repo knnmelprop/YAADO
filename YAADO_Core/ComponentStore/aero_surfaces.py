@@ -65,7 +65,9 @@ class ControlSurface(BaseModel):
     )
 
 class Wings(BaseModel):
-    """Fixed-wing planform definition.
+    """Wing with two equal halves, defined by its span, aspect ratio, sweep and taper.
+
+    Give it a position on the body: solvers leave out a wing without one.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
@@ -189,7 +191,9 @@ class Wings(BaseModel):
         return self
 
 class Fins(BaseModel):
-    """Rocket fin set definition.
+    """Set of equal fins, evenly spaced around the body.
+
+    The stability solvers need at least one set with a root and a tip chord.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
