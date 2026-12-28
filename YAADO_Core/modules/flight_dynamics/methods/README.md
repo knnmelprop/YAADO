@@ -205,3 +205,72 @@ descent = analysis.execute()
 ```
 
 Limits: no wind drift (see #72), no opening shock, no recovery component in the schema.
+
+## Landing Dispersion
+
+* **Method class**: `LandingDispersionAnalysis` in [`landing_dispersion.py`](landing_dispersion.py)
+* **Fidelity**: Level 0 (Monte Carlo over the 3-DOF flight and the parachute descent)
+* **Status**: Verified. Runs from the Flight Deck and bare mode as "Landing Dispersion" (`landing_dispersion`).
+
+A real flight never matches its inputs exactly. This analysis flies the vehicle `n_runs` times, each time with random scatter around the given inputs, and answers two questions: how likely is the required apogee, and where can the vehicle land?
+
+```bash
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver landing_dispersion \
+         --set required_apogee_m=4300 --set launch_azimuth_deg=60 \
+         --set latitude_deg=52.0 --set longitude_deg=19.0
+```
+
+### Scatter
+
+Every input has its own normal distribution around its nominal value. Give the standard deviations:
+
+| Scatter in | Setting | Default |
+| :--- | :--- | :--- |
+| Launch mass | `launch_mass_sigma_percent` | 1% |
+| Propellant mass; the dry mass stays | `propellant_mass_sigma_percent` | 1% |
+| Specific impulse, at sea level and in vacuum alike | `isp_sigma_percent` | 1% |
+| All drag coefficients of the body and fins, by one factor | `drag_sigma_percent` | 10% |
+| Launch elevation | `launch_angle_sigma_deg` | 1° |
+| Launch azimuth | `launch_azimuth_sigma_deg` | 2° |
+| Wind along the flight direction | `wind_speed_sigma_ms` | 0 m/s |
+
+The defaults are assumptions, not measurements: replace them with what you know about your motor, scales and launch rail. Inputs that cannot exist, such as a negative mass, are drawn again. The same `seed` always gives the same flights.
+
+`recovery=parachute` adds the drogue and main parachute of the [descent analysis](#parachute-descent), with the same options and sizing.
+
+### From the flight to the map
+
+The flight is planar: a downrange distance $`r`$ in the direction of the azimuth $`\psi`$, clockwise from north. Close to the launch site at latitude $`\phi_0`$ the ground is taken as flat, and the radii of curvature of the WGS 84 ellipsoid, $`R_M`$ along the meridian and $`R_N`$ across it, turn the distance into degrees:
+
+```math
+\Delta \phi = \frac{r \cos\psi}{R_M}, \qquad \Delta \lambda = \frac{r \sin\psi}{R_N \cos\phi_0}
+```
+
+```math
+R_M = \frac{a (1 - e^2)}{(1 - e^2 \sin^2\phi_0)^{3/2}}, \qquad R_N = \frac{a}{\sqrt{1 - e^2 \sin^2\phi_0}}
+```
+
+### Results
+
+* **Apogee**: mean, standard deviation, percentiles, and `apogee_probability`, the share of flights that reach `required_apogee_m`. Both are above sea level, as in the 3-DOF analysis. `apogee_curve` gives the share for every other altitude; move the slider in the Flight Deck to read it.
+* **Landing**: the center, half axes and direction of the 2-sigma ellipse, from the covariance of the landing points. About 86% of the landing points are inside it, not 95%: that is the rule for one variable, not two.
+* **Files**: `apogee_histogram.png`, `landing_map.png`, `runs.csv` with one row per flight, and `landing.kml`.
+
+![Apogees of 500 flights of the Harpoon example; 75% reach the required 4300 m](images/apogee_histogram.png)
+
+![Their landing points, 2 km from the launch site at an azimuth of 60 degrees, with the 2-sigma ellipse](images/landing_map.png)
+
+With $`N`$ flights, a share $`p`$ is known to about $`\pm 2 \sqrt{p (1 - p) / N}`$: for 75% of 500 flights that is 4 percentage points.
+
+**Google Earth:** open `landing.kml` in Google Earth Pro, or in [Google Earth for the web](https://earth.google.com/web) with **Open local KML editor > Open KML from device**, which needs no account. It shows the launch site, the nominal flight in 3D, the ellipse and every landing point. Set `altitude_m` to the elevation of your launch site; otherwise the flight starts above or below the terrain.
+
+### Verification
+
+* Without scatter, every flight equals the 3-DOF analysis, or the parachute descent.
+* For the Harpoon example, linear error propagation (one input changed at a time, the effects added as squares) gives a standard deviation of the apogee of 134 m and a 595 × 146 m ellipse. 500 flights give 133 m and 592 × 150 m.
+* A rotated normal distribution with known axes comes back within 3%.
+
+### Limits
+
+* No crosswind, no turning into the wind, and no wind drift under the parachutes. In wind, the real landing area is larger and lies elsewhere: do not use this map alone to clear a landing area.
+* The ground is flat, at the altitude of the launch site.
