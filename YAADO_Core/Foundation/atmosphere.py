@@ -7,11 +7,12 @@ All outputs are strictly returned in canonical SI units.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from ambiance import Atmosphere
+from ambiance import CONST, Atmosphere
 
 import YAADO_Core.Foundation.constants as const
 
@@ -54,46 +55,60 @@ class AtmosphereArrayState:
     dynamic_viscosity: np.ndarray
 
 
+@dataclass(frozen=True)
+class _Layer:
+    """One layer of the standard atmosphere, from its geopotential base height up."""
+
+    base_height: float
+    temperature: float
+    lapse_rate: float
+    pressure: float
+
+
+#: The layers of ``ambiance``, highest first.
+_LAYERS: tuple[_Layer, ...] = tuple(
+    _Layer(layer["H_base"], layer["T"], layer["beta"], layer["p"])
+    for _, layer in sorted(CONST.LAYER_DICTS.items(), reverse=True)
+)
+
+
 def isa_atmosphere(altitude: float, delta_t_isa: float = 0.0) -> AtmosphereState:
     """Evaluate standard atmosphere properties at a single geometric altitude.
 
-    Uses the ICAO 1993 Standard Atmosphere model (via ``ambiance``), supporting
-    troposphere, tropopause, stratosphere, and mesosphere layers from -5,000 m
-    to 80,000 m geometric altitude. Altitudes below :data:`~YAADO_Core.Foundation.constants.H_MIN_ISA`
-    are clamped to the ICAO lower boundary.
+    Uses the layers and constants of ``ambiance`` (ICAO 1993), but evaluates them for one
+    altitude without arrays: trajectory integration calls this at every step. Altitudes below
+    :data:`~YAADO_Core.Foundation.constants.H_MIN_ISA` are clamped to it.
 
     Args:
-        altitude: Geometric altitude above mean sea level [m]. Accepts a scalar
-            float. Supports negative altitudes (e.g. Dead Sea depression at -430 m).
+        altitude: Geometric altitude above mean sea level [m], up to about 81 km.
         delta_t_isa: Temperature offset from standard day [K] (e.g. ``+10.0``
             for an ISA + 10 °C hot day). Defaults to 0.0 (nominal day).
 
     Returns:
-        :class:`AtmosphereState` containing temperature, pressure, density,
-        speed of sound, and dynamic viscosity in canonical SI units as floats.
+        :class:`AtmosphereState` in canonical SI units.
+
+    Raises:
+        ValueError: If the altitude is above the model.
     """
-    h_eval = max(float(altitude), const.H_MIN_ISA)
-    base = Atmosphere(h_eval)
+    h = max(float(altitude), const.H_MIN_ISA)
+    if h > CONST.h_max:
+        raise ValueError(f"Altitude {h:.0f} m is above the standard atmosphere, which ends at {CONST.h_max:.0f} m.")
+    height = CONST.r * h / (CONST.r + h)
+    layer = next((item for item in _LAYERS if height >= item.base_height), _LAYERS[-1])
 
-    t_nominal = float(base.temperature[0])
-    p = float(base.pressure[0])
-    mu = float(base.dynamic_viscosity[0])
-
-    if delta_t_isa != 0.0:
-        t = t_nominal + delta_t_isa
-        rho = p / (const.R_AIR * t)
-        a = (const.GAMMA_AIR * const.R_AIR * t) ** 0.5
+    t_nominal = layer.temperature + layer.lapse_rate * (height - layer.base_height)
+    if layer.lapse_rate == 0.0:
+        p = layer.pressure * math.exp(-CONST.g_0 * (height - layer.base_height) / (CONST.R * t_nominal))
     else:
-        t = t_nominal
-        rho = float(base.density[0])
-        a = float(base.speed_of_sound[0])
+        p = layer.pressure * (t_nominal / layer.temperature) ** (-CONST.g_0 / (CONST.R * layer.lapse_rate))
 
+    t = t_nominal + delta_t_isa
     return AtmosphereState(
         temperature=t,
         pressure=p,
-        density=rho,
-        speed_of_sound=a,
-        dynamic_viscosity=mu,
+        density=p / (CONST.R * t),
+        speed_of_sound=math.sqrt(CONST.kappa * CONST.R * t),
+        dynamic_viscosity=CONST.beta_s * t_nominal**1.5 / (t_nominal + CONST.S),
     )
 
 
