@@ -118,3 +118,13 @@ H_MIN_ISA: float = -5000.0
 H_MAX_ISA: float = 80000.0
 """Upper geometric altitude boundary for ICAO Standard Atmosphere [m] (ICAO Doc 7488)."""
 
+# -----------------------------------------------------------------------------
+# Earth Ellipsoid (WGS 84, NGA.STND.0036_1.0.0_WGS84)
+# -----------------------------------------------------------------------------
+
+WGS84_A: float = 6378137.0
+"""WGS 84 ellipsoid semi-major axis (equatorial radius) [m]."""
+
+WGS84_F: float = 1.0 / 298.257223563
+"""WGS 84 ellipsoid flattening [-]."""
+

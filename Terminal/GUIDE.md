@@ -73,6 +73,10 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver point_mass_3dof_boo
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver point_mass_3dof_boost \
          --set launch_angle_deg=45 --set stop_at_burnout=false --json
 
+# Chance of a 4300 m apogee and the landing area, from 500 flights with random scatter
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver landing_dispersion \
+         --set required_apogee_m=4300 --set latitude_deg=52.0 --set longitude_deg=19.0
+
 # Ramjet cycle: Mach, combustor temperature and mass flow come from the vehicle unless set
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver heiser_pratt_cycle \
          --set altitude_m=12000 --set eta_inlet=0.8
