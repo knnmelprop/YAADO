@@ -57,7 +57,7 @@ The solver steps the web from 0 to `(Do - Di) / 2` and converts it to time with 
 * **Fidelity**: Level 0
 * **Status**: New. Runs from the Flight Deck and bare mode as the solver "Solid Motor Performance" (`SolidMotorPerformanceAnalysis`).
 
-`ThrustCurve` is the one container for the thrust of a solid motor against time, measured or computed. The 3-DOF flight, the parachute descent, the launch angle optimizer and this analysis take it from a RASP `.eng` file with the option `motor_file`.
+`ThrustCurve` is the one container for the thrust of a solid motor against time, measured or computed. The 3-DOF flight, the parachute descent, the landing dispersion, the launch angle optimizer and this analysis take it from a RASP `.eng` file with the option `motor_file`.
 
 ![Thrust and propellant of the Estes C6](images/thrust_curve_c6.png)
 

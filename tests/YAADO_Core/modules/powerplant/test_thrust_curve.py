@@ -38,6 +38,15 @@ def make_curve(**changes: object) -> ThrustCurve:
     return replace(curve, **changes)  # type: ignore[arg-type]
 
 
+def test_scaled_curve_keeps_the_shape() -> None:
+    """Another propellant mass and Isp change the thrust level, not the burn time."""
+    curve = make_curve(total_mass=0.011)
+    scaled = curve.scaled(0.012, 1.1 * curve.specific_impulse)
+    assert scaled.propellant_mass == 0.012 and scaled.burn_time == curve.burn_time
+    assert scaled.specific_impulse == pytest.approx(1.1 * curve.specific_impulse)
+    np.testing.assert_allclose(scaled.thrust, 1.32 * curve.thrust)
+
+
 @pytest.mark.parametrize(("name", "listed_impulse"), REAL_MOTORS)
 def test_real_motors_match_the_listed_impulse(name: str, listed_impulse: float) -> None:
     """The impulse of a real file is within 2 % of the value on thrustcurve.org."""

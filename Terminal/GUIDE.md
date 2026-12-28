@@ -147,7 +147,7 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 | `--no-sweep` | Skip the parameter sweep (and its figure and CSV) saved with logged runs. |
 | `--list-solvers` | List the solver catalog, then exit. |
 
-For a real motor, put its RASP `.eng` file, for example from [thrustcurve.org](https://www.thrustcurve.org), anywhere in `Hangar/`. The 3-DOF flight, the parachute descent, the launch angle optimizer and the solid motor analysis then offer it as **Motor File**. A saved BATES grain run holds a `motor.eng` too, so you can fly the motor you designed. The launch mass stays the `total_mass` of the vehicle, so it must include the motor (see the [module README](../YAADO_Core/modules/powerplant/motor_methods/README.md#real-motors-and-thrust-curves)).
+For a real motor, put its RASP `.eng` file, for example from [thrustcurve.org](https://www.thrustcurve.org), anywhere in `Hangar/`. The 3-DOF flight, the parachute descent, the landing dispersion, the launch angle optimizer and the solid motor analysis then offer it as **Motor File**. A saved BATES grain run holds a `motor.eng` too, so you can fly the motor you designed. The launch mass stays the `total_mass` of the vehicle, so it must include the motor (see the [module README](../YAADO_Core/modules/powerplant/motor_methods/README.md#real-motors-and-thrust-curves)).
 
 For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md)). `--set` overrides them, and the run warns about each loss that falls back to a placeholder.
 

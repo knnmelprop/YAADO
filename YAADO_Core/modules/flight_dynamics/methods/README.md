@@ -251,6 +251,8 @@ The defaults are assumptions, not measurements: replace them with what you know 
 
 `recovery=parachute` adds the drogue and main parachute of the [descent analysis](#parachute-descent), with the same options and sizing.
 
+`motor_file` flies on the thrust curve of a real motor (see 1c). Every flight keeps the shape and burn time of the curve; its thrust follows the scattered propellant mass and specific impulse.
+
 ### From the flight to the map
 
 The flight is planar: a downrange distance $`r`$ in the direction of the azimuth $`\psi`$, clockwise from north. Close to the launch site at latitude $`\phi_0`$ the ground is taken as flat, and the radii of curvature of the WGS 84 ellipsoid, $`R_M`$ along the meridian and $`R_N`$ across it, turn the distance into degrees:

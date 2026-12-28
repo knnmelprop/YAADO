@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Annotated, ClassVar
 
@@ -104,6 +104,17 @@ class ThrustCurve:
     def specific_impulse(self) -> Seconds:
         """Delivered specific impulse ``I_tot / (m_prop g0)``."""
         return self.total_impulse / (self.propellant_mass * G0)
+
+    def scaled(self, propellant_mass: Kilograms, specific_impulse: Seconds) -> ThrustCurve:
+        """The same burn with another propellant mass and Isp: only the thrust level changes.
+
+        The mass of the loaded motor is then not known.
+        """
+        impulse = propellant_mass * specific_impulse * G0
+        return replace(
+            self, thrust=self.thrust * (impulse / self.total_impulse),
+            propellant_mass=propellant_mass, total_mass=None,
+        )
 
     def thrust_at(self, t_s: float) -> float:
         """Thrust at a time [N], zero after burnout."""
