@@ -145,6 +145,44 @@ def _integrate_phase(
     return sol
 
 
+def resolve_parachutes(
+    mass_kg: float,
+    ground_altitude_m: float,
+    *,
+    drogue_cd: float,
+    drogue_diameter_m: float | None,
+    drogue_speed_target_ms: float,
+    main_cd: float,
+    main_diameter_m: float | None,
+    landing_speed_target_ms: float,
+    main_deployment_altitude_m: float,
+    descent_speed_limit_ms: float | None,
+) -> ParachuteConfig:
+    """Build the parachutes from scalar options, sizing each one that has no diameter.
+
+    The drogue is sized for its speed where the main opens, the main for the landing speed.
+    """
+    if drogue_diameter_m is None:
+        drogue_diameter_m = size_main_diameter(
+            mass_kg,
+            drogue_speed_target_ms,
+            drogue_cd,
+            altitude_m=ground_altitude_m + main_deployment_altitude_m,
+        )
+    if main_diameter_m is None:
+        main_diameter_m = size_main_diameter(
+            mass_kg, landing_speed_target_ms, main_cd, altitude_m=ground_altitude_m
+        )
+    return ParachuteConfig(
+        drogue_cd=drogue_cd,
+        drogue_diameter=drogue_diameter_m,
+        main_cd=main_cd,
+        main_diameter=main_diameter_m,
+        main_deployment_altitude=main_deployment_altitude_m,
+        descent_speed_limit=descent_speed_limit_ms,
+    )
+
+
 def simulate_descent(
     mass_kg: float,
     apogee_time_s: float,
@@ -330,25 +368,17 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
                 fins_name=fins_name,
                 motor_file=motor_file,
             )
-            ground_m = flight.samples.ground_altitude_m if flight.samples is not None else 0.0
-            if drogue_diameter_m is None:
-                drogue_diameter_m = size_main_diameter(
-                    burnout_mass_kg,
-                    drogue_speed_target_ms,
-                    drogue_cd,
-                    altitude_m=ground_m + main_deployment_altitude_m,
-                )
-            if main_diameter_m is None:
-                main_diameter_m = size_main_diameter(
-                    burnout_mass_kg, landing_speed_target_ms, main_cd, altitude_m=ground_m
-                )
-            parachutes = ParachuteConfig(
+            parachutes = resolve_parachutes(
+                burnout_mass_kg,
+                flight.samples.ground_altitude_m if flight.samples is not None else 0.0,
                 drogue_cd=drogue_cd,
-                drogue_diameter=drogue_diameter_m,
+                drogue_diameter_m=drogue_diameter_m,
+                drogue_speed_target_ms=drogue_speed_target_ms,
                 main_cd=main_cd,
-                main_diameter=main_diameter_m,
-                main_deployment_altitude=main_deployment_altitude_m,
-                descent_speed_limit=descent_speed_limit_ms,
+                main_diameter_m=main_diameter_m,
+                landing_speed_target_ms=landing_speed_target_ms,
+                main_deployment_altitude_m=main_deployment_altitude_m,
+                descent_speed_limit_ms=descent_speed_limit_ms,
             )
         samples = flight.samples
         if samples is None:
@@ -504,6 +534,7 @@ def plot_descent(samples: DescentSamples) -> Figure:
 __all__ = [
     "ParachuteDescentAnalysis",
     "plot_descent",
+    "resolve_parachutes",
     "simulate_descent",
     "size_main_diameter",
     "steady_descent_speed",

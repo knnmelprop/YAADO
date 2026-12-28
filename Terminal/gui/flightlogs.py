@@ -42,7 +42,7 @@ _KINDS: dict[str, FileKind] = {
     ".png": "image", ".jpg": "image", ".jpeg": "image", ".svg": "image",
     ".csv": "table",
     ".su2": "surface", ".stl": "surface",
-    ".json": "text", ".log": "text", ".txt": "text", ".cfg": "text", ".vspscript": "text",
+    ".json": "text", ".log": "text", ".txt": "text", ".cfg": "text", ".vspscript": "text", ".kml": "text",
     ".eng": "text", ".toml": "text",
 }
 #: Events that sampled data marks by the index of a row or by a time.

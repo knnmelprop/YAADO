@@ -3,6 +3,7 @@ import type { RunStatus, StageStatus } from "../api/client";
 import { CopyButton } from "../components/Copy";
 import { Head, LinkedText } from "../components/ui";
 import { formatDuration } from "../format";
+import { useScrollIntoView } from "../scroll";
 import { useSession } from "../session";
 
 const STATES: Record<StageStatus["state"], string> = {
@@ -24,8 +25,7 @@ export function RunPanel(props: { run: RunStatus; cancelling: boolean; onCancel:
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [run.log]);
-  const top = useRef<HTMLElement>(null);
-  useEffect(() => top.current?.scrollIntoView?.(), []);
+  const top = useScrollIntoView<HTMLElement>();
   const title = running ? (cancelling ? "Cancelling" : "Running") : `Run ${run.state}`;
   return (
     <section ref={top} className="run" aria-label="Run">

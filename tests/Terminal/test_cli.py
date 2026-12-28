@@ -335,6 +335,19 @@ def test_bare_parachute_descent_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert results["landing_x"] > 0.0
 
 
+def test_bare_landing_dispersion_run(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify the landing dispersion solver runs from bare mode with JSON output."""
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--solver", "landing_dispersion",
+        "--no-log", "--json", "--set", "n_runs=4", "--set", "required_apogee_m=1000",
+    ]
+    assert _exit_code(argv) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert results["n_runs"] == 4
+    assert results["apogee_mean"] > 0.0
+    assert 0.0 <= results["apogee_probability"] <= 1.0
+
+
 def test_bare_launch_angle_optimizer_run(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify the launch angle optimizer runs from bare mode and finds a sensible optimum."""
     argv = [

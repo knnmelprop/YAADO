@@ -7,6 +7,7 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 | Submodule | Method / Tool | File | Fidelity | Description |
 | :--- | :--- | :--- | :---: | :--- |
 | **Flight Dynamics** | `PointMass3DOFBoostAnalysis` | [`flight_dynamics/methods/point_mass_3dof.py`](flight_dynamics/methods/point_mass_3dof.py) | L0 | 3-DOF point-mass rocket boost trajectory simulation, on a constant or a measured thrust curve |
+| **Flight Dynamics** | `LandingDispersionAnalysis` | [`flight_dynamics/methods/landing_dispersion.py`](flight_dynamics/methods/landing_dispersion.py) | L0 | Monte Carlo spread of the apogee and landing point of a 3-DOF flight, with a Google Earth map |
 | **Powerplant** | `HeiserPrattCycleAnalysis` | [`powerplant/cycle_methods/heiser_pratt.py`](powerplant/cycle_methods/heiser_pratt.py) | L2 | 1-D two-gas ramjet station cycle with finite nozzle area ratio |
 | **Powerplant** | `MattinglyCycleAnalysis` | [`powerplant/cycle_methods/mattingly.py`](powerplant/cycle_methods/mattingly.py) | L2 | Parametric real-ramjet cycle per unit air flow: specific thrust, TSFC and efficiencies vs. Mach |
 | **Powerplant** | `GrzywkaNozzleAnalysis` | [`powerplant/cycle_methods/grzywka.py`](powerplant/cycle_methods/grzywka.py) | L2 | Combustor and fully expanded nozzle sizing (throat and exit) with three thrust levels |
