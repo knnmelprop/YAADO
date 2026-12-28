@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
     BODY_COMPONENTS,
@@ -22,6 +24,7 @@ from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_FD_STEP_DEG,
     DEFAULT_INITIAL_ANGLE_DEG,
     LaunchAngleOptimizerAnalysis,
+    LaunchAngleOptimizerResults,
 )
 from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysis,
@@ -68,6 +71,7 @@ from YAADO_Core.modules.powerplant.containers import (
     HeiserPrattResults,
     MultiShockInletResults,
     RamjetCycleResults,
+    SolidMotorResults,
 )
 from YAADO_Core.modules.powerplant.cycle_methods import grzywka, mattingly
 from YAADO_Core.modules.powerplant.cycle_methods.grzywka import GrzywkaNozzleAnalysis
@@ -87,7 +91,16 @@ from YAADO_Core.modules.powerplant.inlet_methods.wedge import MultiShockInletAna
 from YAADO_Core.modules.powerplant.motor_methods.bates import (
     BatesGrainAnalysis,
     BatesGrainResults,
+    bates_thrust_curve,
     plot_burn_profile,
+)
+from YAADO_Core.modules.powerplant.motor_methods.solid_motor import (
+    SolidMotorPerformanceAnalysis,
+    plot_thrust_curve,
+)
+from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
+    format_eng,
+    format_toml,
 )
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
@@ -343,6 +356,17 @@ def mesh_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     return tuple(Choice(str(path), str(path.relative_to(logs))) for path in meshes)
 
 
+def motor_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """Motor files in the Hangar, and those saved by the vehicle's runs, newest run first."""
+    hangar = sorted(p for p in Path("Hangar").rglob("*") if p.suffix.lower() == ".eng")
+    logs = Path("FlightLogs") / vehicle.name
+    runs = sorted(logs.glob("*/artifacts/*.eng"), reverse=True) if logs.is_dir() else []
+    return (
+        *(Choice(str(p), str(p.relative_to("Hangar"))) for p in hangar),
+        *(Choice(str(p), str(p.relative_to(logs))) for p in runs),
+    )
+
+
 def body_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """The vehicle's bodies, with their diameters."""
     bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
@@ -365,6 +389,22 @@ def _body_param(description: str) -> SolverParam:
     )
 
 
+_MOTOR_FILE_PARAM = SolverParam(
+    name="motor_file",
+    label="Motor File",
+    symbol="motor",
+    unit="",
+    param_type=str,
+    default=None,
+    description=(
+        "Thrust curve of a real motor (RASP .eng file) instead of the vehicle's motor. "
+        "The launch mass stays that of the vehicle"
+    ),
+    placeholder="vehicle's motor",
+    choices=motor_file_choices,
+)
+
+
 # Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
 _FLIGHT_SOLVER_IDS: tuple[str, ...] = (
     "point_mass_3dof_boost",
@@ -384,8 +424,9 @@ def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     return tuple(Choice(domain, labels[domain]) for domain in GmshMeshAnalysis.DOMAINS)
 
 
-# Wind, rail and thrust-direction options the launch angle sweep shares with the main run.
+# Motor, wind, rail and thrust-direction options the launch angle sweep shares with the main run.
 _BOOST_ENVIRONMENT_PARAMS: tuple[str, ...] = (
+    "motor_file",
     "wind_speed_ms",
     "wind_ref_height_m",
     "wind_shear_exponent",
@@ -413,6 +454,7 @@ def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
 
 # Form fields for the options above, shared by the 3-DOF run and the launch angle optimizer.
 _BOOST_ENVIRONMENT_SOLVER_PARAMS: tuple[SolverParam, ...] = (
+    _MOTOR_FILE_PARAM,
     SolverParam(
         name="wind_speed_ms",
         label="Wind Speed",
@@ -499,7 +541,10 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "Integrates vertical-plane point-mass equations of motion for rocket booster stage "
             "from ignition to motor burnout or ground impact under ISA atmosphere and empirical drag."
         ),
-        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        required_components_desc=(
+            "Booster motor (SolidMotor) or a motor file, body geometry (Fuselage diameter), "
+            "positive total_mass."
+        ),
         headline_outputs=(
             ("burnout_mach", "-", "Burnout Mach"),
             ("burnout_velocity", "m/s", "Burnout Velocity"),
@@ -577,7 +622,10 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "main parachute descent to the ground. The parachute values are starting points: "
             "replace them with your own. Blank main diameter sizes it for the landing speed."
         ),
-        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        required_components_desc=(
+            "Booster motor (SolidMotor) or a motor file, body geometry (Fuselage diameter), "
+            "positive total_mass."
+        ),
         headline_outputs=(
             ("drogue_descent_speed", "m/s", "Drogue Descent Speed"),
             ("main_descent_speed", "m/s", "Landing Speed"),
@@ -608,6 +656,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Launch pad altitude above MSL",
                 min_value=0.0,
             ),
+            _MOTOR_FILE_PARAM,
             SolverParam(
                 name="drogue_cd",
                 label="Drogue Cd",
@@ -2327,7 +2376,10 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "Finds the launch angle for maximum ground range with OpenMDAO: a gradient-based "
             "search that runs the full 3-DOF flight about 20 to 30 times, so it takes a minute or two."
         ),
-        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        required_components_desc=(
+            "Booster motor (SolidMotor) or a motor file, body geometry (Fuselage diameter), "
+            "positive total_mass."
+        ),
         headline_outputs=(
             ("launch_angle_deg", "deg", "Best Launch Angle"),
             ("flight_range", "m", "Maximum Range"),
@@ -2567,6 +2619,33 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ),
         ),
     ),
+    SolverDescriptor(
+        solver_id="solid_motor",
+        name="Solid Motor Performance",
+        discipline="PROPULSION",
+        fidelity=SolidMotorPerformanceAnalysis.fidelity,
+        solver_cls=SolidMotorPerformanceAnalysis,
+        description=(
+            "Impulse, thrust and propellant use of the vehicle's solid motor, or of a real motor "
+            "from a RASP .eng file, with the thrust-to-weight ratio and the ideal velocity it "
+            "gives the vehicle."
+        ),
+        required_components_desc=(
+            "Booster motor (SolidMotor) or a motor file, positive total_mass."
+        ),
+        headline_outputs=(
+            ("total_impulse", "N*s", "Total Impulse"),
+            ("impulse_class", "-", "Impulse Class"),
+            ("burn_time", "s", "Burn Time"),
+            ("average_thrust", "N", "Average Thrust"),
+            ("peak_thrust", "N", "Peak Thrust"),
+            ("specific_impulse", "s", "Specific Impulse"),
+            ("propellant_mass", "kg", "Propellant Mass"),
+            ("thrust_to_weight", "-", "Thrust to Weight"),
+            ("ideal_velocity", "m/s", "Ideal Velocity Gain"),
+        ),
+        parameters=(_MOTOR_FILE_PARAM,),
+    ),
 )
 
 
@@ -2587,10 +2666,6 @@ def check_solver_compatibility(
         return False, "No active vehicle loaded in Hangar"
 
     if descriptor.solver_id in _FLIGHT_SOLVER_IDS:
-        boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
-        if not boosters:
-            return False, "Missing booster propulsion (SolidMotor / RocketMotor)"
-
         bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
         if not bodies:
             return False, "Missing fuselage/body component"
@@ -2604,9 +2679,20 @@ def check_solver_compatibility(
         if vehicle.total_mass is None or vehicle.total_mass <= 0:
             return False, "Mass properties missing positive total_mass"
 
-        booster_name = next(iter(boosters.keys()))
         body_name = next(iter(bodies.keys()))
+        boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
+        if not boosters:
+            return True, f"Ready ({body_name}); no solid motor on the vehicle, so pick a motor file"
+        booster_name = next(iter(boosters.keys()))
         return True, f"Ready ({booster_name}, {body_name}, {vehicle.total_mass:.1f} kg)"
+
+    if descriptor.solver_id == "solid_motor":
+        if vehicle.total_mass is None:
+            return False, "Mass properties missing total_mass"
+        boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
+        if not boosters:
+            return True, "Ready; no solid motor on the vehicle, so pick a motor file"
+        return True, f"Ready ({', '.join(boosters)}, {vehicle.total_mass:.1f} kg)"
 
     if descriptor.solver_id == "heiser_pratt_cycle":
         ramjets = vehicle.get_components_by_type(RAMJET_COMPONENTS)
@@ -2907,8 +2993,17 @@ def _save_run_artifacts(
         if results.samples is not None:
             logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
     elif isinstance(results, BatesGrainResults):
-        if results.profile is not None:
-            logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
+        logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
+        curve = bates_thrust_curve(results.grain, results.profile)
+        logger.save_artifact("motor.eng", format_eng(curve, "BATES grain computed by YAADO."))
+    elif isinstance(results, SolidMotorResults):
+        logger.save_figure(plot_thrust_curve(results), "thrust_curve.png", show=False)
+        logger.save_artifact("motor.eng", format_eng(results.curve))
+        if exec_params.get("motor_file"):
+            try:
+                logger.save_artifact("motor.toml", format_toml(results.curve))
+            except ValidationError as exc:
+                logger.warning(f"No motor.toml: the motor does not fit the schema.\n{exc}")
     elif isinstance(results, HeiserPrattResults):
         _save_ramjet_artifacts(logger, results, run_sweep)
     elif isinstance(results, ConicalInletResults):
@@ -2990,6 +3085,10 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             GmshSliceResults,
             GmshMeshResults,
             OpenVSPExportResults,
+            PointMassBoostResults,
+            ParachuteDescentResults,
+            LaunchAngleOptimizerResults,
+            SolidMotorResults,
         ),
     ):
         return results.assumptions

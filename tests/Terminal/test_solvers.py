@@ -18,6 +18,7 @@ from Terminal.solvers import (
     PipelineStage,
     SolverDescriptor,
     SolverParam,
+    SolverRun,
     aero_surface_choices,
     airfoil_choices,
     body_choices,
@@ -26,6 +27,7 @@ from Terminal.solvers import (
     mesh_domain_choices,
     mesh_file_choices,
     mesh_surface_choices,
+    motor_file_choices,
     resolve_fins_name,
     run_stage,
     step_file_choices,
@@ -53,10 +55,12 @@ from YAADO_Core.modules.powerplant.containers import (
     HeiserPrattResults,
     MultiShockInletResults,
     RamjetCycleResults,
+    SolidMotorResults,
 )
 from YAADO_Core.modules.powerplant.cycle_methods.heiser_pratt import (
     HeiserPrattCycleAnalysis,
 )
+from YAADO_Core.modules.powerplant.motor_methods.bates import BatesGrainResults
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
     BarrowmanExtendedResults,
@@ -105,6 +109,7 @@ def test_catalog_lists_only_repaired_solvers() -> None:
         "ackeret_fin_check",
         "launch_angle_optimizer",
         "bates_grain",
+        "solid_motor",
     ]
 
     trajectory = REPAIRED_SOLVERS[0]
@@ -130,27 +135,40 @@ def test_catalog_texts_have_no_emojis() -> None:
 
 
 def test_boost_compatibility_names_the_missing_part() -> None:
-    """The boost needs a vehicle with a booster, a body and a mass, and says which is missing."""
+    """The boost needs a vehicle with a body and a mass, and says which is missing."""
     boost = REPAIRED_SOLVERS[0]
     ready, message = check_solver_compatibility(boost, None)
     assert not ready
     assert "No active vehicle loaded" in message
 
-    no_booster = BaseVehicleConfig.from_toml(HARPOON_PATH)
-    no_booster.propulsion.clear()
     no_body = BaseVehicleConfig.from_toml(HARPOON_PATH)
     no_body.bodies.clear()
     no_mass = BaseVehicleConfig.from_toml(HARPOON_PATH)
     no_mass.mass_properties = None
     for vehicle, missing in (
-        (BaseVehicleConfig(name="EmptyRocket"), "booster propulsion"),
-        (no_booster, "booster propulsion"),
+        (BaseVehicleConfig(name="EmptyRocket"), "fuselage/body"),
         (no_body, "fuselage/body"),
         (no_mass, "positive total_mass"),
     ):
         ready, message = check_solver_compatibility(boost, vehicle)
         assert not ready
         assert missing in message
+
+
+@pytest.mark.parametrize(
+    "solver_id",
+    ["point_mass_3dof_boost", "parachute_descent", "launch_angle_optimizer", "solid_motor"],
+)
+def test_vehicle_without_a_motor_asks_for_a_motor_file(solver_id: str) -> None:
+    """A motor file makes up for the missing motor, so the solver stays available."""
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == solver_id)
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    vehicle.propulsion.clear()
+    ready, message = check_solver_compatibility(descriptor, vehicle)
+    assert ready
+    assert "pick a motor file" in message
+    with pytest.raises(ValueError, match="no component matching"):
+        execute_solver(descriptor, vehicle, enable_logging=False)
 
 
 @pytest.mark.parametrize("path", [HARPOON_PATH, ALVRJ_PATH])
@@ -239,7 +257,7 @@ def test_execute_solver_merges_defaults_without_logging() -> None:
 
 def test_execute_solver_rejects_incompatible_vehicle() -> None:
     """Verify an incompatible vehicle raises instead of failing inside the solver."""
-    with pytest.raises(ValueError, match="booster propulsion"):
+    with pytest.raises(ValueError, match="fuselage/body"):
         execute_solver(REPAIRED_SOLVERS[0], BaseVehicleConfig(name="EmptyRocket"))
 
 
@@ -1118,3 +1136,66 @@ def test_execute_openvsp_builds_and_draws_the_model(
         assert (run_dir / "artifacts" / artifact).is_file()
     assert (run_dir / "figures" / "openvsp_model.png").is_file()
     assert (run_dir / "results.json").is_file()
+
+
+def _run_logged(solver_id: str, vehicle: BaseVehicleConfig, **params: Any) -> SolverRun:
+    """Run a solver with its FlightLogs folder in the current directory."""
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == solver_id)
+    return execute_solver(descriptor, vehicle, params, run_sweep=False)
+
+
+def test_computed_grain_flies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The motor.eng of a BATES run is offered as a motor file and flies the vehicle."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+    assert motor_file_choices(vehicle) == ()
+    grain = _run_logged(
+        "bates_grain", vehicle, outer_diameter_m=0.3, core_diameter_m=0.12, n_segments=2,
+        throat_diameter_m=0.06,
+    )
+    assert isinstance(grain.results, BatesGrainResults)
+    (choice,) = motor_file_choices(vehicle)
+    assert choice.label.endswith("artifacts/motor.eng")
+
+    motor = _run_logged("solid_motor", vehicle, motor_file=choice.value)
+    assert isinstance(motor.results, SolidMotorResults) and motor.output_dir is not None
+    assert motor.results.total_impulse == pytest.approx(grain.results.total_impulse, rel=2e-3)
+    saved = {path.name for path in (motor.output_dir / "artifacts").iterdir()}
+    assert {"motor.eng", "motor.toml"} <= saved
+
+    flight = _run_logged("point_mass_3dof_boost", vehicle, motor_file=choice.value)
+    assert isinstance(flight.results, PointMassBoostResults)
+    assert flight.results.nominal_burn_time == pytest.approx(grain.results.burn_time, rel=2e-3)
+    assert flight.results.burnout_velocity > 50.0
+    assert "launch mass stays 520 kg" in flight.warnings[0]
+
+
+def test_vehicle_motor_saves_no_toml_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vehicle file already holds its own motor."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+    run = _run_logged("solid_motor", vehicle)
+    assert run.output_dir is not None
+    saved = {path.name for path in (run.output_dir / "artifacts").iterdir()}
+    assert "motor.eng" in saved and "motor.toml" not in saved
+
+
+def test_motor_outside_the_schema_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A motor with an Isp below the schema's limit has results, but no TOML block."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    monkeypatch.chdir(tmp_path)
+    Path("weak.eng").write_text("WEAK 18 70 0 1.0 2.0 X\n0.1 500\n1.0 0\n", encoding="utf-8")
+    run = _run_logged("solid_motor", vehicle, motor_file="weak.eng")
+    assert isinstance(run.results, SolidMotorResults) and run.output_dir is not None
+    assert run.results.specific_impulse < 80.0
+    assert not (run.output_dir / "artifacts" / "motor.toml").exists()
+
+
+def test_hangar_motor_files_are_choices() -> None:
+    """The example motors are offered for every vehicle."""
+    labels = [choice.label for choice in motor_file_choices(BaseVehicleConfig(name="NoRuns"))]
+    assert "examples/motors/Estes_C6.eng" in labels
