@@ -1,5 +1,8 @@
 """Unit tests for YAADO_Core.Foundation.atmosphere."""
 
+from dataclasses import fields
+
+import numpy as np
 import pytest
 
 import YAADO_Core.Foundation.constants as const
@@ -84,8 +87,6 @@ def test_isa_atmosphere_delta_t_isa() -> None:
 
 def test_isa_atmosphere_array_input() -> None:
     """isa_atmosphere_array evaluates vectorized NumPy arrays matching scalar outputs."""
-    import numpy as np
-
     altitudes = np.array([0.0, 11000.0, 20000.0])
     atm_array = isa_atmosphere_array(altitudes)
 
@@ -99,3 +100,19 @@ def test_isa_atmosphere_array_input() -> None:
     assert atm_array.temperature[1] == pytest.approx(atm_trop.temperature)
     assert atm_array.speed_of_sound[0] == pytest.approx(atm_sl.speed_of_sound)
 
+
+def test_scalar_and_array_atmospheres_agree_in_every_layer() -> None:
+    """The scalar formula gives the values of the array version, also on hot days."""
+    altitudes = np.linspace(-6000.0, 81000.0, 501)
+    for delta_t in (0.0, 15.0):
+        array = isa_atmosphere_array(altitudes, delta_t)
+        states = [isa_atmosphere(altitude, delta_t) for altitude in altitudes.tolist()]
+        for field in fields(AtmosphereState):
+            scalar = [getattr(state, field.name) for state in states]
+            np.testing.assert_allclose(scalar, getattr(array, field.name), rtol=1e-12)
+
+
+def test_isa_atmosphere_rejects_altitudes_above_the_model() -> None:
+    """The standard atmosphere ends at about 81 km."""
+    with pytest.raises(ValueError, match="ends at 81020 m"):
+        isa_atmosphere(90000.0)
