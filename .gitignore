@@ -78,6 +78,7 @@ ide/Wing/SUAVE.wpr
 
 !/docs/suave_logo.png
 !/Terminal/gui/images/*.png
+!/YAADO_Core/modules/**/images/*.png
 
 # Generated solver run configs/outputs (SU2 config generator writes here)
 /runs/

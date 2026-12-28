@@ -30,6 +30,7 @@ const DRAWINGS: Record<string, Drawing> = {
   // Solvers, by id
   point_mass_3dof_boost: { line: TRAJECTORY },
   parachute_descent: { line: "M3 11C3 1 21 1 21 11ZM3 11L12 21L21 11M12 11V21" },
+  landing_dispersion: { line: "M3 12A9 5 0 1 0 21 12A9 5 0 1 0 3 12ZM12 7V17M7 12H17" },
   launch_angle_optimizer: { line: "M3 20H21M3 20L17.5 4.5M12 20A9 9 0 0 0 9.2 13.5" },
   heiser_pratt_cycle: { line: `${AXES}M7.5 16.5C7.5 10 10 6.5 18 5.5C18.5 11 15 15 7.5 16.5Z` },
   mattingly_cycle: { line: "M2.5 9L9 6H15L21.5 8.5M2.5 15L9 18H15L21.5 15.5M9 6V18M15 6V18" },

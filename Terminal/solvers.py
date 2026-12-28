@@ -45,9 +45,20 @@ from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
+    LandingDispersionResults,
     LaunchAngleSweepPoint,
     ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.landing_dispersion import (
+    N_RUNS_MAX,
+    N_RUNS_MIN,
+    RECOVERY_MODES,
+    LandingDispersionAnalysis,
+    build_kml,
+    format_runs_csv,
+    plot_apogee_histogram,
+    plot_landing_map,
 )
 from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
     ParachuteDescentAnalysis,
@@ -369,6 +380,7 @@ def _body_param(description: str) -> SolverParam:
 _FLIGHT_SOLVER_IDS: tuple[str, ...] = (
     "point_mass_3dof_boost",
     "parachute_descent",
+    "landing_dispersion",
     "launch_angle_optimizer",
 )
 
@@ -404,6 +416,15 @@ def thrust_direction_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
         "pitch_schedule": "pitch-over schedule",
     }
     return tuple(Choice(mode, labels[mode]) for mode in THRUST_DIRECTION_MODES)
+
+
+def recovery_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """Recovery modes for landing dispersion."""
+    labels = {
+        "ballistic": "none, falls ballistically",
+        "parachute": "drogue and main parachute",
+    }
+    return tuple(Choice(mode, labels[mode]) for mode in RECOVERY_MODES)
 
 
 def slice_axis_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -688,6 +709,291 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=float,
                 default=None,
                 description="Limit the landing speed is checked against. Blank checks none",
+                min_value=0.1,
+                placeholder="none",
+            ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="landing_dispersion",
+        name="Landing Dispersion",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=LandingDispersionAnalysis.fidelity,
+        solver_cls=LandingDispersionAnalysis,
+        description=(
+            "Flies the vehicle many times with random scatter in mass, propulsion, drag, launch "
+            "direction and wind: how high it gets, the chance of a required apogee, and a map of "
+            "the landing points for Google Earth."
+        ),
+        required_components_desc="Booster motor (SolidMotor), body geometry (Fuselage diameter), positive total_mass.",
+        headline_outputs=(
+            ("apogee_mean", "m", "Mean Apogee"),
+            ("apogee_std", "m", "Apogee Standard Deviation"),
+            ("apogee_p05", "m", "5% Stay Below"),
+            ("apogee_p95", "m", "95% Stay Below"),
+            ("apogee_probability", "-", "Share Reaching the Required Apogee"),
+            ("landing_semi_major", "m", "Landing Ellipse Half Length (2σ)"),
+            ("landing_semi_minor", "m", "Landing Ellipse Half Width (2σ)"),
+            ("nominal_downrange", "m", "Nominal Downrange"),
+        ),
+        parameters=(
+            SolverParam(
+                name="n_runs",
+                label="Flights",
+                symbol="N",
+                unit="-",
+                param_type=int,
+                default=LandingDispersionAnalysis.DEFAULT_N_RUNS,
+                description="Number of flights with random scatter",
+                min_value=N_RUNS_MIN,
+                max_value=N_RUNS_MAX,
+            ),
+            SolverParam(
+                name="seed",
+                label="Random Seed",
+                symbol="seed",
+                unit="-",
+                param_type=int,
+                default=LandingDispersionAnalysis.DEFAULT_SEED,
+                description="The same seed gives the same flights",
+                min_value=0,
+            ),
+            SolverParam(
+                name="launch_angle_deg",
+                label="Launch Angle",
+                symbol="γ₀",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LAUNCH_ANGLE_DEG,
+                description="Launch elevation above the horizon, without scatter",
+                min_value=0.0,
+                max_value=90.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Launch Altitude",
+                symbol="h₀",
+                unit="m",
+                param_type=float,
+                default=PointMass3DOFBoostAnalysis.DEFAULT_ALTITUDE_M,
+                description="Altitude of the launch site and the ground above sea level",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="t_max_s",
+                label="Max Flight Time",
+                symbol="t_max",
+                unit="s",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_T_MAX_S,
+                description="Longest time of one flight",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="required_apogee_m",
+                label="Required Apogee",
+                symbol="h_req",
+                unit="m",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_REQUIRED_APOGEE_M,
+                description="Altitude above sea level that the flight must reach",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="latitude_deg",
+                label="Launch Latitude",
+                symbol="φ₀",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LATITUDE_DEG,
+                description="Latitude of your launch site. The default is only an example",
+                min_value=-89.0,
+                max_value=89.0,
+            ),
+            SolverParam(
+                name="longitude_deg",
+                label="Launch Longitude",
+                symbol="λ₀",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LONGITUDE_DEG,
+                description="Longitude of your launch site. The default is only an example",
+                min_value=-180.0,
+                max_value=180.0,
+            ),
+            SolverParam(
+                name="launch_azimuth_deg",
+                label="Launch Azimuth",
+                symbol="ψ₀",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LAUNCH_AZIMUTH_DEG,
+                description="Launch direction clockwise from north, without scatter",
+                min_value=0.0,
+                max_value=360.0,
+            ),
+            SolverParam(
+                name="recovery",
+                label="Recovery",
+                symbol="rec",
+                unit="",
+                param_type=str,
+                default=LandingDispersionAnalysis.DEFAULT_RECOVERY,
+                description="How the vehicle comes down. The parachute settings below apply only with parachutes",
+                choices=recovery_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="launch_mass_sigma_percent",
+                label="Launch Mass Spread",
+                symbol="σ_m",
+                unit="%",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LAUNCH_MASS_SIGMA_PERCENT,
+                description="Standard deviation of the launch mass, in percent",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="propellant_mass_sigma_percent",
+                label="Propellant Mass Spread",
+                symbol="σ_mp",
+                unit="%",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_PROPELLANT_MASS_SIGMA_PERCENT,
+                description="Standard deviation of the propellant mass, in percent",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="isp_sigma_percent",
+                label="Isp Spread",
+                symbol="σ_Isp",
+                unit="%",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_ISP_SIGMA_PERCENT,
+                description="Standard deviation of the specific impulse, in percent of the sea-level value",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="drag_sigma_percent",
+                label="Drag Spread",
+                symbol="σ_Cd",
+                unit="%",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_DRAG_SIGMA_PERCENT,
+                description="Standard deviation of all drag coefficients, in percent",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="launch_angle_sigma_deg",
+                label="Launch Angle Spread",
+                symbol="σ_γ",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LAUNCH_ANGLE_SIGMA_DEG,
+                description="Standard deviation of the launch elevation",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="launch_azimuth_sigma_deg",
+                label="Launch Azimuth Spread",
+                symbol="σ_ψ",
+                unit="deg",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_LAUNCH_AZIMUTH_SIGMA_DEG,
+                description="Standard deviation of the launch direction",
+                min_value=0.0,
+            ),
+            SolverParam(
+                name="wind_speed_sigma_ms",
+                label="Wind Speed Spread",
+                symbol="σ_vw",
+                unit="m/s",
+                param_type=float,
+                default=LandingDispersionAnalysis.DEFAULT_WIND_SPEED_SIGMA_MS,
+                description="Standard deviation of the wind along the flight direction",
+                min_value=0.0,
+            ),
+            *_BOOST_ENVIRONMENT_SOLVER_PARAMS,
+            SolverParam(
+                name="drogue_cd",
+                label="Drogue Cd",
+                symbol="Cd_d",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_CD,
+                description="Drogue drag coefficient",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="drogue_diameter_m",
+                label="Drogue Diameter",
+                symbol="D_d",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Drogue reference diameter. Blank sizes it for the drogue speed",
+                min_value=0.01,
+                placeholder="sized",
+            ),
+            SolverParam(
+                name="drogue_speed_target_ms",
+                label="Sizing Drogue Speed",
+                symbol="v_drogue",
+                unit="m/s",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_DROGUE_SPEED_TARGET_MS,
+                description="Drogue descent speed at main altitude if diameter is blank",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="main_cd",
+                label="Main Cd",
+                symbol="Cd_m",
+                unit="-",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_CD,
+                description="Main parachute drag coefficient",
+                min_value=0.01,
+            ),
+            SolverParam(
+                name="main_diameter_m",
+                label="Main Diameter",
+                symbol="D_m",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Main reference diameter. Blank sizes it for the landing speed",
+                min_value=0.01,
+                placeholder="sized",
+            ),
+            SolverParam(
+                name="landing_speed_target_ms",
+                label="Sizing Landing Speed",
+                symbol="v_land",
+                unit="m/s",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_LANDING_SPEED_TARGET_MS,
+                description="Landing speed the main is sized for if diameter is blank",
+                min_value=0.1,
+            ),
+            SolverParam(
+                name="main_deployment_altitude_m",
+                label="Main Opens At",
+                symbol="h_main",
+                unit="m",
+                param_type=float,
+                default=ParachuteDescentAnalysis.DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
+                description="Altitude above ground where the main opens",
+                min_value=1.0,
+            ),
+            SolverParam(
+                name="descent_speed_limit_ms",
+                label="Landing Speed Limit",
+                symbol="v_max",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="Optional landing speed limit",
                 min_value=0.1,
                 placeholder="none",
             ),
@@ -2906,6 +3212,11 @@ def _save_run_artifacts(
     elif isinstance(results, ParachuteDescentResults):
         if results.samples is not None:
             logger.save_figure(plot_descent(results.samples), "descent.png", show=False)
+    elif isinstance(results, LandingDispersionResults):
+        logger.save_figure(plot_apogee_histogram(results), "apogee_histogram.png", show=False)
+        logger.save_figure(plot_landing_map(results), "landing_map.png", show=False)
+        logger.save_artifact("runs.csv", format_runs_csv(results))
+        logger.save_artifact("landing.kml", build_kml(results))
     elif isinstance(results, BatesGrainResults):
         if results.profile is not None:
             logger.save_figure(plot_burn_profile(results.profile), "burn_profile.png", show=False)
@@ -2990,6 +3301,7 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             GmshSliceResults,
             GmshMeshResults,
             OpenVSPExportResults,
+            LandingDispersionResults,
         ),
     ):
         return results.assumptions
