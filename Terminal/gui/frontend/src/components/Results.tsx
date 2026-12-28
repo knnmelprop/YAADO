@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { api, fileUrl, unwrap, type FlightLogDetail, type LogFile, type Metric } from "../api/client";
 import { useFlightLog, useSurface } from "../api/queries";
 import { metricsText, tableText } from "../clipboard";
 import { formatNumber, formatRunTime, scaleFor } from "../format";
 import SweepView, { OutlineView, Readout } from "../plots/SweepView";
 import { colorAt, colorRange, surfaceParts } from "../scene/parts";
+import { useScrollIntoView } from "../scroll";
 import { useSession } from "../session";
 import { CopyButton, PathLine } from "./Copy";
 import { DataTable } from "./DataTable";
@@ -38,8 +39,7 @@ function Detail({ detail }: { detail: FlightLogDetail }) {
   // Without a sweep, the main results take the place of its readouts.
   const headline = sweep ? [] : metrics.filter((metric) => metric.headline).slice(0, HEADLINES);
   const listed = metrics.filter((metric) => !headline.includes(metric));
-  const top = useRef<HTMLDivElement>(null);
-  useEffect(() => top.current?.scrollIntoView?.(), []);
+  const top = useScrollIntoView<HTMLDivElement>();
   return (
     <div ref={top} className="results">
       <Head title={<>{summary.label} <span className="mono light">{formatRunTime(summary.time)}</span></>}>
