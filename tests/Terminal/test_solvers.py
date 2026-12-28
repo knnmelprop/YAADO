@@ -30,7 +30,7 @@ from Terminal.solvers import (
     run_stage,
     step_file_choices,
 )
-from YAADO_Core.ComponentStore import RamjetEngine
+from YAADO_Core.ComponentStore import InletGeometry, RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.flight_logger import FlightLogger
@@ -1118,3 +1118,18 @@ def test_execute_openvsp_builds_and_draws_the_model(
         assert (run_dir / "artifacts" / artifact).is_file()
     assert (run_dir / "figures" / "openvsp_model.png").is_file()
     assert (run_dir / "results.json").is_file()
+
+
+def test_inlet_below_engine_need_is_a_run_warning() -> None:
+    """A note from the ramjet cycle, such as a small inlet, reaches the run's warnings."""
+    engine = RamjetEngine(
+        design_mach=2.6,
+        combustor_temp=2150.0,
+        nozzle_area_ratio=2.25,
+        nozzle_throat_diameter=0.25,
+        inlet=InletGeometry(capture_area=0.01),
+    )
+    vehicle = BaseVehicleConfig(name="inlet_note", propulsion={"ramjet": engine})
+    descriptor = next(d for d in solvers.REPAIRED_SOLVERS if d.solver_id == "heiser_pratt_cycle")
+    run = solvers.execute_solver(descriptor, vehicle, enable_logging=False)
+    assert any(warning.startswith("The inlet captures 0.01 m^2") for warning in run.warnings)

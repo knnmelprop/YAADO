@@ -137,6 +137,8 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 | `--no-sweep` | Skip the parameter sweep (and its figure and CSV) saved with logged runs. |
 | `--list-solvers` | List the solver catalog, then exit. |
 
+The ramjet's `fuel_type` sets the heating value (kerosene, JP-10, hydrogen, methane, propane or ethanol), and its `inlet` table holds the capture area, spike and ramps that the inlet and cycle solvers read (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md#fuels)).
+
 For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md)). `--set` overrides them, and the run warns about each loss that falls back to a placeholder.
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).

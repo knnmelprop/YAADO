@@ -29,7 +29,6 @@ from YAADO_Core.Foundation.analysis_base import (
     FidelityLevel,
 )
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
-from YAADO_Core.Foundation.constants import LHV_KEROSENE
 from YAADO_Core.Foundation.flight_logger import FlightLogger
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import (
@@ -821,11 +820,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=float,
                 default=None,
                 description=(
-                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT} for kerosene. "
-                    "Required for other fuels"
+                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}, also for other "
+                    "fuels, where it is listed as assumed"
                 ),
                 min_value=1.0,
-                placeholder="kerosene",
+                placeholder=f"{HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}",
             ),
             SolverParam(
                 name="fuel_lhv",
@@ -834,9 +833,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="J/kg",
                 param_type=float,
                 default=None,
-                description=f"Blank uses {LHV_KEROSENE:.3g} for kerosene. Required for other fuels",
+                description=(
+                    "Blank uses the fuel table value for fuel_type. Required for fuels not in the table"
+                ),
                 min_value=0.0,
-                placeholder="kerosene",
+                placeholder="fuel table",
             ),
         ),
     ),
@@ -967,11 +968,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=float,
                 default=None,
                 description=(
-                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT} for kerosene. "
-                    "Required for other fuels"
+                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}, also for other "
+                    "fuels, where it is listed as assumed"
                 ),
                 min_value=1.0,
-                placeholder="kerosene",
+                placeholder=f"{HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}",
             ),
             SolverParam(
                 name="fuel_lhv",
@@ -980,9 +981,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="J/kg",
                 param_type=float,
                 default=None,
-                description=f"Blank uses {LHV_KEROSENE:.3g} for kerosene. Required for other fuels",
+                description=(
+                    "Blank uses the fuel table value for fuel_type. Required for fuels not in the table"
+                ),
                 min_value=0.0,
-                placeholder="kerosene",
+                placeholder="fuel table",
             ),
         ),
     ),
@@ -1054,9 +1057,12 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m^2",
                 param_type=float,
                 default=None,
-                description="Inlet capture area, full capture. Blank uses the TOML throat",
+                description=(
+                    "Inlet capture area, full capture. Blank uses the inlet capture area, "
+                    "then the TOML throat"
+                ),
                 min_value=0.0,
-                placeholder="throat",
+                placeholder="inlet or throat",
             ),
             SolverParam(
                 name="mdot_air",
@@ -1125,11 +1131,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 param_type=float,
                 default=None,
                 description=(
-                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT} for kerosene. "
-                    "Required for other fuels"
+                    f"Blank uses {HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}, also for other "
+                    "fuels, where it is listed as assumed"
                 ),
                 min_value=1.0,
-                placeholder="kerosene",
+                placeholder=f"{HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT}",
             ),
             SolverParam(
                 name="fuel_lhv",
@@ -1138,9 +1144,11 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="J/kg",
                 param_type=float,
                 default=None,
-                description=f"Blank uses {LHV_KEROSENE:.3g} for kerosene. Required for other fuels",
+                description=(
+                    "Blank uses the fuel table value for fuel_type. Required for fuels not in the table"
+                ),
                 min_value=0.0,
-                placeholder="kerosene",
+                placeholder="fuel table",
             ),
         ),
     ),
@@ -1186,7 +1194,10 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="deg",
                 param_type=float,
                 default=None,
-                description="External cone half-angle. Blank uses spike_half_angle",
+                description=(
+                    "External cone half-angle. Blank uses spike_half_angle, then the inlet "
+                    "spike dimensions"
+                ),
                 min_value=0.0,
                 max_value=90.0,
                 placeholder="TOML",
@@ -1198,10 +1209,13 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="-",
                 param_type=float,
                 default=None,
-                description="Subsonic-diffuser total-pressure ratio",
+                description=(
+                    "Subsonic-diffuser total-pressure ratio. Blank uses the inlet "
+                    "diffuser_pressure_ratio"
+                ),
                 min_value=0.0,
                 max_value=1.0,
-                placeholder=f"{ConicalInletAnalysis.DEFAULT_PI_DIFFUSER}",
+                placeholder=f"TOML/{ConicalInletAnalysis.DEFAULT_PI_DIFFUSER}",
             ),
         ),
     ),
@@ -1243,10 +1257,14 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 symbol="n",
                 unit="-",
                 param_type=int,
-                default=MultiShockInletAnalysis.DEFAULT_N_OBLIQUE,
-                description="Number of ramps for the optimum schedule",
+                default=None,
+                description=(
+                    "Number of ramps for the optimum schedule. Blank uses the TOML ramp count, "
+                    "else the default"
+                ),
                 min_value=0,
                 max_value=MultiShockInletAnalysis.MAX_N_OBLIQUE,
+                placeholder=f"TOML/{MultiShockInletAnalysis.DEFAULT_N_OBLIQUE}",
             ),
             SolverParam(
                 name="deflections_deg",
@@ -1255,10 +1273,13 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="deg",
                 param_type=tuple,
                 default=None,
-                description="Comma-separated ramp increments, e.g. 7.6, 8.5. Blank uses the optimum",
+                description=(
+                    "Comma-separated ramp increments, e.g. 7.6, 8.5. Blank uses the TOML ramp "
+                    "angles, else the optimum"
+                ),
                 min_value=0.0,
                 max_value=45.0,
-                placeholder="optimum",
+                placeholder="TOML/optimum",
             ),
             SolverParam(
                 name="pi_diffuser",
@@ -1267,10 +1288,13 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="-",
                 param_type=float,
                 default=None,
-                description="Subsonic-diffuser total-pressure ratio",
+                description=(
+                    "Subsonic-diffuser total-pressure ratio. Blank uses the inlet "
+                    "diffuser_pressure_ratio"
+                ),
                 min_value=0.0,
                 max_value=1.0,
-                placeholder=f"{MultiShockInletAnalysis.DEFAULT_PI_DIFFUSER}",
+                placeholder=f"TOML/{MultiShockInletAnalysis.DEFAULT_PI_DIFFUSER}",
             ),
         ),
     ),
@@ -2952,8 +2976,11 @@ def _save_run_artifacts(
 
 def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
     """List the conditions that limit how far the user can trust a run."""
-    if isinstance(results, HeiserPrattResults) and results.assumed_losses:
-        return (f"Placeholder values used for: {', '.join(results.assumed_losses)}",)
+    if isinstance(results, HeiserPrattResults):
+        warnings = list(results.notes)
+        if results.assumed_losses:
+            warnings.append(f"Placeholder values used for: {', '.join(results.assumed_losses)}")
+        return tuple(warnings)
     if isinstance(results, RamjetCycleResults) and results.assumed:
         return (f"Placeholder values used for: {', '.join(results.assumed)}",)
     if isinstance(results, GrzywkaCycleResults):

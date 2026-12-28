@@ -136,3 +136,20 @@ it("finds a free name", () => {
   expect(freeName("fins", [])).toBe("fins");
   expect(freeName("fins", ["fins", "fins_2"])).toBe("fins_3");
 });
+
+describe("nested inlet", () => {
+  const RAMJET = [
+    field("design_mach", { required: true }),
+    field("inlet.capture_area"),
+    field("inlet.ramp_angles", { kind: "numbers", unit: "deg" }),
+  ];
+
+  it("drops an empty inlet as a whole, and keeps a ramp list entered alone", () => {
+    const ramjet = { type: "ramjet_engine", design_mach: 2.6, inlet: null };
+    const empty = componentToForm(RAMJET, ramjet);
+    expect(formToComponent(RAMJET, empty, ramjet).inlet).toBeNull();
+
+    const ramps = { ...empty, "inlet.ramp_angles": "7.6, 8.5" };
+    expect(formToComponent(RAMJET, ramps, ramjet).inlet).toEqual({ capture_area: null, ramp_angles: [7.6, 8.5] });
+  });
+});
