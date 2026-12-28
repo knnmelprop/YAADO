@@ -147,7 +147,7 @@ For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
 
-For SU2, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Every run needs a `flow_model`, because each one answers a different question (see [Flow models](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#flow-models)). An Euler case takes from seconds to minutes, a RANS case of a whole vehicle hours; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
+For SU2, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Every run needs a `flow_model`, because each one answers a different question (see [Flow models](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#flow-models)). An Euler case takes from seconds to minutes, a RANS case of a whole vehicle half an hour or more; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
 
 For the mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks pick a half or full model as the mesher does (`domain=auto`); set `domain` if your mesh was made otherwise.
 

@@ -251,8 +251,8 @@ class SU2Point:
         convergence: Check the case passed: ``residual``, ``drag``, or ``none``.
         cd_pressure: Drag coefficient of the pressure, base included; None if inviscid.
         cd_friction: Drag coefficient of the skin friction; None if inviscid.
-        y_plus: Wall distance y+ of the first cell that 95% of the wall nodes stay below; None if
-            inviscid.
+        y_plus: Wall distance y+ of the first cell that 95% of the wall nodes stay below; None
+            without a turbulence model.
     """
 
     mach: Dimensionless

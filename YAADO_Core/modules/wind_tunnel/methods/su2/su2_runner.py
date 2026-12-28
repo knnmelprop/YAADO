@@ -178,11 +178,16 @@ def _column(row: dict[str, str], name: str) -> float:
 
 
 def _drag_change(drag: list[float]) -> float | None:
-    """Spread of the drag over the last ``DRAG_WINDOW`` iterations, as a fraction of its end."""
+    """Spread of the drag over the last ``DRAG_WINDOW`` iterations, as a fraction of its maximum.
+
+    SU2 adds up the relative steps between the same iterations. That sum is never smaller than
+    this spread, so a case that SU2 stopped for its settled drag always passes here too.
+    """
     window = drag[-DRAG_WINDOW - 1 :]
-    if len(window) <= DRAG_WINDOW or window[-1] == 0.0:
+    largest = max(abs(value) for value in window)
+    if len(window) <= DRAG_WINDOW or largest == 0.0:
         return None
-    return (max(window) - min(window)) / abs(window[-1])
+    return (max(window) - min(window)) / largest
 
 
 def parse_history(text: str, case: SU2Case, freestream_density: float) -> HistoryEnd:
@@ -256,7 +261,8 @@ def add_wall_values(point: SU2Point, folder: Path, case: SU2Case) -> SU2Point:
     try:
         drag = read_drag_parts((folder / forces_filename(case)).read_text(encoding="utf-8"))
         _, values = read_vtu(folder / f"surface_{stem}.vtu")
-        y_plus = float(np.percentile(values["Y_Plus"], Y_PLUS_PERCENTILE))
+        # SU2 leaves Y_Plus at zero without a turbulence model.
+        y_plus = float(np.percentile(values["Y_Plus"], Y_PLUS_PERCENTILE)) or None
     except (OSError, ValueError, KeyError) as exc:
         raise SU2RunError(
             f"No wall values for Mach {case.mach:g}, {case.alpha:g} deg: {exc}"

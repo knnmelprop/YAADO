@@ -1591,15 +1591,6 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="Fins continue inside the body to the axis, for the lift it carries",
             ),
             SolverParam(
-                name="boundary_layers",
-                label="Boundary Layers",
-                symbol="BL",
-                unit="bool",
-                param_type=bool,
-                default=False,
-                description="Thin prisms on the walls, which viscous flow needs. Set the values below",
-            ),
-            SolverParam(
                 name="fin_roll_deg",
                 label="Fin Roll",
                 symbol="φ",
@@ -1984,6 +1975,15 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 description="A half vehicle needs half the cells but allows no sideslip",
                 choices=mesh_domain_choices,
                 preselect=True,
+            ),
+            SolverParam(
+                name="boundary_layers",
+                label="Boundary Layers",
+                symbol="BL",
+                unit="bool",
+                param_type=bool,
+                default=False,
+                description="Thin prisms on the walls, which viscous flow needs. Set the values below",
             ),
             SolverParam(
                 name="fin_roll_deg",

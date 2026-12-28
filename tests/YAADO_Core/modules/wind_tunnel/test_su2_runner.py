@@ -21,6 +21,10 @@ from YAADO_Core.modules.powerplant.inlet_methods.taylor_maccoll import (
 )
 from YAADO_Core.modules.wind_tunnel.containers import SU2Case, SU2Point, SU2Results
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_runner
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
+    DRAG_TOLERANCE,
+    DRAG_WINDOW,
+)
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner import (
     SU2Analysis,
     SU2RunError,
@@ -80,6 +84,9 @@ def test_a_case_converges_by_its_residual_or_by_a_settled_drag() -> None:
     assert settled.drag_change == pytest.approx(0.0002 / 0.3, rel=1e-3)
     drifting = end([0.3 + 0.00001 * i for i in range(300)], -4.0)
     assert drifting.convergence == "none" and not drifting.converged
+    # A falling drag where SU2's sum of relative steps is just within the tolerance
+    falling = [0.4 * (1.0 - 0.999 * DRAG_TOLERANCE / DRAG_WINDOW) ** i for i in range(300)]
+    assert end(falling, -4.0).convergence == "drag"
 
 
 def test_a_history_without_rows_or_columns_is_an_error() -> None:
@@ -257,6 +264,21 @@ def test_a_rans_run_splits_the_drag_and_reports_y_plus(
 
     monkeypatch.setattr(su2_runner, "run_process", _fake_su2([], y_plus=12.0))
     assert any("y+ reaches 12.0" in note for note in run().assumptions)
+
+
+def test_a_laminar_run_has_no_y_plus(
+    tmp_path: Path, fake_su2: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SU2 writes zeros without a turbulence model
+    monkeypatch.setattr(su2_runner, "run_process", _fake_su2([], y_plus=0.0))
+    analysis = SU2Analysis()
+    analysis.setup(
+        BaseVehicleConfig.from_toml(HARPOON), flow_model="navier_stokes",
+        enable_logging=False, threads=1,
+        mesh_file=_mesh(tmp_path, "airframe", "base", "farfield", cell="13 0 1 2 3 4 5 0"),
+    )
+    point = analysis.execute().points[0]
+    assert point.y_plus is None and point.cd_friction == 0.032699
 
 
 def test_a_viscous_run_needs_boundary_layer_cells(tmp_path: Path, fake_su2: list[str]) -> None:
