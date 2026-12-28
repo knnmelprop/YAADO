@@ -32,6 +32,10 @@ In the Hangar:
 
 The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom. Double-click the plot or press `Space` to go back. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
 
+**Play** replays a flight, from a countdown to the last sample, at 1, 5 or 10 times real time. The plots draw as it plays, and the events light up when they happen: ignition, burnout, max q, apogee, parachutes and landing. Click an event to go to it. A run of Point-Mass 3-DOF Boost ends at burnout unless you set **Stop at Burnout** to no. A run of Parachute Descent starts at the apogee.
+
+![Replay of a flight](gui/images/flight-replay.gif)
+
 Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
 
 Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU2 at once; the other solvers stop when their calculation ends. A cancelled solver saves no run, and the rest of the pipeline is skipped.
@@ -42,6 +46,7 @@ Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU
 | `r` | Run the solver |
 | `a`, `x`, `c` | Add to the pipeline, run it, clear it |
 | `k` | Cancel the run |
+| `p` | Play or pause a flight |
 | `Space` | Show all data again in zoomed plots |
 | `Delete` | Remove the selected components in the Hangar, or the open stage of the pipeline |
 | `Esc` | Clear the selection, or close the open stage |

@@ -18,13 +18,17 @@ export interface PlotProps {
   /** Same scale on both axes, for outlines. */
   equal?: boolean;
   height: number;
+  /** Whether the line is being drawn up to the marked position. The rest of it is then faint. */
+  drawing?: boolean;
   onPick?: (x: number) => void;
+  /** Tells whether the pointer holds the marked line. */
+  onHold?: (held: boolean) => void;
 }
 
 const FONT = "'DM Mono', monospace";
 
 /** One interactive line plot: hover for values, drag the marked line, drag elsewhere to zoom, double-click or Space to go back. */
-export default function Plot({ label, x, y, yUnit, at, atText, value, equal, height, onPick }: PlotProps) {
+export default function Plot({ label, x, y, yUnit, at, atText, value, equal, height, drawing, onPick, onHold }: PlotProps) {
   const box = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState(false);
   const marked = useRef(at);
@@ -33,6 +37,8 @@ export default function Plot({ label, x, y, yUnit, at, atText, value, equal, hei
   const before = useRef(at);
   const pick = useRef(onPick);
   pick.current = onPick;
+  const report = useRef(onHold);
+  report.current = onHold;
   const palette = usePalette();
   const { reset, check } = useZoom(box, equal ? null : [x[0]!, x.at(-1)!]);
 
@@ -59,7 +65,6 @@ export default function Plot({ label, x, y, yUnit, at, atText, value, equal, hei
           marker: { color: palette.text, size: 5 },
           hovertemplate: `%{y:.4~g}${suffix(yUnit)}<extra></extra>`,
         },
-        { x: [], y: [], mode: "markers", marker: { color: palette.playhead, size: 9 }, hoverinfo: "skip", cliponaxis: false },
       ],
       {
         height,
@@ -91,30 +96,33 @@ export default function Plot({ label, x, y, yUnit, at, atText, value, equal, hei
     });
   }, [x, y, yUnit, equal, height, palette, reset, check]);
 
-  // Moving the marker redraws only the marker, so dragging the slider stays smooth.
+  // The marker is made of shapes: Plotly redraws them without a look at the data, so moving it stays smooth.
   useEffect(() => {
     const element = box.current;
     if (!element || at === undefined) return;
-    const shown = value === null || value === undefined ? [] : [value];
-    void Plotly.update(
-      element,
-      { x: [shown.length ? [at] : []], y: [shown] },
-      {
-        shapes: [
-          { type: "line", x0: at, x1: at, yref: "paper", y0: 0, y1: 1, line: { color: palette.playhead, width: 1.5 } },
-        ],
-        annotations: held && atText
-          ? [{ x: at, y: 0, yref: "paper", yanchor: "top", yshift: -3, showarrow: false, text: atText, bgcolor: ACCENT, borderpad: 3, font: { family: FONT, size: 12, color: "#000" } }]
-          : [],
-      },
-      [1],
-    );
-  }, [at, atText, held, value, x, y, palette, height]);
+    const shapes: Partial<Plotly.Shape>[] = [];
+    // Covers what is still to come.
+    if (drawing) shapes.push({ type: "rect", x0: at, x1: x.at(-1), yref: "paper", y0: 0, y1: 1, fillcolor: palette.bg, opacity: 0.8, line: { width: 0 } });
+    shapes.push({ type: "line", x0: at, x1: at, yref: "paper", y0: 0, y1: 1, line: { color: palette.playhead, width: 1.5 } });
+    if (value !== null && value !== undefined) {
+      const size = { x0: -4.5, x1: 4.5, y0: -4.5, y1: 4.5 };
+      shapes.push({ type: "circle", xsizemode: "pixel", ysizemode: "pixel", xanchor: at, yanchor: value, ...size, fillcolor: palette.playhead, line: { width: 0 } });
+    }
+    void Plotly.relayout(element, {
+      shapes,
+      annotations: held && atText
+        ? [{ x: at, y: 0, yref: "paper", yanchor: "top", yshift: -3, showarrow: false, text: atText, bgcolor: ACCENT, borderpad: 3, font: { family: FONT, size: 12, color: "#000" } }]
+        : [],
+    });
+  }, [at, atText, held, value, x, y, palette, height, drawing]);
 
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    return holdLine(element, () => marked.current, (position) => pick.current?.(position), setHeld);
+    return holdLine(element, () => marked.current, (position) => pick.current?.(position), (now) => {
+      setHeld(now);
+      report.current?.(now);
+    });
   }, []);
 
   useEffect(() => {

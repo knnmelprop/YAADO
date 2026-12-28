@@ -14,6 +14,7 @@ export type RecordTable = Schemas["RecordTable"];
 export type RunStatus = Schemas["RunStatus"];
 export type Series = Schemas["Series"];
 export type SeriesColumn = Schemas["SeriesColumn"];
+export type SeriesMarker = Schemas["SeriesMarker"];
 export type SolverInfo = Schemas["SolverInfo"];
 export type SolverReadiness = Schemas["SolverReadiness"];
 export type StageStatus = Schemas["StageStatus"];
