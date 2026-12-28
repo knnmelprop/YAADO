@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from functools import cached_property
+from typing import Annotated, ClassVar
+
+import numpy as np
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
+from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.Foundation.units import (
     Degrees,
     Dimensionless,
     JoulesPerKilogram,
     Kelvin,
+    Kilograms,
     KilogramsPerNewtonSecond,
     KilogramsPerSecond,
     Meters,
@@ -21,6 +26,149 @@ from YAADO_Core.Foundation.units import (
     Seconds,
     SquareMeters,
 )
+
+
+@dataclass(frozen=True, eq=False)
+class ThrustCurve:
+    """Thrust of a solid motor against time, measured or computed.
+
+    The thrust is linear between the points. The propellant burns in proportion to the
+    impulse, so the specific impulse is constant over the burn.
+
+    Attributes:
+        time: Time since ignition [s], increasing from 0 to burnout.
+        thrust: Thrust [N] at these times.
+        propellant_mass: Propellant mass at ignition.
+        designation: Name of the motor.
+        manufacturer: Maker of the motor.
+        diameter: Motor diameter, if known.
+        length: Motor length, if known.
+        total_mass: Mass of the loaded motor, if known.
+    """
+
+    time: np.ndarray
+    thrust: np.ndarray
+    propellant_mass: Kilograms
+    designation: str = "motor"
+    manufacturer: str = ""
+    diameter: Meters | None = None
+    length: Meters | None = None
+    total_mass: Kilograms | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the curve.
+
+        Raises:
+            ValueError: If the points or masses are not physical.
+        """
+        if len(self.time) != len(self.thrust) or len(self.time) < 2:
+            raise ValueError("A thrust curve needs two or more points of time and thrust.")
+        if not (np.isfinite(self.time).all() and np.isfinite(self.thrust).all()):
+            raise ValueError("Times and thrusts must be finite numbers.")
+        if self.time[0] != 0.0 or (np.diff(self.time) <= 0.0).any():
+            raise ValueError("The times must start at 0 and increase from point to point.")
+        if (self.thrust < 0.0).any() or not (self.thrust > 0.0).any():
+            raise ValueError("The thrust must not be negative, and not zero everywhere.")
+        if not self.propellant_mass > 0.0:
+            raise ValueError("The propellant mass must be positive.")
+        if self.total_mass is not None and self.total_mass < self.propellant_mass:
+            raise ValueError("The motor weighs less than its propellant.")
+
+    @property
+    def burn_time(self) -> Seconds:
+        """Time of the last point."""
+        return float(self.time[-1])
+
+    @cached_property
+    def impulse(self) -> np.ndarray:
+        """Impulse delivered up to each point [N*s] (trapezoidal rule)."""
+        steps = 0.5 * (self.thrust[1:] + self.thrust[:-1]) * np.diff(self.time)
+        return np.concatenate(([0.0], np.cumsum(steps)))
+
+    @property
+    def total_impulse(self) -> float:
+        """Total impulse [N*s]."""
+        return float(self.impulse[-1])
+
+    @property
+    def average_thrust(self) -> Newtons:
+        """Total impulse divided by burn time."""
+        return self.total_impulse / self.burn_time
+
+    @property
+    def peak_thrust(self) -> Newtons:
+        """Largest thrust over the burn."""
+        return float(np.max(self.thrust))
+
+    @property
+    def specific_impulse(self) -> Seconds:
+        """Delivered specific impulse ``I_tot / (m_prop g0)``."""
+        return self.total_impulse / (self.propellant_mass * G0)
+
+    def thrust_at(self, t_s: float) -> float:
+        """Thrust at a time [N], zero after burnout."""
+        return float(np.interp(t_s, self.time, self.thrust, right=0.0))
+
+    def propellant_left_at(self, t_s: float) -> float:
+        """Propellant mass at a time [kg]."""
+        return float(self.propellant_left(np.array([t_s]))[0])
+
+    def propellant_left(self, t_s: np.ndarray) -> np.ndarray:
+        """Propellant mass at several times [kg]."""
+        t = np.clip(t_s, 0.0, self.time[-1])
+        i = np.searchsorted(self.time, t, side="right") - 1
+        step = 0.5 * (self.thrust[i] + np.interp(t, self.time, self.thrust)) * (t - self.time[i])
+        burned = (self.impulse[i] + step) / self.impulse[-1]
+        return np.asarray(self.propellant_mass * (1.0 - burned))
+
+
+@dataclass(frozen=True)
+class SolidMotorResults(BaseAnalysisResults):
+    """Performance of a solid motor, alone and in the vehicle.
+
+    Attributes:
+        motor: Name of the motor.
+        impulse_class: Letter of the motor's total impulse, from A (up to 2.5 N*s) on; each
+            letter doubles the limit.
+        total_impulse: Total impulse [N*s].
+        burn_time: Time from ignition to the end of the curve.
+        average_thrust: Total impulse divided by burn time.
+        peak_thrust: Largest thrust.
+        specific_impulse: Delivered specific impulse.
+        propellant_mass: Propellant mass at ignition.
+        average_mass_flow: Propellant mass divided by burn time.
+        thrust_to_weight: Average thrust over the vehicle's weight at launch.
+        burnout_mass: Vehicle mass after the burn.
+        ideal_velocity: Velocity gain without drag and gravity (rocket equation).
+        curve: Thrust over the burn, with the motor's data.
+        assumptions: What the numbers rest on.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "total_impulse",
+        "burn_time",
+        "average_thrust",
+        "peak_thrust",
+        "specific_impulse",
+        "propellant_mass",
+        "thrust_to_weight",
+        "ideal_velocity",
+    )
+
+    motor: str
+    impulse_class: str
+    total_impulse: Annotated[float, "N*s"]
+    burn_time: Seconds
+    average_thrust: Newtons
+    peak_thrust: Newtons
+    specific_impulse: Seconds
+    propellant_mass: Kilograms
+    average_mass_flow: KilogramsPerSecond
+    thrust_to_weight: Dimensionless
+    burnout_mass: Kilograms
+    ideal_velocity: MetersPerSecond
+    curve: ThrustCurve
+    assumptions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
