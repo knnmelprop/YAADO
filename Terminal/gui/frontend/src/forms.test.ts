@@ -8,6 +8,7 @@ import {
   defaultValues,
   formToComponent,
   freeName,
+  placeErrors,
   refreshChoices,
   serverErrors,
 } from "./forms";
@@ -122,6 +123,17 @@ it("writes out what differs from the defaults", () => {
   expect(texts({})).toEqual([]);
   expect(texts({ mach: "0.5", area: "0.2" })).toEqual(["Mach Number 0.5", "Reference Area 0.2 m²"]);
   expect(texts({ body: "false", surface: "tail", limit: "" })).toEqual(["Model the Body no", "Surface Tail fins", "Speed Limit none"]);
+});
+
+it("shows the message of a nested model at its first input", () => {
+  const fields = [field("length"), field("inlet.capture_area"), field("inlet.spike_length"), field("flaps", { kind: "list" })];
+  const errors = { inlet: "set both", length: "too long", "flaps.0.angle": "too far", other: "unknown" };
+  expect(placeErrors(fields, errors)).toEqual({
+    "inlet.capture_area": "set both",
+    length: "too long",
+    "flaps.0.angle": "too far",
+    "": "unknown",
+  });
 });
 
 it("maps the server's problems to fields", () => {
