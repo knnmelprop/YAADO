@@ -9,7 +9,7 @@ import pytest
 
 from YAADO_Core.Foundation.docs import REPOSITORY_URL, github_anchor, readme_url
 from YAADO_Core.modules.airframe import gmsh_process
-from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def test_anchors_follow_github() -> None:
     assert github_anchor("Installing XFOIL") == "installing-xfoil"
-    assert github_anchor("Running SU2 (`su2_euler`)") == "running-su2-su2_euler"
+    assert github_anchor("Running SU2 (`su2_decks`)") == "running-su2-su2_decks"
 
 
 def test_a_readme_url_names_the_file_on_main() -> None:
@@ -30,7 +30,7 @@ def test_a_readme_url_names_the_file_on_main() -> None:
 
 @pytest.mark.parametrize(
     "url",
-    [xfoil_runner.INSTALL_URL, gmsh_process.INSTALL_URL, su2_euler.INSTALL_URL],
+    [xfoil_runner.INSTALL_URL, gmsh_process.INSTALL_URL, su2_runner.INSTALL_URL],
     ids=["xfoil", "gmsh", "su2"],
 )
 def test_installation_links_reach_a_heading_of_a_readme(url: str) -> None:
@@ -45,4 +45,4 @@ def test_installation_links_reach_a_heading_of_a_readme(url: str) -> None:
 def test_missing_software_messages_carry_the_link() -> None:
     assert xfoil_runner.MISSING_MESSAGE.endswith(xfoil_runner.INSTALL_URL)
     assert xfoil_runner.FPE_MESSAGE.endswith(xfoil_runner.INSTALL_URL)
-    assert su2_euler.MISSING_MESSAGE.endswith(su2_euler.INSTALL_URL)
+    assert su2_runner.MISSING_MESSAGE.endswith(su2_runner.INSTALL_URL)

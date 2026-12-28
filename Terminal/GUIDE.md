@@ -30,7 +30,7 @@ In the Hangar:
 - To move selected fins, wings or the center of gravity, drag them along the body.
 - Values are saved as you type. A wrong value is marked and not saved.
 
-The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom. Double-click the plot or press `Space` to go back. Meshes open in 3D, and an SU2 Euler run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
+The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom. Double-click the plot or press `Space` to go back. Meshes open in 3D, and an SU2 run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
 
 Click a file of a run to see it, copy it, or open it with the program your computer uses for that type of file (**Open in system viewer**). The full path of every vehicle, run and file is shown with a **Copy path** button.
 
@@ -114,17 +114,23 @@ yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver x
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver xfoil_polar \
          --set surface=aft_control_fins --set airfoil=NACA0010 --set alpha_end_deg=20
 
-# SU2 Euler decks for a 3 x 3 Mach and angle-of-attack grid at 10 km
-yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver su2_euler_decks \
-         --set mach_list=0.8,1.5,2.5 --set alpha_list_deg=-2,0,4 --set altitude_m=10000
+# SU2 decks for a 3 x 3 Mach and angle-of-attack grid at 10 km
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver su2_decks \
+         --set flow_model=euler --set mach_list=0.8,1.5,2.5 --set alpha_list_deg=-2,0,4 --set altitude_m=10000
 
 # SU2 Euler flow: mesh the vehicle, run SU2 at two angles of attack, read the forces back
-yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver su2_euler \
+yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver su2 --set flow_model=euler \
          --set mach_list=2.5 --set alpha_list_deg=0,4 --set cells_per_diameter=12
 
-# Euler mesh of the vehicle for SU2, and a STEP file of it
+# SU2 turbulent flow (RANS), which adds the skin friction; far slower than Euler
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver su2 \
+         --set flow_model=rans --set turbulence_model=sa --set mach_list=2 --set alpha_list_deg=0
+
+# Mesh of the vehicle for SU2, and a STEP file of it; the second one with boundary-layer cells
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver gmsh_euler_mesh \
          --set cells_per_diameter=12 --set fin_thickness_ratio=0.05
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver gmsh_euler_mesh \
+         --set cells_per_diameter=12 --set boundary_layers=true --set mach=2
 
 # Cross-sections of a STEP model, compared with the vehicle
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
@@ -135,7 +141,7 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 |---|---|
 | `--vehicle TOML` | Vehicle configuration file to analyze. |
 | `--solver ID` | Solver to run (see `--list-solvers`). |
-| `--set NAME=VALUE` | Override a solver parameter, in the unit listed by `--list-solvers`. Repeatable. Defaults in `<angle brackets>` come from the vehicle or fuel. |
+| `--set NAME=VALUE` | Override a solver parameter, in the unit listed by `--list-solvers`. Repeatable. Defaults in `<angle brackets>` come from the vehicle or fuel, and `<required>` ones must be set. |
 | `--json` | Print all scalar results, units, parameters and the run directory as JSON. |
 | `--no-log` | Write nothing to `FlightLogs/`. |
 | `--no-sweep` | Skip the parameter sweep (and its figure and CSV) saved with logged runs. |
@@ -145,9 +151,9 @@ For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
 
-For the SU2 Euler flow, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Each case takes from seconds to minutes; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
+For SU2, `SU2_CFD` must be on `PATH` (see [Installing SU2](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2)). Every run needs a `flow_model`, because each one answers a different question (see [Flow models](../YAADO_Core/modules/wind_tunnel/methods/su2/README.md#flow-models)). An Euler case takes from seconds to minutes, a RANS case of a whole vehicle half an hour or more; pick a mesh saved by the mesher with `mesh_file` to skip meshing again.
 
-For the Euler mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks pick a half or full model as the mesher does (`domain=auto`); set `domain` if your mesh was made otherwise.
+For the mesh, give each wing its position with `root_le_from_nose`, and fins an `airfoil` or a `thickness_ratio`, in the vehicle TOML (see the [module README](../YAADO_Core/modules/airframe/mesher_methods/README.md)). An unplaced wing is left out, and fins without a thickness get `fin_thickness_ratio`; the run says so. The SU2 decks pick a half or full model as the mesher does (`domain=auto`); set `domain` if your mesh was made otherwise.
 
 For the STEP slicer, put the CAD model in `Hangar/geometry` or any other `Hangar` folder, exported as solid bodies (see the [module README](../YAADO_Core/modules/airframe/slicer_methods/README.md)).
 

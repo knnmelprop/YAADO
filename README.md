@@ -26,7 +26,7 @@ A clone made before the submodules were removed still holds their checkouts in `
 
 Some solvers start programs that you install on their own. Install only those you need; the Flight Deck grays out a solver while its program is missing, and links to its guide:
 * [Gmsh](YAADO_Core/modules/airframe/slicer_methods/README.md#installing-gmsh): the STEP slicer and the Euler mesher (one system library on Linux).
-* [SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2): the SU2 Euler flow.
+* [SU2](YAADO_Core/modules/wind_tunnel/methods/su2/README.md#installing-su2): the SU2 flow solver.
 * [XFOIL](YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil): the XFOIL section polar.
 * [OpenVSP](YAADO_Core/modules/airframe/generator_methods/README.md#installing-openvsp): building the OpenVSP model (without it, the OpenVSP Model writes only its script).
 

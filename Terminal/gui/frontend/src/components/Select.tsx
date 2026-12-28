@@ -14,6 +14,8 @@ interface SelectProps {
   onChange: (value: string) => void;
   /** Edge of the button that the list lines up with. */
   align?: "left" | "right";
+  /** Shown while no choice is made. */
+  placeholder?: string;
   className?: string;
   id?: string;
   disabled?: boolean;
@@ -29,7 +31,7 @@ const GAP = 4;
 const MAX_HEIGHT = 380;
 
 /** A dropdown in the style of the page. The browser's own list cannot be styled everywhere. */
-export function Select({ choices, value, onChange, align = "left", className = "", ...attributes }: SelectProps) {
+export function Select({ choices, value, onChange, align = "left", placeholder = "\u00a0", className = "", ...attributes }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   // The outline of the active choice is for keyboard users, as on the rest of the page.
@@ -105,7 +107,7 @@ export function Select({ choices, value, onChange, align = "left", className = "
         // Firefox clicks a button when the space bar comes up.
         onKeyUp={(event) => event.key === " " && event.preventDefault()}
         onBlur={() => setOpen(false)}>
-        <span>{choices[current]?.label ?? "\u00a0"}</span>
+        <span>{choices[current]?.label ?? placeholder}</span>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" /></svg>
       </button>
       {open && createPortal(

@@ -1,19 +1,41 @@
-# SU2 Euler Flow and Configuration Decks
+# SU2 Flow and Configuration Decks
 
-* **Method classes**: `SU2EulerAnalysis` in [`su2_euler.py`](su2_euler.py) runs SU2; `SU2ConfigGeneration` in [`su2_config_template.py`](su2_config_template.py) only writes decks
-* **Fidelity**: Level 2 (compressible Euler CFD)
+* **Method classes**: `SU2Analysis` in [`su2_runner.py`](su2_runner.py) runs SU2; `SU2ConfigGeneration` in [`su2_config_template.py`](su2_config_template.py) only writes decks
+* **Fidelity**: Level 2 (compressible CFD: Euler, laminar Navier-Stokes, or RANS)
 * **Status**: Repaired and verified
 
-## Running SU2 (`su2_euler`)
+## Flow models
 
-`SU2EulerAnalysis` does the whole chain: it meshes the vehicle with the [Gmsh mesher](../../../airframe/mesher_methods/README.md) (or takes a mesh saved by it), writes one deck per case, runs `SU2_CFD` on each, and reads the last row of each history file:
+Pick the equations with `flow_model`. There is no default, because each model answers a different question, and a run without it stops:
 
-* **Per case:** $`C_D`$, $`C_L`$, $`C_m`$ about the moment point (nose up positive), the axial and normal force coefficients $`C_A`$ and $`C_N`$, and the drag without the base. The residual drop and the iterations show whether the case converged.
+| `flow_model` | Solves | Gives | Leaves out |
+| :--- | :--- | :--- | :--- |
+| `euler` | Inviscid flow | Wave drag, lift, moment, aerodynamic center, in seconds to minutes | Skin friction; the base drag is not reliable |
+| `navier_stokes` | Laminar flow | The same, and laminar skin friction | Turbulence, so the friction is far too low at the Reynolds numbers of most flights |
+| `rans` | Turbulent flow, with the `turbulence_model` | The same, and turbulent skin friction | Transition: the flow is turbulent from the nose tip on. The base pressure is only a rough value |
+
+`rans` needs a `turbulence_model`: `sa` (Spalart-Allmaras, one equation, the more robust one) or `sst` (Menter SST-2003m, two equations). The other flow models take none.
+
+The viscous models use adiabatic no-slip walls, Sutherland's viscosity with the constants of the ISA, and the Reynolds number of the flight altitude and the body length. They need a mesh with [boundary-layer cells](../../../airframe/mesher_methods/README.md#boundary-layer-cells): the run makes one, sized for its highest Mach number, and refuses a saved mesh without them.
+
+## Running SU2 (`su2`)
+
+`SU2Analysis` does the whole chain: it meshes the vehicle with the [Gmsh mesher](../../../airframe/mesher_methods/README.md) (or takes a mesh saved by it), writes one deck per case, runs `SU2_CFD` on each, and reads the last row of each history file:
+
+* **Per case:** $`C_D`$, $`C_L`$, $`C_m`$ about the moment point (nose up positive), the axial and normal force coefficients $`C_A`$ and $`C_N`$, and the drag without the base. Viscous cases also give the pressure drag and the friction drag, from SU2's forces breakdown. RANS cases also give the $`y^+`$ that 95% of the wall nodes stay below; above 5 the run warns you.
 * **Per Mach number:** $`C_D`$ at the angle of attack nearest zero, and, from two or more angles, the slopes $`C_{N_\alpha}`$ and $`C_{m_\alpha}`$ (least-squares lines), which place the aerodynamic center at $`x_{ac} = x_{ref} - L_{ref} \, C_{m_\alpha} / C_{N_\alpha}`$.
-* A case has converged when the density residual is 8 orders of magnitude below the freestream density. Cases that stop at the iteration limit, or whose residual falls fewer than 3 orders, are reported.
+
+**Convergence:** a case has converged when it passes one of two checks, and `coefficients.csv` says which one:
+
+1. `residual`: the density residual is 8 orders of magnitude below the freestream density. An Euler case stops there.
+2. `drag`: $`C_D`$ changed by at most 0.1% over the last 200 iterations. A viscous case stops there, because its residual often levels off earlier.
+
+Cases that pass neither, or whose residual falls fewer than 3 orders, are reported.
 
 | Input | Setting | Default |
 | :--- | :--- | :--- |
+| Flow model | `flow_model` (`euler`, `navier_stokes`, `rans`) | None: set it |
+| Turbulence model of `rans` | `turbulence_model` (`sa`, `sst`) | None: set it for `rans` |
 | Mach numbers, 0.3 to 10 | `mach_list` | 2.0 |
 | Angles of attack [deg] | `alpha_list_deg` | 0, 4 |
 | Altitude [m] | `altitude_m` | 0 |
@@ -21,24 +43,56 @@
 | Resolution of a new mesh | `cells_per_diameter` | 16 |
 | Lifting surfaces of a new mesh | `surfaces` | Every placed one |
 | Thickness of fins without one | `fin_thickness_ratio` | 0.04 |
+| $`y^+`$ of the first cell of a new viscous mesh | `y_plus` | 1 |
+| Growth of its layers | `layer_growth` | 1.2 |
+| Number of its layers | `n_layers` | As many as cover the boundary layer |
 | Iteration limit per case | `iterations` | 3000 |
 | SU2 threads | `threads` | Half of the processors |
 | Moment reference point [m] | `cg_from_nose` | `mass_properties.cg_from_nose` |
 
-A logged run saves the mesh, the decks, SU2's log and history of every case, the surface solution (`surface_*.csv` and `.vtu`, for ParaView), `coefficients.csv`, and figures of the coefficients and the convergence.
+A logged run saves the mesh, the decks, SU2's log and history of every case, the forces breakdown of viscous cases, the surface solution (`surface_*.csv` and `.vtu`, for ParaView), `coefficients.csv`, and figures of the coefficients and the convergence.
 
-**Verification:** on a 10° cone-cylinder at Mach 2, the forebody drag (the cone's surface pressure) is 2.3% below the Taylor-Maccoll value $`C_p = 0.1045`$ at 10 cells per diameter. A test repeats this check wherever SU2 and Gmsh are installed.
+## Verification
 
-## Decks only (`su2_euler_decks`)
+**Euler:** on a 10° cone-cylinder at Mach 2, the forebody drag (the cone's surface pressure) is 2.3% below the Taylor-Maccoll value $`C_p = 0.1045`$ at 10 cells per diameter. A test repeats this check wherever SU2 and Gmsh are installed; another one runs a short RANS case on a mesh with boundary-layer cells.
 
-This module writes one [SU2](https://su2code.github.io/) configuration deck per pair of Mach number and angle of attack: every Mach number gets every angle. The decks set up SU2's compressible Euler solver (JST scheme, converged on the density residual) for the freestream of the ISA atmosphere at `altitude_m`.
+**Viscous:** the same cone-cylinder, 1.17 m long and 0.2 m in diameter, at Mach 2 at sea level ($`Re_L = 5.4 \times 10^7`$), on 12 processor cores. The pressure drag is that of the airframe without the base:
+
+| Flow | Cells per diameter | Nodes | Pressure $`C_D`$ | Friction $`C_D`$ | $`y^+`$ (95%) | Time |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `euler` | 12 | 8,494 | 0.1021 | - | - | 11 s |
+| `navier_stokes` | 12 | 101,773 | 0.1044 | 0.0047 | - | 5 min |
+| `rans`, `sa` | 12 | 101,773 | 0.1056 | 0.0320 | 0.70 | 2.5 min |
+| `rans`, `sst` | 12 | 101,773 | 0.1055 | 0.0313 | 0.69 | 2.5 min |
+| `rans`, `sa` | 20 | 264,517 | 0.1053 | 0.0321 | 0.71 | 8 min |
+| Theory | | | 0.1045 | 0.0310 turbulent, 0.0030 laminar | | |
+
+The theory is Taylor-Maccoll for the pressure and a flat plate of the same wetted area and length for the friction (van Driest II; reference temperature for laminar flow). On the cylinder, which is nearly a flat plate, the turbulent friction follows van Driest II within a few percent. On the cone it is higher, as it should be: the boundary layer is thinner there and the flow outside it denser.
+
+![Turbulent skin friction along the cone-cylinder, against a flat plate](images/skin_friction_cone.png)
+
+The laminar friction agrees with the flat plate only on the cylinder. Its boundary layer is so thin that this mesh smears the short peaks at the shoulder and at the edge of the base, and the total comes out about 60% too high. Refine the mesh before you use laminar friction.
+
+**Whole vehicle:** the Harpoon example at Mach 2 at sea level ($`Re_L = 1.8 \times 10^8`$), `rans` with `sa`, 12 cells per diameter: 879,200 prisms and 101,465 tetrahedra, 471,066 nodes, 1,133 iterations in 25 minutes on 12 cores. $`y^+`$ stays below 0.92 on 95% of the wall. The friction drag is 0.090; flat plates for the body, the wings and the fins add up to 0.096. The pressure drag is 0.203 without the base, and 0.249 on the base.
+
+![Pressure and skin friction on the Harpoon example at Mach 2](images/harpoon_rans.png)
+
+**Convergence:** all viscous runs went on for hundreds of iterations or more after they had met the `drag` check. $`C_D`$ then changed by another 0.04% to 0.22%.
+
+**Base:** between 12 and 20 cells per diameter the drag of the base still changes from 0.267 to 0.252, and steady RANS is not accurate in the wake of a blunt base anyway. Compare vehicles without it.
+
+## Decks only (`su2_decks`)
+
+This module writes one [SU2](https://su2code.github.io/) configuration deck per pair of Mach number and angle of attack: every Mach number gets every angle. The decks set up the chosen flow model (JST scheme) for the freestream of the ISA atmosphere at `altitude_m`. Use them to run SU2 on another computer, such as a cluster.
 
 * **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. For an aircraft, set `ref_area` and `ref_length` to the wing area and mean chord. Without a CG the moments are taken about the nose tip, and the run says so.
-* **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. For a half model the decks add the marker `symmetry` and halve `REF_AREA`, so that the coefficients stay those of the whole vehicle. `domain=auto` decides as the mesher does with its defaults: half if the vehicle is symmetric about $`y = 0`$. A half model has no meaningful side force, rolling or yawing moment.
-* **Option names** follow SU2 v8. A test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option. CI installs the v8.5.0 release, so this test and the cone check below run on every pull request.
+* **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. Viscous decks need a mesh made with `boundary_layers=true` for the same Mach number and altitude; the run says which values. For a half model the decks add the marker `symmetry` and halve `REF_AREA`, so that the coefficients stay those of the whole vehicle. `domain=auto` decides as the mesher does with its defaults: half if the vehicle is symmetric about $`y = 0`$. A half model has no meaningful side force, rolling or yawing moment.
+* **Option names** follow SU2 v8. A test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option. CI installs the v8.5.0 release, so this test, the cone check and a short RANS run happen on every pull request.
 
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |
+| Flow model | `flow_model` (`euler`, `navier_stokes`, `rans`) | - | None: set it |
+| Turbulence model of `rans` | `turbulence_model` (`sa`, `sst`) | - | None: set it for `rans` |
 | Mach numbers | `mach_list` | - | 0.8, 1.5, 2.0, 2.5, 3.0 |
 | Angles of attack [deg] | `alpha_list_deg` | - | 0 |
 | Altitude [m] | `altitude_m` | - | 0 |
@@ -51,14 +105,15 @@ This module writes one [SU2](https://su2code.github.io/) configuration deck per 
 A logged run saves the decks (for example `su2_mach2p50_aoam2p00.cfg` for Mach 2.5 at -2°) and `run_manifest.json`, which lists every case, in the run's `artifacts/` folder. Run a case with `SU2_CFD su2_mach2p50_aoa0p00.cfg` in a folder that also holds the mesh.
 
 **Limits:**
-* Inviscid: no skin friction, and base drag is unreliable. The history lists `CD(airframe)` and `CD(base)` separately; add a friction and a base drag estimate for total drag.
-* Euler is meant for transonic and supersonic flow. Below about Mach 0.3 use a low-speed method such as XFOIL for sections.
+* `euler` has no skin friction, and its base drag is unreliable. The history lists `CD(airframe)` and `CD(base)` separately; add a friction and a base drag estimate for total drag, or use `rans`.
+* No transition, wall functions or heat transfer, and no wake refinement behind the base.
+* The solvers are compressible: they suit transonic and supersonic flow. Below about Mach 0.3 use a low-speed method such as XFOIL for sections.
 
 **Reference:** Economon, T. D. et al., "SU2: An Open-Source Suite for Multiphysics Simulation and Design", *AIAA Journal* 54(3), 2016.
 
 ## Installing SU2
 
-The SU2 Euler run (`su2_euler`) starts the program `SU2_CFD`, which you install on its own. YAADO is tested with SU2 v8.5.0. This takes about 10 minutes.
+The SU2 run (`su2`) starts the program `SU2_CFD`, which you install on its own. YAADO is tested with SU2 v8.5.0. This takes about 10 minutes.
 
 - [ ] 1. Download SU2 and add it to your terminal
 - [ ] 2. Check
@@ -131,10 +186,10 @@ Pick your system.
 Run:
 
 ```
-uv run python -c "from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem; print(su2_problem() or 'SU2 OK')"
+uv run python -c "from YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner import su2_problem; print(su2_problem() or 'SU2 OK')"
 ```
 
-✅ **Ready:** it prints `SU2 OK`. **SU2 Euler Flow** now shows **[READY]** in the Flight Deck.
+✅ **Ready:** it prints `SU2 OK`. **SU2 Flow** now shows **[READY]** in the Flight Deck.
 
 ### Something went wrong?
 
