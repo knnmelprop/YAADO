@@ -262,7 +262,7 @@ R_M = \frac{a (1 - e^2)}{(1 - e^2 \sin^2\phi_0)^{3/2}}, \qquad R_N = \frac{a}{\s
 
 With $`N`$ flights, a share $`p`$ is known to about $`\pm 2 \sqrt{p (1 - p) / N}`$: for 75% of 500 flights that is 4 percentage points.
 
-**Google Earth:** open `landing.kml` in Google Earth Pro, or import it in [Google Earth for the web](https://earth.google.com/web) with **File > Import KML file**. It shows the launch site, the nominal flight in 3D, the ellipse and every landing point. Set `altitude_m` to the elevation of your launch site; otherwise the flight starts above or below the terrain.
+**Google Earth:** open `landing.kml` in Google Earth Pro, or in [Google Earth for the web](https://earth.google.com/web) with **Open local KML editor > Open KML from device**, which needs no account. It shows the launch site, the nominal flight in 3D, the ellipse and every landing point. Set `altitude_m` to the elevation of your launch site; otherwise the flight starts above or below the terrain.
 
 ### Verification
 
