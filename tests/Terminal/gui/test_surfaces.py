@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from Terminal.gui.errors import GuiError
 from Terminal.gui.surfaces import read_surface
 from tests.Terminal.gui.conftest import wait_for_run
+from tests.YAADO_Core.modules.wind_tunnel.su2_samples import write_vtu
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
-from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner import su2_problem
 
 #: Two wall triangles in the plane y = 0.5, a symmetry plane at y = 0, and a farfield.
 MESH = """NDIME= 3
@@ -37,8 +38,9 @@ MARKER_TAG= farfield
 MARKER_ELEMS= 1
 5 5 6 7
 MARKER_TAG= symmetry
-MARKER_ELEMS= 1
+MARKER_ELEMS= 2
 5 4 5 6
+9 4 5 6 4
 """
 
 
@@ -56,38 +58,21 @@ def test_su2_mesh_keeps_the_walls_only(mesh: Path) -> None:
     assert surface.mirror_axis == "y"
 
 
-def write_vtu(path: Path, points: list[list[float]], fields: dict[str, list[float]]) -> None:
-    """Write a surface file in the layout of SU2."""
-    data = b""
-
-    def array(name: str, width: int, values: list[float] | list[list[float]]) -> str:
-        nonlocal data
-        offset, raw = len(data), np.array(values, "<f4").tobytes()
-        data += len(raw).to_bytes(8, "little") + raw
-        return (
-            f'<DataArray type="Float32" Name="{name}" NumberOfComponents= "{width}" '
-            f'offset="{offset}" format="appended"/>\n'
-        )
-
-    head = (
-        '<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian" '
-        'header_type="UInt64">\n<UnstructuredGrid>\n<Piece>\n'
-        f"<Points>\n{array('', 3, points)}</Points>\n"
-        f"<PointData>\n{''.join(array(name, 1, values) for name, values in fields.items())}</PointData>\n"
-        '</Piece>\n</UnstructuredGrid>\n<AppendedData encoding="raw">\n_'
-    )
-    path.write_bytes(head.encode() + data + b"</AppendedData>\n</VTKFile>\n")
-
-
 def test_su2_solution_colors_the_nodes(mesh: Path) -> None:
     solution = mesh.with_name("surface.vtu")
     points = [[0, 0.5, 1], [0, 0.5, 0], [1, 0.5, 0], [1, 0.5, 1]]
     values = {"Pressure_Coefficient": [-0.3, 0.0, -0.1, -0.2], "Mach": [2.3, 2.0, 2.1, 2.2]}
-    write_vtu(solution, points, {**values, "Density": [1.0] * 4})
+    write_vtu(solution, points, {**values, "Density": [1.0] * 4, "Y_Plus": [0.5] * 4})
     fields = {f.name: f.values for f in read_surface(mesh, solution).fields}
-    assert list(fields) == ["Pressure_Coefficient", "Mach"]
+    assert list(fields) == ["Pressure_Coefficient", "Mach", "Y_Plus"]
     assert fields["Pressure_Coefficient"] == pytest.approx([0.0, -0.1, -0.2, -0.3])
     assert fields["Mach"] == pytest.approx([2.0, 2.1, 2.2, 2.3])
+
+
+def test_a_wall_of_quadrilaterals_is_refused(mesh: Path) -> None:
+    mesh.write_text(MESH.replace("5 0 1 2\n5 0 2 3", "9 0 1 2 3\n5 0 2 3"), encoding="utf-8")
+    with pytest.raises(GuiError, match="airframe is not made of triangles"):
+        read_surface(mesh)
 
 
 def test_an_unfit_su2_solution_is_refused(mesh: Path) -> None:
@@ -147,9 +132,9 @@ def test_a_real_su2_solution_colors_the_surface(client: TestClient) -> None:
     assert client.put("/api/vehicle", params={"id": vehicle_id}, json=config).status_code == 200
     params = {
         "mach_list": "2", "alpha_list_deg": "0", "cells_per_diameter": "8",
-        "iterations": "600", "cg_from_nose": "0",
+        "iterations": "600", "cg_from_nose": "0", "flow_model": "euler",
     }
-    stage = {"solver_id": "su2_euler", "params": params}
+    stage = {"solver_id": "su2", "params": params}
     client.post("/api/run", json={"vehicle_id": vehicle_id, "stages": [stage]})
     status = wait_for_run(client, timeout=600.0)
     assert status.state == "finished", status.stages

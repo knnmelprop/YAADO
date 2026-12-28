@@ -190,11 +190,13 @@ class SU2Case:
 
 @dataclass(frozen=True)
 class SU2ConfigResults(BaseAnalysisResults):
-    """SU2 Euler configuration decks for a Mach and angle-of-attack grid.
+    """SU2 configuration decks for a Mach and angle-of-attack grid.
 
     Attributes:
         cases: One deck per (Mach, angle of attack) pair, Mach-major.
         n_configs: Number of decks.
+        flow_model: Equations of the decks: ``euler``, ``navier_stokes`` or ``rans``.
+        turbulence_model: ``sa`` or ``sst`` for ``rans``, else None.
         altitude: ISA altitude of the freestream state.
         freestream_temperature: Static temperature at ``altitude``.
         freestream_pressure: Static pressure at ``altitude``.
@@ -211,6 +213,8 @@ class SU2ConfigResults(BaseAnalysisResults):
 
     cases: tuple[SU2Case, ...]
     n_configs: int
+    flow_model: str
+    turbulence_model: str | None
     altitude: Meters
     freestream_temperature: Kelvin
     freestream_pressure: Pascals
@@ -224,8 +228,8 @@ class SU2ConfigResults(BaseAnalysisResults):
 
 
 @dataclass(frozen=True)
-class SU2EulerPoint:
-    """Converged SU2 Euler solution at one Mach number and angle of attack.
+class SU2Point:
+    """SU2 solution at one Mach number and angle of attack.
 
     Coefficients are of the whole vehicle about the moment reference point, in the axes of
     the mesh: x aft, z up.
@@ -239,10 +243,16 @@ class SU2EulerPoint:
         ca: Axial force coefficient, aft positive.
         cn: Normal force coefficient, up positive.
         cd_forebody: Drag coefficient of everything but the base.
-        cd_base: Drag coefficient of the base; inviscid, so not to be trusted.
+        cd_base: Drag coefficient of the base; not to be trusted in inviscid flow.
         iterations: Iterations SU2 ran.
         residual_drop: Orders of magnitude the density residual fell.
-        converged: Whether SU2 reached its residual target before the iteration limit.
+        drag_change: Largest change of ``cd`` over the last iterations, as a fraction of it, or
+            None if the case ran fewer iterations.
+        convergence: Check the case passed: ``residual``, ``drag``, or ``none``.
+        cd_pressure: Drag coefficient of the pressure, base included; None if inviscid.
+        cd_friction: Drag coefficient of the skin friction; None if inviscid.
+        y_plus: Wall distance y+ of the first cell that 95% of the wall nodes stay below; None if
+            inviscid.
     """
 
     mach: Dimensionless
@@ -256,7 +266,16 @@ class SU2EulerPoint:
     cd_base: Dimensionless
     iterations: int
     residual_drop: Dimensionless
-    converged: bool
+    drag_change: Dimensionless | None
+    convergence: str
+    cd_pressure: Dimensionless | None = None
+    cd_friction: Dimensionless | None = None
+    y_plus: Dimensionless | None = None
+
+    @property
+    def converged(self) -> bool:
+        """Whether the case passed one of the two checks."""
+        return self.convergence != "none"
 
 
 @dataclass(frozen=True)
@@ -267,6 +286,7 @@ class SU2MachSummary:
         mach: Freestream Mach number.
         cd0: Drag coefficient at the angle of attack nearest zero.
         cd0_forebody: Same, without the base.
+        cd0_friction: Part of ``cd0`` that is skin friction; None if inviscid.
         cn_alpha: Normal-force slope, from two or more angles of attack.
         cm_alpha: Pitching-moment slope about the moment reference point.
         x_ac: Aerodynamic center (where the normal-force slope acts) from the nose tip.
@@ -275,6 +295,7 @@ class SU2MachSummary:
     mach: Dimensionless
     cd0: Dimensionless
     cd0_forebody: Dimensionless
+    cd0_friction: Dimensionless | None
     cn_alpha: PerRadian | None
     cm_alpha: PerRadian | None
     x_ac: Meters | None
@@ -298,17 +319,21 @@ class ResidualHistory:
 
 
 @dataclass(frozen=True)
-class SU2EulerResults(BaseAnalysisResults):
-    """SU2 Euler solutions of a vehicle over a Mach and angle-of-attack grid.
+class SU2Results(BaseAnalysisResults):
+    """SU2 solutions of a vehicle over a Mach and angle-of-attack grid.
 
     Attributes:
+        flow_model: Equations solved: ``euler``, ``navier_stokes`` or ``rans``.
+        turbulence_model: ``sa`` or ``sst`` for ``rans``, else None.
         points: One solution per case, Mach-major.
         summaries: Slopes and zero-lift drag per Mach number.
         histories: Density residual of every case.
         n_cases: Cases run.
-        n_converged: Cases that reached the residual target.
+        n_converged: Cases that passed the residual or the drag check.
         cd0: Drag coefficient near zero angle of attack at the first Mach number.
         cd0_forebody: Same, without the base.
+        cd0_pressure: Part of ``cd0`` that is pressure; None if inviscid.
+        cd0_friction: Part of ``cd0`` that is skin friction; None if inviscid.
         cn_alpha: Normal-force slope at the first Mach number.
         x_ac: Aerodynamic center at the first Mach number.
         altitude: ISA altitude of the freestream.
@@ -320,7 +345,9 @@ class SU2EulerResults(BaseAnalysisResults):
         moment_origin_x: Moment reference point from the nose tip.
         is_half: Whether the mesh holds half of the vehicle.
         mesh_file: Mesh the cases ran on.
-        n_tetrahedra: Cells of a mesh made for this run, or None for a mesh from elsewhere.
+        n_tetrahedra: Tetrahedra of a mesh made for this run, or None for a mesh from elsewhere.
+        n_prisms: Boundary-layer cells of a mesh made for this run, or None likewise.
+        reynolds: Freestream Reynolds number on the length of the body.
         su2_version: Version of SU2_CFD.
         threads: OpenMP threads of SU2_CFD.
         assumptions: Conditions that limit how far the results can be trusted.
@@ -328,13 +355,17 @@ class SU2EulerResults(BaseAnalysisResults):
 
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("cd0", "cn_alpha", "x_ac")
 
-    points: tuple[SU2EulerPoint, ...]
+    flow_model: str
+    turbulence_model: str | None
+    points: tuple[SU2Point, ...]
     summaries: tuple[SU2MachSummary, ...]
     histories: tuple[ResidualHistory, ...]
     n_cases: int
     n_converged: int
     cd0: Dimensionless
     cd0_forebody: Dimensionless
+    cd0_pressure: Dimensionless | None
+    cd0_friction: Dimensionless | None
     cn_alpha: PerRadian | None
     x_ac: Meters | None
     altitude: Meters
@@ -347,6 +378,8 @@ class SU2EulerResults(BaseAnalysisResults):
     is_half: bool
     mesh_file: str
     n_tetrahedra: int | None
+    n_prisms: int | None
+    reynolds: Dimensionless
     su2_version: str
     threads: int
     assumptions: tuple[str, ...]

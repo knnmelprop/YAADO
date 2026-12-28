@@ -145,10 +145,13 @@ class PrismLayers:
         return self.n_layers * len(self.triangles)
 
     def prisms(self) -> Indices:
-        """Nodes of every prism, (n_prisms, 6), numbered layer by layer from the wall."""
+        """Nodes of every prism, (n_prisms, 6), numbered layer by layer from the wall.
+
+        Each prism starts with its wall side, turned to face the wall as VTK and SU2 want it.
+        """
         n_nodes = self.points.shape[1]
         layers = np.arange(self.n_layers)[:, None, None] * n_nodes
-        lower = self.triangles[None] + layers
+        lower = self.triangles[None][:, :, [0, 2, 1]] + layers
         return np.concatenate([lower, lower + n_nodes], axis=2).reshape(-1, 6)
 
 

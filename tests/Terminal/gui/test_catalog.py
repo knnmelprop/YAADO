@@ -17,7 +17,7 @@ def test_every_solver_has_a_complete_form() -> None:
         assert [f.name for f in info.parameters] == [p.name for p in descriptor.parameters]
         for form_field, param in zip(info.parameters, descriptor.parameters, strict=True):
             assert (form_field.kind == "choice") == (param.choices is not None)
-            assert form_field.required == (param.default is not None)
+            assert form_field.required == (param.required or param.default is not None)
 
 
 def test_every_component_has_a_form_and_a_valid_example() -> None:

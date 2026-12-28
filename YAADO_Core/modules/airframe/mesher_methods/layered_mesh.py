@@ -15,7 +15,11 @@ import numpy as np
 import numpy.typing as npt
 
 from YAADO_Core.modules.airframe.gmsh_process import GmshError
-from YAADO_Core.modules.airframe.mesher_methods.prism_layers import Indices, Points, PrismLayers
+from YAADO_Core.modules.airframe.mesher_methods.prism_layers import (
+    Indices,
+    Points,
+    PrismLayers,
+)
 
 #: VTK cell types that SU2 uses in its mesh files.
 TRIANGLE, QUADRILATERAL, TETRAHEDRON, PRISM = 5, 9, 10, 13
@@ -214,15 +218,16 @@ def fill_outside(
     tetrahedra = renumber[np.asarray(corners, dtype=np.int64)].reshape(-1, 4)
     quality = np.asarray(gmsh.model.mesh.getElementQualities(cell_tags, "minSICN"))
 
+    # Every boundary cell faces the flow, as SU2 wants it.
     markers = {name: layers.triangles[mask] for name, mask in wall_markers.items()}
-    markers[farfield_marker] = surfaces[1] + n_below
+    markers[farfield_marker] = surfaces[1][:, ::-1] + n_below
     quads = np.empty((0, 4), dtype=np.int64)
     if symmetry_marker is not None:
         markers[symmetry_marker] = surfaces[2] + n_below
         edges = open_edges(layers.triangles)
         steps = np.arange(layers.n_layers)[:, None, None] * n_wall
         lower = edges[None] + steps
-        quads = np.concatenate([lower, lower[:, :, ::-1] + n_wall], axis=2).reshape(-1, 4)
+        quads = np.concatenate([lower[:, :, ::-1], lower + n_wall], axis=2).reshape(-1, 4)
     return LayeredMesh(
         points=np.vstack(
             [layers.points[:-1].reshape(-1, 3), points, np.asarray(coordinates).reshape(-1, 3)]

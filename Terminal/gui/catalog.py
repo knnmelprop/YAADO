@@ -102,7 +102,7 @@ def _parameter_field(param: SolverParam) -> FormField:
         symbol=param.symbol,
         unit="" if param.unit in ("-", "bool") else param.unit,
         kind="choice" if param.choices is not None else _KINDS[param.param_type],
-        required=param.default is not None,
+        required=param.required or param.default is not None,
         default=default,
         description=param.description,
         minimum=param.min_value,

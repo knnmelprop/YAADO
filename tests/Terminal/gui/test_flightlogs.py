@@ -58,7 +58,7 @@ def test_two_tables_in_one_csv_are_two_plots(workspace: Path) -> None:
 
 
 def test_a_list_of_files_is_a_table(workspace: Path) -> None:
-    _, detail = _run(workspace, "su2_euler_decks")
+    _, detail = _run(workspace, "su2_decks")
     assert detail.series == []
     cases = next(r for r in detail.records if r.name == "cases")
     assert "filename" in [c.name for c in cases.columns]
