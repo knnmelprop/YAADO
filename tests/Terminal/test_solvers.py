@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import signal
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ from Terminal.solvers import (
     run_stage,
     step_file_choices,
 )
-from YAADO_Core.ComponentStore import RamjetEngine
+from YAADO_Core.ComponentStore import MassProperties, RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.flight_logger import FlightLogger
@@ -38,6 +39,7 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import (
     GmshMeshResults,
     GmshSliceResults,
+    InertiaBuildupResults,
     OpenVSPExportResults,
 )
 from YAADO_Core.modules.airframe.generator_methods import openvsp
@@ -99,6 +101,7 @@ def test_catalog_lists_only_repaired_solvers() -> None:
         "gmsh_euler_mesh",
         "gmsh_step_slicer",
         "openvsp_model",
+        "inertia_buildup",
         "barrowman_stability",
         "barrowman_extended",
         "datcom_class_stability",
@@ -1118,3 +1121,28 @@ def test_execute_openvsp_builds_and_draws_the_model(
         assert (run_dir / "artifacts" / artifact).is_file()
     assert (run_dir / "figures" / "openvsp_model.png").is_file()
     assert (run_dir / "results.json").is_file()
+
+
+def test_execute_inertia_buildup_saves_a_table_for_the_vehicle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The saved mass_properties.toml loads as the mass properties of a vehicle."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH)
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == "inertia_buildup")
+    assert check_solver_compatibility(descriptor, vehicle)[0]
+    bare = vehicle.model_copy(update={"mass_properties": None, "propulsion": {}, "aero_surfaces": {}, "bodies": {}})
+    assert not check_solver_compatibility(descriptor, bare)[0]
+    monkeypatch.chdir(tmp_path)
+
+    run = execute_solver(descriptor, vehicle, {"body_fill": "shell"})
+
+    assert isinstance(run.results, InertiaBuildupResults)
+    assert run.output_dir is not None
+    run_dir = tmp_path / run.output_dir
+    table = tomllib.loads((run_dir / "artifacts" / "mass_properties.toml").read_text())
+    saved = MassProperties.model_validate(table["mass_properties"])
+    assert saved.inertia is not None
+    assert saved.inertia.iyy == pytest.approx(run.results.iyy)
+    rows = (run_dir / "artifacts" / "parts.csv").read_text().splitlines()
+    assert len(rows) == 1 + len(run.results.parts)
+    assert (run_dir / "figures" / "mass_breakdown.png").is_file()

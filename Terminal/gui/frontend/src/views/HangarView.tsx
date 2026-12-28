@@ -7,7 +7,7 @@ import { PathLine } from "../components/Copy";
 import { HoverCard } from "../components/HoverCard";
 import { Icon } from "../components/icons";
 import { ConfirmDialog, Head, NameDialog } from "../components/ui";
-import { checkForm, componentToForm, formToComponent, freeName, serverErrors, type FormErrors } from "../forms";
+import { checkForm, componentToForm, formToComponent, freeName, placeErrors, serverErrors, type FormErrors } from "../forms";
 import { useKeys } from "../keys";
 import { dragStep, dragTo } from "../scene/drag";
 import type { ViewerHandle } from "../scene/Viewer";
@@ -382,7 +382,7 @@ function ComponentEditor(props: {
         () => setStatus("Saved"),
         (error: ApiError) => {
           const prefix = item.store === "mass_properties" ? [item.store] : [item.store, item.name, info.type];
-          const found = serverErrors(error.fields ?? [], prefix);
+          const found = placeErrors(info.fields, serverErrors(error.fields ?? [], prefix));
           setRefused(Object.keys(found).length > 0 ? found : { "": error.message });
           setStatus("Not saved");
         },

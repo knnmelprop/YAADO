@@ -27,6 +27,7 @@ FIN_COMPONENTS = (Fins,)
 PROPULSION_COMPONENTS = (SolidMotor, RamjetEngine, TurbojetEngine)
 BOOSTER_COMPONENTS = (SolidMotor,)
 RAMJET_COMPONENTS = (RamjetEngine,)
+TURBOJET_COMPONENTS = (TurbojetEngine,)
 ALL_COMPONENTS: tuple[type[BaseModel], ...] = (
     (MassProperties,) + AERO_COMPONENTS + BODY_COMPONENTS + PROPULSION_COMPONENTS
 )
@@ -39,6 +40,7 @@ __all__ = [
     "FIN_COMPONENTS",
     "PROPULSION_COMPONENTS",
     "RAMJET_COMPONENTS",
+    "TURBOJET_COMPONENTS",
     "AnyAeroComponent",
     "AnyBodyComponent",
     "AnyBoosterComponent",

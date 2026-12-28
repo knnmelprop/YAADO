@@ -8,6 +8,7 @@ import {
   defaultValues,
   formToComponent,
   freeName,
+  placeErrors,
   refreshChoices,
   serverErrors,
 } from "./forms";
@@ -87,6 +88,32 @@ describe("component forms", () => {
     expect(checkForm(BODY, { ...values, "mass.total_mass": "5" })).toEqual({ "mass.cg_from_nose": "Enter a value" });
   });
 
+  describe("with a model nested in a nested model", () => {
+    const part = [
+      ...BODY,
+      field("mass.inertia.ixx", { required: true }),
+      field("mass.inertia.iyy", { required: true }),
+      field("mass.inertia.ixy", { default: 0 }),
+    ];
+    const plain = { ...body, mass: { ...body.mass, inertia: null } };
+
+    it("keeps the mass when only the inertia is empty", () => {
+      expect(formToComponent(part, componentToForm(part, plain), plain)).toEqual(plain);
+    });
+
+    it("asks for the rest of a started inertia, and fills the products with their default", () => {
+      const started = { ...componentToForm(part, plain), "mass.inertia.ixx": "2" };
+      expect(checkForm(part, started)).toEqual({ "mass.inertia.iyy": "Enter a value" });
+      const whole = { ...started, "mass.inertia.iyy": "3" };
+      expect(formToComponent(part, whole, plain).mass).toEqual({ ...body.mass, inertia: { ixx: 2, iyy: 3, ixy: 0 } });
+    });
+
+    it("asks for the position of a part that has only an inertia", () => {
+      const values = { ...componentToForm(part, { ...body, mass: null }), "mass.inertia.ixx": "2", "mass.inertia.iyy": "3" };
+      expect(checkForm(part, values)).toEqual({ "mass.cg_from_nose": "Enter a value" });
+    });
+  });
+
   it("names the record and field of a problem in a list", () => {
     const fins = [field("control_surfaces", { kind: "list", items: [field("max_deflection", { maximum: 90 })] })];
     const values = componentToForm(fins, { control_surfaces: [{ max_deflection: 30 }, { max_deflection: 95 }] });
@@ -122,6 +149,17 @@ it("writes out what differs from the defaults", () => {
   expect(texts({})).toEqual([]);
   expect(texts({ mach: "0.5", area: "0.2" })).toEqual(["Mach Number 0.5", "Reference Area 0.2 m²"]);
   expect(texts({ body: "false", surface: "tail", limit: "" })).toEqual(["Model the Body no", "Surface Tail fins", "Speed Limit none"]);
+});
+
+it("shows the message of a nested model at its first input", () => {
+  const fields = [field("length"), field("inlet.capture_area"), field("inlet.spike_length"), field("flaps", { kind: "list" })];
+  const errors = { inlet: "set both", length: "too long", "flaps.0.angle": "too far", other: "unknown" };
+  expect(placeErrors(fields, errors)).toEqual({
+    "inlet.capture_area": "set both",
+    length: "too long",
+    "flaps.0.angle": "too far",
+    "": "unknown",
+  });
 });
 
 it("maps the server's problems to fields", () => {

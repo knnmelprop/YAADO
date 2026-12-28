@@ -701,6 +701,69 @@ export interface components {
             unit: string;
         };
         /**
+         * InertiaTensor
+         * @description Inertia of a part about its own center of gravity, along the vehicle axes.
+         *
+         *     The tensor is ``[[ixx, -ixy, -ixz], [-ixy, iyy, -iyz], [-ixz, -iyz, izz]]``, with
+         *     ``ixy`` the integral of ``x * y`` over the mass. Axes: x aft from the nose tip,
+         *     y to starboard, z up.
+         *
+         *     Attributes:
+         *         ixx: Moment of inertia about x in kg*m^2. (> 0)
+         *         iyy: Moment of inertia about y in kg*m^2. (> 0)
+         *         izz: Moment of inertia about z in kg*m^2. (> 0)
+         *         ixy: Product of inertia in kg*m^2. Defaults to 0.
+         *         ixz: Product of inertia in kg*m^2. Defaults to 0.
+         *         iyz: Product of inertia in kg*m^2. Defaults to 0.
+         */
+        InertiaTensor: {
+            /**
+             * Ixx
+             * @description Moment of inertia about x in kg*m^2. (> 0)
+             * @example 10.2
+             */
+            ixx: number;
+            /**
+             * Ixy
+             * @description Product of inertia, integral of x*y dm, in kg*m^2.
+             * @default 0
+             * @example 0
+             */
+            ixy: number;
+            /**
+             * Ixz
+             * @description Product of inertia, integral of x*z dm, in kg*m^2.
+             * @default 0
+             * @example 0
+             */
+            ixz: number;
+            /**
+             * Iyy
+             * @description Moment of inertia about y in kg*m^2. (> 0)
+             * @example 1570
+             */
+            iyy: number;
+            /**
+             * Iyz
+             * @description Product of inertia, integral of y*z dm, in kg*m^2.
+             * @default 0
+             * @example 0
+             */
+            iyz: number;
+            /**
+             * Izz
+             * @description Moment of inertia about z in kg*m^2. (> 0)
+             * @example 1570
+             */
+            izz: number;
+            /**
+             * Type
+             * @default inertia
+             * @constant
+             */
+            type: "inertia";
+        };
+        /**
          * LogFile
          * @description A file of a saved run. ``path`` is relative to the run folder.
          */
@@ -720,7 +783,7 @@ export interface components {
          * @description Mass and center of gravity, of the whole vehicle or of one component.
          *
          *     The flight solvers need the total mass, and the stability solvers the center of
-         *     gravity.
+         *     gravity. The optional lateral position and inertia place a part in 3-D.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -729,6 +792,9 @@ export interface components {
          *         cg_from_nose: Longitudinal centre of gravity measured from the nose tip of the entire vehicle in meters. Must be less than the total vehicle length. (> 0)
          *         cg_source: Provenance of the CG value. Examples include "estimate", "NX file_name.prt 01-01-2026", or a specific reference URL.
          *         total_mass: Total vehicle mass in kilograms. Defaults to None if unmeasured. (> 0)
+         *         cg_y: Lateral center of gravity in meters, positive to starboard. Defaults to None: the center of the shape.
+         *         cg_z: Vertical center of gravity in meters, positive up. Defaults to None: the center of the shape.
+         *         inertia: Inertia about the center of gravity, along the vehicle axes. Defaults to None.
          */
         MassProperties: {
             /**
@@ -744,6 +810,28 @@ export interface components {
              * @example AGM-84A baseline mass properties document
              */
             cg_source: string;
+            /**
+             * Cg Y
+             * @description Lateral center of gravity in meters, positive to starboard. Defaults to None: the center of the shape.
+             * @example 0
+             */
+            cg_y?: number | null;
+            /**
+             * Cg Z
+             * @description Vertical center of gravity in meters, positive up. Defaults to None: the center of the shape.
+             * @example 0
+             */
+            cg_z?: number | null;
+            /**
+             * @description Inertia about the center of gravity, along the vehicle axes. Defaults to None.
+             * @example {
+             *       "ixx": 10.2,
+             *       "iyy": 1570,
+             *       "izz": 1570,
+             *       "type": "inertia"
+             *     }
+             */
+            inertia?: components["schemas"]["InertiaTensor"] | null;
             /**
              * Total Mass
              * @description Total vehicle mass in kilograms. Defaults to None if unmeasured. (> 0)

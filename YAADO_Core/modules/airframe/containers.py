@@ -9,9 +9,12 @@ from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
     CubicMeters,
     Dimensionless,
+    KilogramMetersSquared,
+    Kilograms,
     Meters,
     SquareMeters,
 )
+from YAADO_Core.modules.airframe.outer_shape import BodyShape
 
 
 @dataclass(frozen=True)
@@ -239,4 +242,98 @@ class OpenVSPExportResults(BaseAnalysisResults):
     volume: CubicMeters | None
     volume_error: Dimensionless | None
     wetted_area: SquareMeters | None
+    assumptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PartInertia:
+    """Mass and inertia of one part of the vehicle.
+
+    Attributes:
+        name: Component name.
+        shape: How its inertia was found.
+        mass: Mass of the part.
+        cg_x: Longitudinal position of its center of gravity from the nose tip.
+        cg_y: Lateral position of its center of gravity, positive to starboard.
+        cg_z: Vertical position of its center of gravity, positive up.
+        ixx: Moment of inertia about x through its own center of gravity.
+        iyy: Moment of inertia about y through its own center of gravity.
+        izz: Moment of inertia about z through its own center of gravity.
+    """
+
+    name: str
+    shape: str
+    mass: Kilograms
+    cg_x: Meters
+    cg_y: Meters
+    cg_z: Meters
+    ixx: KilogramMetersSquared
+    iyy: KilogramMetersSquared
+    izz: KilogramMetersSquared
+
+
+@dataclass(frozen=True)
+class InertiaBuildupResults(BaseAnalysisResults):
+    """Mass, center of gravity and inertia of the vehicle, at launch and at burnout.
+
+    Inertia is about the total center of gravity, along the body axes.
+
+    Attributes:
+        body: Shape of the body, for the figure.
+        total_mass: Launch mass.
+        cg_from_nose: Longitudinal center of gravity from the nose tip.
+        cg_y: Lateral center of gravity.
+        cg_z: Vertical center of gravity.
+        ixx: Moment of inertia about x.
+        iyy: Moment of inertia about y.
+        izz: Moment of inertia about z.
+        ixy: Product of inertia, integral of x*y dm.
+        ixz: Product of inertia, integral of x*z dm.
+        iyz: Product of inertia, integral of y*z dm.
+        radius_of_gyration_pitch: Radius of gyration about y at launch.
+        burnout_total_mass: Mass after the propellant of the solid motors is burnt.
+        burnout_cg_from_nose: Longitudinal center of gravity at burnout.
+        burnout_cg_y: Lateral center of gravity at burnout.
+        burnout_cg_z: Vertical center of gravity at burnout.
+        burnout_ixx: Moment of inertia about x at burnout.
+        burnout_iyy: Moment of inertia about y at burnout.
+        burnout_izz: Moment of inertia about z at burnout.
+        burnout_ixy: Product of inertia at burnout.
+        burnout_ixz: Product of inertia at burnout.
+        burnout_iyz: Product of inertia at burnout.
+        parts: Mass and inertia of each part.
+        assumptions: Choices made where the vehicle leaves the inertia open.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "total_mass",
+        "cg_from_nose",
+        "ixx",
+        "iyy",
+        "izz",
+    )
+
+    body: BodyShape
+    total_mass: Kilograms
+    cg_from_nose: Meters
+    cg_y: Meters
+    cg_z: Meters
+    ixx: KilogramMetersSquared
+    iyy: KilogramMetersSquared
+    izz: KilogramMetersSquared
+    ixy: KilogramMetersSquared
+    ixz: KilogramMetersSquared
+    iyz: KilogramMetersSquared
+    radius_of_gyration_pitch: Meters
+    burnout_total_mass: Kilograms
+    burnout_cg_from_nose: Meters
+    burnout_cg_y: Meters
+    burnout_cg_z: Meters
+    burnout_ixx: KilogramMetersSquared
+    burnout_iyy: KilogramMetersSquared
+    burnout_izz: KilogramMetersSquared
+    burnout_ixy: KilogramMetersSquared
+    burnout_ixz: KilogramMetersSquared
+    burnout_iyz: KilogramMetersSquared
+    parts: tuple[PartInertia, ...]
     assumptions: tuple[str, ...]

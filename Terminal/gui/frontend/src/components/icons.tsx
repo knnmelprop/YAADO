@@ -44,6 +44,7 @@ const DRAWINGS: Record<string, Drawing> = {
   gmsh_euler_mesh: { line: "M2.5 19.5L12 3.5L21.5 19.5ZM7.2 11.5H16.8L12 19.5Z" },
   gmsh_step_slicer: { line: `${BODY}M9 4.5V19.5M13.5 4.5V19.5M18 4.5V19.5` },
   openvsp_model: { line: "M12 2.5V21.5M12 8L22 14V16.5L12 13.5L2 16.5V14ZM8 21.5L12 18.5L16 21.5" },
+  inertia_buildup: { line: "M3 12C3 7 7 3 12 3S21 7 21 12 17 21 12 21 3 17 3 12ZM12 8V16M8 12H16" },
   barrowman_stability: { line: `${MARKED_BODY}M7 8.5V15.5`, solid: circle(7, 12, 2.6) },
   barrowman_extended: { line: "M2 18H15M4 18L9.5 7H12.5L13.5 18M19 7V18M16.8 9.2L19 7L21.2 9.2M16.8 15.8L19 18L21.2 15.8" },
   datcom_class_stability: { line: `${AXES}M7 16C10.5 16 10 7 12.5 7S16 12.5 20.5 13.5` },

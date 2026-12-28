@@ -35,11 +35,18 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import (
     GmshMeshResults,
     GmshSliceResults,
+    InertiaBuildupResults,
     OpenVSPExportResults,
 )
 from YAADO_Core.modules.airframe.generator_methods import openvsp
 from YAADO_Core.modules.airframe.generator_methods.openvsp import OpenVSPExporter
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
+from YAADO_Core.modules.airframe.mass_methods.inertia_buildup import (
+    InertiaBuildupAnalysis,
+    format_mass_properties_toml,
+    format_parts_csv,
+    plot_breakdown,
+)
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import GmshMeshAnalysis
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
@@ -362,6 +369,14 @@ def _body_param(description: str) -> SolverParam:
         placeholder="only body",
         choices=body_choices,
         preselect=True,
+    )
+
+
+def _inertia_fill_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """How the body's mass is spread when its TOML has no inertia table."""
+    return (
+        Choice("solid", "solid of revolution"),
+        Choice("shell", "thin shell with a flat base"),
     )
 
 
@@ -2070,6 +2085,57 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="inertia_buildup",
+        name="Mass and Inertia Buildup",
+        discipline="AIRFRAME",
+        fidelity=InertiaBuildupAnalysis.fidelity,
+        solver_cls=InertiaBuildupAnalysis,
+        description=(
+            "Builds the mass, center of gravity and inertia tensor of the vehicle from its parts, "
+            "at launch and at burnout. A part's inertia comes from its TOML inertia table, or from "
+            "a simple shape: the body as a solid or a thin shell, motors as cylinders, fins and "
+            "wings as thin plates."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody), and parts with a mass. The total mass and "
+            "the CG come from mass_properties."
+        ),
+        headline_outputs=(
+            ("total_mass", "kg", "Launch Mass"),
+            ("cg_from_nose", "m", "Launch CG"),
+            ("ixx", "kg*m^2", "Roll Inertia"),
+            ("iyy", "kg*m^2", "Pitch Inertia"),
+            ("izz", "kg*m^2", "Yaw Inertia"),
+            ("burnout_total_mass", "kg", "Burnout Mass"),
+            ("burnout_cg_from_nose", "m", "Burnout CG"),
+            ("radius_of_gyration_pitch", "m", "Pitch Radius of Gyration"),
+        ),
+        parameters=(
+            SolverParam(
+                name="body_fill",
+                label="Body Fill",
+                symbol="fill",
+                unit="-",
+                param_type=str,
+                default=InertiaBuildupAnalysis.DEFAULT_BODY_FILL,
+                description="Body without an inertia table: solid of revolution, or a thin shell",
+                choices=_inertia_fill_choices,
+                preselect=True,
+            ),
+            SolverParam(
+                name="components",
+                label="Parts",
+                symbol="parts",
+                unit="-",
+                param_type=str,
+                default=None,
+                description="Parts to include, separated by commas. Blank takes every part that the outer shape places",
+                placeholder="all placed",
+            ),
+            _body_param("Body to use, if the vehicle has several"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="barrowman_stability",
         name="Barrowman Static Stability",
         discipline="STABILITY & CONTROL",
@@ -2735,6 +2801,19 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join(ready)})" if ready else "Ready"
         return True, f"{listed}; pick an airfoil for {', '.join(bare)}" if bare else listed
 
+    if descriptor.solver_id == "inertia_buildup":
+        bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
+        if not bodies:
+            return False, "Missing axisymmetric body (AxisymmetricBody)"
+        has_mass = vehicle.total_mass is not None or any(
+            getattr(component, "mass", None) is not None
+            for component in vehicle.all_components().values()
+        )
+        if not has_mass:
+            return False, "No part has a mass: set mass_properties or give the parts a mass"
+        body_name = next(iter(bodies))
+        return True, f"Ready ({body_name}, {len(vehicle.all_components())} components)"
+
     if descriptor.solver_id in (
         "barrowman_stability",
         "barrowman_extended",
@@ -2927,6 +3006,8 @@ def _save_run_artifacts(
         _save_datcom_artifacts(logger, results, run_sweep)
     elif isinstance(results, BarrowmanExtendedResults):
         _save_extended_artifacts(logger, results, run_sweep)
+    elif isinstance(results, InertiaBuildupResults):
+        _save_inertia_artifacts(logger, results)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
     elif isinstance(results, AvlResults):
@@ -2990,6 +3071,7 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
             GmshSliceResults,
             GmshMeshResults,
             OpenVSPExportResults,
+            InertiaBuildupResults,
         ),
     ):
         return results.assumptions
@@ -3104,6 +3186,13 @@ def _save_extended_artifacts(
         barrowman_extended.plot_span_sweep(points, results), "fin_span_sizing.png", show=False
     )
     logger.save_artifact("fin_span_sizing.csv", barrowman_extended.format_span_sweep_csv(points))
+
+
+def _save_inertia_artifacts(logger: FlightLogger, results: InertiaBuildupResults) -> None:
+    """Save the parts table, a ready mass_properties table and the mass breakdown figure."""
+    logger.save_artifact("parts.csv", format_parts_csv(results))
+    logger.save_artifact("mass_properties.toml", format_mass_properties_toml(results))
+    logger.save_figure(plot_breakdown(results), "mass_breakdown.png", show=False)
 
 
 def _save_datcom_artifacts(
