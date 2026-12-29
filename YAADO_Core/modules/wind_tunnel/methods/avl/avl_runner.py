@@ -309,6 +309,13 @@ def trim_angle(sweep: tuple[AvlSweepPoint, ...]) -> float | None:
     return None
 
 
+def span_efficiency(point: AvlSweepPoint, area: float, span: float) -> float | None:
+    """Span efficiency of the lift, or None if it has no induced drag to speak of."""
+    if point.cd_induced <= 1e-9:
+        return None
+    return point.cl**2 / (math.pi * span**2 / area * point.cd_induced)
+
+
 class AVLAnalysis(BaseAnalysis[AvlResults]):
     """AVL vortex-lattice aerodynamics of a vehicle's body and lifting surfaces.
 
@@ -343,6 +350,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         self._alphas: tuple[float, ...] = ()
         self._alpha_design = self.DEFAULT_ALPHA_DESIGN_DEG
         self._assumptions: tuple[str, ...] = ()
+        self._reference_wing: str | None = None
 
     def _setup(
         self,
@@ -357,6 +365,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         fin_roll_deg: float | None = None,
         ref_area: float | None = None,
         ref_length: float | None = None,
+        ref_span: float | None = None,
         cg_from_nose: float | None = None,
         chordwise_vortices: int = DEFAULT_CHORDWISE_VORTICES,
         spanwise_vortices: int = DEFAULT_SPANWISE_VORTICES,
@@ -375,8 +384,12 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             body_name: Main body, if several are at the origin.
             fin_roll_deg: Angle of the first fin of every set from up [deg]. Defaults to a
                 cross for an even set, as in the Gmsh mesher.
-            ref_area: Force reference area [m^2]. Defaults to the body's frontal area.
-            ref_length: Reference chord and span [m]. Defaults to the body diameter.
+            ref_area: Force reference area [m^2]. Defaults to the reference wing's area, or
+                the body's frontal area without one.
+            ref_length: Reference chord [m]. Defaults to the reference wing's mean chord, or
+                the body diameter.
+            ref_span: Reference span [m]. Defaults to the reference wing's span, or
+                ``ref_length``.
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
             chordwise_vortices: Chordwise vortices of every surface.
             spanwise_vortices: Spanwise vortices of the longest panel.
@@ -420,9 +433,11 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             vehicle,
             ref_area=ref_area,
             ref_length=ref_length,
+            ref_span=ref_span,
             cg_from_nose=cg_from_nose,
             body_name=shape.body.name,
         )
+        self._reference_wing = references.wing
         self._model = avl_model_from_shape(
             shape,
             vehicle,
@@ -510,7 +525,10 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             alpha_design=self._alpha_design,
             ref_area=model.ref_area,
             ref_length=model.ref_length,
+            ref_span=model.ref_span,
+            reference_wing=self._reference_wing,
             moment_origin_x=model.moment_origin_x,
+            moment_origin_z=model.moment_origin_z,
             cl_alpha=stability.cl_alpha,
             cm_alpha=stability.cm_alpha,
             neutral_point=stability.neutral_point,
@@ -524,6 +542,11 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             cl_design=solution.design.cl,
             cd_induced_design=solution.design.cd_induced,
             cm_design=solution.design.cm,
+            span_efficiency=(
+                span_efficiency(solution.design, model.ref_area, model.ref_span)
+                if self._reference_wing
+                else None
+            ),
             alpha_trim=trim_angle(solution.sweep),
             n_vortices=solution.n_vortices,
             n_surfaces=len(model.surface_names),
@@ -669,10 +692,11 @@ def plot_model(results: AvlResults) -> Figure:
                 )
         ax_3d.add_collection3d(Line3DCollection(_body_rings(body), colors=_BODY_COLOR, linewidths=0.6))
 
-    for ax, first, _second, title, xlabel, ylabel in views:
+    for ax, first, second, title, xlabel, ylabel in views:
         if first == 0:
-            ax.plot(results.moment_origin_x, 0.0, "o", mfc="white", mec="black", ms=8, zorder=5)
-            ax.plot(results.neutral_point, 0.0, "^", color="black", ms=8, zorder=5)
+            height = 0.0 if second == 1 else results.moment_origin_z
+            ax.plot(results.moment_origin_x, height, "o", mfc="white", mec="black", ms=8, zorder=5)
+            ax.plot(results.neutral_point, height, "^", color="black", ms=8, zorder=5)
         ax.set_title(title)
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel)
@@ -702,7 +726,7 @@ def plot_model(results: AvlResults) -> Figure:
     fig.legend(handles=handles, fontsize=8, loc="lower center", ncol=min(len(handles), 4))
     fig.suptitle(
         f"AVL model: {results.n_surfaces} surfaces, {results.n_vortices} vortices; "
-        f"Sref {results.ref_area:.4g} m², Cref = Bref {results.ref_length:.4g} m"
+        f"Sref {results.ref_area:.4g} m², Cref {results.ref_length:.4g} m, Bref {results.ref_span:.4g} m"
     )
     fig.tight_layout(rect=(0.0, 0.05, 1.0, 1.0))
     return fig
@@ -805,7 +829,12 @@ def plot_coefficients(results: AvlResults) -> Figure:
     ax_cm.axhline(0.0, color="black", lw=0.6)
     ax_cm.set_xlabel("Angle of attack [deg]")
     ax_cm.set_ylabel(f"Cm about x = {results.moment_origin_x:.3f} m [-]")
-    ax_cm.set_title(f"Pitching moment: static margin {results.static_margin:.2f} cal")
+    margin = (
+        f"{results.static_margin:.1%} of the mean chord"
+        if results.reference_wing
+        else f"{results.static_margin:.2f} Cref"
+    )
+    ax_cm.set_title(f"Pitching moment: static margin {margin}")
 
     ax_cd.plot(cdi, cl, ".-", color=COMPONENT_COLORS[0])
     ax_cd.plot(results.cd_induced_design, results.cl_design, **design, label="Design point")

@@ -74,4 +74,5 @@ __all__ = [
     "AnyRamjetComponent",
     "InletGeometry",
     "MassProperties",
+    "Wings",
 ]

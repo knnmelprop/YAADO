@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -253,6 +254,19 @@ class Wings(BaseModel):
         """Mean aerodynamic chord of the trapezoidal planform [m]."""
         taper = self.taper_ratio
         return 2.0 / 3.0 * self.chord_root * (1.0 + taper + taper**2) / (1.0 + taper)
+
+    @property
+    def tip_le_offset(self) -> float:
+        """Distance of the tip leading edge behind that of the root [m]."""
+        chord_tip = self.chord_root * self.taper_ratio
+        swept = self.panel_span * math.tan(math.radians(self.sweep))
+        return swept + 0.25 * (self.chord_root - chord_tip)
+
+    @property
+    def mean_chord_le_offset(self) -> float:
+        """Distance of the leading edge of the mean aerodynamic chord behind that of the root [m]."""
+        fraction = (1.0 + 2.0 * self.taper_ratio) / (3.0 * (1.0 + self.taper_ratio))
+        return fraction * self.tip_le_offset
 
     @property
     def section_airfoil(self) -> str:

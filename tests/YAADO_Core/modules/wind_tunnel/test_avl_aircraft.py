@@ -56,7 +56,7 @@ def test_a_vertical_fin_gives_yaw_stiffness_and_no_lift() -> None:
     alone = _solve("conventional", include_body=False, aero_surfaces=wing)
     finned = _solve("conventional", include_body=False, aero_surfaces={**wing, "fin": VERTICAL})
     assert finned.cl_alpha == pytest.approx(alone.cl_alpha, rel=0.02)
-    assert finned.yaw_beta > alone.yaw_beta + 0.1
+    assert finned.yaw_beta > alone.yaw_beta + 0.03
     assert finned.cy_beta < alone.cy_beta
 
 
@@ -82,3 +82,39 @@ def test_an_elevator_on_a_v_tail_pitches_and_does_not_yaw() -> None:
     (control,) = results.controls
     assert control.pitch_moment < 0.0 < control.lift
     assert control.yaw_moment == pytest.approx(0.0, abs=1e-3 * abs(control.pitch_moment))
+
+
+def test_the_references_come_from_the_reference_wing() -> None:
+    vehicle = aircraft("conventional")
+    results = _solve("conventional")
+    assert vehicle.reference_wing is not None
+    name, wing = vehicle.reference_wing
+    assert results.reference_wing == name == "wing"
+    assert (results.ref_area, results.ref_length, results.ref_span) == pytest.approx(
+        (wing.area, wing.mean_aerodynamic_chord, 2.4)
+    )
+    assert results.static_margin == pytest.approx(
+        (results.neutral_point - 0.55) / wing.mean_aerodynamic_chord
+    )
+    # A plausible lift coefficient at 4 deg, not one over a small frontal area.
+    assert 0.3 < results.cl_design < 1.0
+
+
+def test_only_the_scale_of_the_coefficients_depends_on_the_references() -> None:
+    marked = _solve("conventional")
+    plain = _solve("conventional", aero_surfaces={
+        **LAYOUTS["conventional"]["aero_surfaces"], "wing": {**WING, "is_reference": False},
+    })
+    assert plain.reference_wing is None and plain.span_efficiency is None
+    assert plain.ref_length == plain.ref_span == 0.2
+    assert plain.neutral_point == pytest.approx(marked.neutral_point, abs=1e-4)
+    assert plain.cl_design * plain.ref_area == pytest.approx(marked.cl_design * marked.ref_area)
+    assert plain.yaw_beta * plain.ref_area * 0.2 == pytest.approx(
+        marked.yaw_beta * marked.ref_area * 2.4, rel=1e-3
+    )
+
+
+def test_an_elliptic_like_wing_has_a_span_efficiency_near_one() -> None:
+    wing = {**FLAT, "taper_ratio": 0.45, "is_reference": True}
+    results = _solve("tailless", include_body=False, aero_surfaces={"wing": wing})
+    assert results.span_efficiency == pytest.approx(0.99, abs=0.02)

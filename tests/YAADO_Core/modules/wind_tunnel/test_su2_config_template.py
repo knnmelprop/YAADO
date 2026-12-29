@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from tests.YAADO_Core.modules.aircraft_layouts import aircraft
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.containers import SU2Case
@@ -21,6 +22,7 @@ from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     SU2ConfigGeneration,
     build_su2_config,
     resolve_flow_model,
+    resolve_references,
     su2_config_filename,
 )
 
@@ -316,3 +318,25 @@ def test_a_vehicle_with_two_bodies_needs_the_body_named() -> None:
     analysis = SU2ConfigGeneration()
     analysis.setup(twin, enable_logging=False, flow_model="euler", body_name="pod", mach_list=(2.0,))
     assert analysis.execute().ref_length == 0.2
+
+
+def test_a_reference_wing_replaces_the_body_in_the_references() -> None:
+    vehicle = aircraft("conventional")
+    references = resolve_references(vehicle)
+    assert vehicle.reference_wing is not None
+    _, wing = vehicle.reference_wing
+    assert (references.area, references.length, references.span) == pytest.approx(
+        (wing.area, wing.mean_aerodynamic_chord, wing.span)
+    )
+    assert references.flow_length == pytest.approx(1.6)
+    given = resolve_references(vehicle, ref_area=0.5, ref_length=0.3, ref_span=2.0)
+    assert (given.area, given.length, given.span) == (0.5, 0.3, 2.0)
+    with pytest.raises(ValueError, match="must be positive"):
+        resolve_references(vehicle, ref_span=0.0)
+
+
+def test_without_a_reference_wing_the_body_gives_the_references() -> None:
+    references = resolve_references(BaseVehicleConfig.from_toml(HARPOON_PATH))
+    assert references.wing is None
+    assert references.area == pytest.approx(math.pi * 0.343**2 / 4.0)
+    assert references.span == references.length == 0.343

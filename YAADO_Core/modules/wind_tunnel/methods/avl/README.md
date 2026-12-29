@@ -28,13 +28,15 @@ The model is built from the same outer shape as the [Gmsh mesher](../../../airfr
   * AVL matches control names of at most 15 characters, so longer names are shortened in the deck. The results use the TOML names.
 * **Vortices:** `chordwise_vortices` along every chord, cosine-spaced. `spanwise_vortices` along the longest fin or wing half; shorter ones get fewer, so the vortices are about the same width everywhere. They are shared out over the spans between sections and gather at the root, the tip and the control-surface edges.
 
-**References:** as for SU2 and Barrowman, the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$ as both reference chord and span, about the vehicle CG. The static margin is then in calibers:
+**References:** all moments are taken about the vehicle CG, `cg_from_nose` and `cg_z`.
+
+* **A wing with `is_reference = true`** gives its area, mean aerodynamic chord and span, as is usual for aircraft. The static margin is then a share of the mean chord, and the run also reports the span efficiency of the lift, from AVL's Trefftz-plane drag:
 
 ```math
-\mathrm{SM} = \frac{x_{np} - x_{ref}}{d}
+\mathrm{SM} = \frac{x_{np} - x_{ref}}{c_{ref}} \qquad e = \frac{C_L^2}{\pi \, (b_{ref}^2 / S_{ref}) \, C_{D,i}}
 ```
 
-For an aircraft, set `ref_area` and `ref_length` to the wing area and its mean chord; the static margin is then in mean chords.
+* **Without one**, as for SU2 and Barrowman, the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$ as both chord and span. The static margin is then in calibers.
 
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |
@@ -46,10 +48,11 @@ For an aircraft, set `ref_area` and `ref_length` to the wing area and its mean c
 | First fin from up [deg] | `fin_roll_deg` | - | A cross for an even set |
 | Chordwise vortices | `chordwise_vortices` | - | 8 |
 | Spanwise vortices of the longest panel | `spanwise_vortices` | - | 12 |
-| Force reference area [m²] | `ref_area` | Body `diameter` | Body frontal area |
-| Reference chord and span [m] | `ref_length` | Body `diameter` | Body diameter |
+| Force reference area [m²] | `ref_area` | Reference wing, or body `diameter` | Wing area, or body frontal area |
+| Reference chord [m] | `ref_length` | Reference wing, or body `diameter` | Mean aerodynamic chord, or body diameter |
+| Reference span [m] | `ref_span` | Reference wing | Wing span, or `ref_length` |
 | Moment reference point [m] | `cg_from_nose` | `mass_properties.cg_from_nose` | Nose tip |
-| Body, if the vehicle has several | `body_name` | - | First body |
+| Main body, if several are at the origin | `body_name` | - | First of them |
 
 ## Seeing the model
 

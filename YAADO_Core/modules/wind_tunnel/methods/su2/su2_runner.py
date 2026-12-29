@@ -395,8 +395,10 @@ class SU2Analysis(BaseAnalysis[SU2Results]):
             n_layers: Number of its boundary layers. Defaults to covering the boundary layer.
             iterations: Iteration limit of each case.
             threads: OpenMP threads of SU2_CFD. Defaults to half of the processors.
-            ref_area: Force reference area [m^2]. Defaults to the body frontal area.
-            ref_length: Moment reference length [m]. Defaults to the body diameter.
+            ref_area: Force reference area [m^2]. Defaults to the reference wing's area, or
+                the body's frontal area without one.
+            ref_length: Moment reference length [m]. Defaults to the reference wing's mean
+                chord, or the body diameter.
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
             body_name: Body to use if the vehicle has more than one.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.

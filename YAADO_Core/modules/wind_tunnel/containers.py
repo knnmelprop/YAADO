@@ -7,7 +7,6 @@ from typing import ClassVar
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
-    Calibers,
     Degrees,
     Dimensionless,
     Kelvin,
@@ -479,13 +478,17 @@ class AvlResults(BaseAnalysisResults):
         mach: Mach number of the Prandtl-Glauert correction.
         alpha_design: Angle of attack of the derivatives and the loading.
         ref_area: Force reference area.
-        ref_length: Reference chord and span of the moment coefficients.
+        ref_length: Reference chord of the pitching moment and of the static margin.
+        ref_span: Reference span of the rolling and yawing moments.
+        reference_wing: Wing that gives the references, or None for the body or the settings.
         moment_origin_x: Moment reference point from the nose tip.
+        moment_origin_z: Height of the moment reference point.
         cl_alpha: Lift slope.
         cm_alpha: Pitching moment slope.
         neutral_point: Neutral point from the nose tip.
         static_margin: Neutral point behind the moment reference point, over the
-            reference length: calibers with the body diameter as reference.
+            reference length: calibers with the body diameter, or a share of the mean chord
+            with a reference wing.
         cy_beta: Side force per sideslip.
         roll_beta: Rolling moment per sideslip.
         yaw_beta: Yawing moment per sideslip.
@@ -495,6 +498,8 @@ class AvlResults(BaseAnalysisResults):
         cl_design: Lift coefficient at the design angle.
         cd_induced_design: Induced drag coefficient at the design angle.
         cm_design: Pitching moment coefficient at the design angle.
+        span_efficiency: Lift coefficient squared over pi, the aspect ratio of the
+            references and the induced drag, or None without a reference wing.
         alpha_trim: Angle of attack where the pitching moment changes sign in the sweep,
             or None if it does not.
         n_vortices: Horseshoe vortices of the lattice.
@@ -513,11 +518,14 @@ class AvlResults(BaseAnalysisResults):
     alpha_design: Degrees
     ref_area: SquareMeters
     ref_length: Meters
+    ref_span: Meters
+    reference_wing: str | None
     moment_origin_x: Meters
+    moment_origin_z: Meters
     cl_alpha: PerRadian
     cm_alpha: PerRadian
     neutral_point: Meters
-    static_margin: Calibers
+    static_margin: Dimensionless
     cy_beta: PerRadian
     roll_beta: PerRadian
     yaw_beta: PerRadian
@@ -527,6 +535,7 @@ class AvlResults(BaseAnalysisResults):
     cl_design: Dimensionless
     cd_induced_design: Dimensionless
     cm_design: Dimensionless
+    span_efficiency: Dimensionless | None
     alpha_trim: Degrees | None
     n_vortices: int
     n_surfaces: int

@@ -1922,7 +1922,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "and chord_tip; wings need root_le_from_nose to be modeled."
         ),
         headline_outputs=(
-            ("static_margin", "cal", "Static Margin"),
+            ("static_margin", "-", "Static Margin over Reference Length"),
             ("neutral_point", "m", "Neutral Point from Nose"),
             ("moment_origin_x", "m", "Moment Reference from Nose"),
             ("cl_alpha", "1/rad", "Lift Slope CLα"),
@@ -1932,6 +1932,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("roll_damping", "1/rad", "Roll Damping Clp"),
             ("cl_design", "-", "CL at the Design Angle"),
             ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
+            ("span_efficiency", "-", "Span Efficiency at the Design Angle"),
             ("alpha_trim", "deg", "Trim Angle"),
             ("n_vortices", "-", "Vortices"),
         ),
@@ -2028,9 +2029,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m^2",
                 param_type=float,
                 default=None,
-                description="Blank uses the body's frontal area",
+                description="Blank uses the reference wing or the body's frontal area",
                 min_value=1e-9,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="ref_length",
@@ -2039,9 +2040,20 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m",
                 param_type=float,
                 default=None,
-                description="Chord and span of the moments; blank uses the body diameter (calibers)",
+                description="Chord of the pitching moment; blank uses the reference wing or the body diameter",
                 min_value=1e-9,
-                placeholder="body",
+                placeholder="vehicle",
+            ),
+            SolverParam(
+                name="ref_span",
+                label="Reference Span",
+                symbol="b_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Span of the roll and yaw moments; blank uses the reference wing or the reference length",
+                min_value=1e-9,
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="cg_from_nose",
@@ -2135,9 +2147,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m^2",
                 param_type=float,
                 default=None,
-                description="Force reference, e.g. a wing area. Blank uses the body frontal area",
+                description="Force reference. Blank uses the reference wing or the body frontal area",
                 min_value=0.0,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="ref_length",
@@ -2146,9 +2158,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m",
                 param_type=float,
                 default=None,
-                description="Moment reference, e.g. a mean chord. Blank uses the body diameter",
+                description="Moment reference. Blank uses the reference wing's mean chord or the body diameter",
                 min_value=0.0,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="cg_from_nose",
@@ -3268,12 +3280,14 @@ def check_solver_compatibility(
         return True, f"Ready ({ramjet_name}, {ramjet.spike_half_angle:g} deg spike)"
 
     if descriptor.solver_id == "su2_decks":
-        bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
-        if not bodies:
-            return True, "Ready; no body, so set the reference area and length"
+        if vehicle.reference_wing is not None:
+            wing_name, wing = vehicle.reference_wing
+            return True, f"Ready ({wing_name}, area {wing.area:.3g} m^2)"
         candidates = [choice.value for choice in body_choices(vehicle)]
-        if len(candidates) != 1:
-            return True, f"Ready; pick the body of the references among {', '.join(bodies)}"
+        if not candidates:
+            return True, "Ready; no main body, so set the reference area and length"
+        if len(candidates) > 1:
+            return True, f"Ready; pick the body of the references among {', '.join(candidates)}"
         body_name, body = vehicle.main_body()
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 

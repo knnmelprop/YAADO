@@ -85,7 +85,7 @@ The laminar friction agrees with the flat plate only on the cylinder. Its bounda
 
 This module writes one [SU2](https://su2code.github.io/) configuration deck per pair of Mach number and angle of attack: every Mach number gets every angle. The decks set up the chosen flow model (JST scheme) for the freestream of the ISA atmosphere at `altitude_m`. Use them to run SU2 on another computer, such as a cluster.
 
-* **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. For an aircraft, set `ref_area` and `ref_length` to the wing area and mean chord. Without a CG the moments are taken about the nose tip, and the run says so.
+* **References:** the force coefficients use the body's frontal area $`\pi d^2/4`$, and the moment coefficients the body diameter $`d`$, about the vehicle CG from `mass_properties`. A wing with `is_reference = true` replaces them with its area and mean aerodynamic chord. Without a CG the moments are taken about the nose tip, and the run says so.
 * **Mesh:** every deck reads `airframe.su2`, with the wall markers `airframe` and `base` and the far-field marker `farfield`, as the Gmsh mesher writes them. Viscous decks need a mesh made with `boundary_layers=true` for the same Mach number and altitude; the run says which values. For a half model the decks add the marker `symmetry` and halve `REF_AREA`, so that the coefficients stay those of the whole vehicle. `domain=auto` decides as the mesher does with its defaults: half if the vehicle is symmetric about $`y = 0`$. A half model has no meaningful side force, rolling or yawing moment.
 * **Option names** follow SU2 v8. A test has `SU2_CFD` read a deck of each kind in a dry run, because SU2_CFD stops on an unknown option. CI installs the v8.5.0 release, so this test, the cone check and a short RANS run happen on every pull request.
 
@@ -96,8 +96,8 @@ This module writes one [SU2](https://su2code.github.io/) configuration deck per 
 | Mach numbers | `mach_list` | - | 0.8, 1.5, 2.0, 2.5, 3.0 |
 | Angles of attack [deg] | `alpha_list_deg` | - | 0 |
 | Altitude [m] | `altitude_m` | - | 0 |
-| Force reference area [m²] | `ref_area` | Body `diameter` | Body frontal area |
-| Moment reference length [m] | `ref_length` | Body `diameter` | Body diameter |
+| Force reference area [m²] | `ref_area` | Reference wing, or body `diameter` | Wing area, or body frontal area |
+| Moment reference length [m] | `ref_length` | Reference wing, or body `diameter` | Mean aerodynamic chord, or body diameter |
 | Moment reference point [m] | `cg_from_nose` | `mass_properties.cg_from_nose` | Nose tip |
 | Half or full model mesh | `domain` (`auto`, `half`, `full`) | Fins and wings | `auto` |
 | Body, if the vehicle has several | `body_name` | - | First body |

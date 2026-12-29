@@ -151,8 +151,10 @@ class AvlModel:
         title: Vehicle name.
         mach: Mach number of the Prandtl-Glauert correction.
         ref_area: Force reference area.
-        ref_length: Reference chord and span of the moment coefficients.
+        ref_length: Reference chord of the pitching moment.
+        ref_span: Reference span of the rolling and yawing moments.
         moment_origin_x: Moment reference point from the nose tip.
+        moment_origin_z: Height of the moment reference point.
         surfaces: Lifting surfaces.
         bodies: Bodies, the main one first; empty to leave them out.
         airfoils: Coordinate files of the cambered sections.
@@ -164,7 +166,9 @@ class AvlModel:
     mach: Dimensionless
     ref_area: SquareMeters
     ref_length: Meters
+    ref_span: Meters
     moment_origin_x: Meters
+    moment_origin_z: Meters
     surfaces: tuple[AvlSurface, ...]
     bodies: tuple[AvlBody, ...]
     airfoils: tuple[AvlAirfoil, ...]
@@ -352,7 +356,7 @@ def avl_model_from_shape(
     Args:
         shape: Body and panels of the vehicle.
         vehicle: The vehicle, for the control surfaces of its components.
-        references: Reference area, length and moment point.
+        references: Reference area, chord, span and moment point.
         mach: Mach number of the Prandtl-Glauert correction.
         include_body: Whether AVL models the bodies.
         carry_through: Whether fins continue inside the body to the axis, so that the
@@ -463,7 +467,9 @@ def avl_model_from_shape(
         mach=mach,
         ref_area=references.area,
         ref_length=references.length,
+        ref_span=references.span or references.length,
         moment_origin_x=references.moment_origin_x,
+        moment_origin_z=references.moment_origin_z,
         surfaces=tuple(surfaces),
         bodies=bodies,
         airfoils=tuple(AvlAirfoil(file, section) for file, section in airfoils.items()),
@@ -490,9 +496,9 @@ def format_avl_deck(model: AvlModel) -> str:
         "#IYsym IZsym Zsym",
         "0 0 0.0",
         "#Sref Cref Bref",
-        f"{model.ref_area:.6g} {model.ref_length:.6g} {model.ref_length:.6g}",
+        f"{model.ref_area:.6g} {model.ref_length:.6g} {model.ref_span:.6g}",
         "#Xref Yref Zref",
-        f"{model.moment_origin_x:.6g} 0.0 0.0",
+        f"{model.moment_origin_x:.6g} 0.0 {model.moment_origin_z:g}",
     ]
     # Every surface keeps its own COMPONENT index, so AVL gives the vortices of one fin a
     # finite core at another: carried-through fins meet on the axis.

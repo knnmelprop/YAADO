@@ -189,6 +189,9 @@ class References:
         length: Moment reference length [m].
         moment_origin_x: Moment reference point from the nose tip [m].
         flow_length: Length of the Reynolds number [m]: the body, or ``length`` without one.
+        span: Reference length of the rolling and yawing moments [m]; 0 takes ``length``.
+        moment_origin_z: Height of the moment reference point [m].
+        wing: Reference wing, or None if the body or the settings give the references.
         notes: Lines describing the vehicle.
         assumptions: Choices made where the vehicle gives no value.
     """
@@ -197,6 +200,9 @@ class References:
     length: float
     moment_origin_x: float
     flow_length: float
+    span: float = 0.0
+    moment_origin_z: float = 0.0
+    wing: str | None = None
     notes: tuple[str, ...] = ()
     assumptions: tuple[str, ...] = ()
 
@@ -267,7 +273,7 @@ def build_su2_config(
         "%",
         f"REF_ORIGIN_MOMENT_X= {references.moment_origin_x:.4f}",
         "REF_ORIGIN_MOMENT_Y= 0.0",
-        "REF_ORIGIN_MOMENT_Z= 0.0",
+        f"REF_ORIGIN_MOMENT_Z= {references.moment_origin_z:g}",
         f"REF_AREA= {references.area / 2.0 if half_model else references.area:.6g}",
         f"REF_LENGTH= {references.length:.6g}",
         "%",
@@ -292,18 +298,23 @@ def resolve_references(
     *,
     ref_area: float | None = None,
     ref_length: float | None = None,
+    ref_span: float | None = None,
     cg_from_nose: float | None = None,
     body_name: str | None = None,
 ) -> References:
-    """Reference area, length and moment point: the body's frontal area and diameter about
-    the vehicle CG, unless set.
+    """Reference area, lengths and moment point about the vehicle CG, unless set.
+
+    A wing with ``is_reference`` gives its area, mean aerodynamic chord and span. Without
+    one they are the body's frontal area and, twice, its diameter.
 
     Args:
-        vehicle: Vehicle with one axisymmetric body, unless both references are set.
+        vehicle: Vehicle with a reference wing or an axisymmetric body, unless the area and
+            the length are set.
         ref_area: Force reference area [m^2].
         ref_length: Moment reference length [m].
+        ref_span: Reference length of the rolling and yawing moments [m].
         cg_from_nose: Moment reference point [m].
-        body_name: Body to use if the vehicle has more than one.
+        body_name: Main body, if several are at the origin.
 
     Returns:
         The references.
@@ -315,14 +326,22 @@ def resolve_references(
     assumptions: list[str] = []
     bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
     flow_length = max((body.length for body in bodies.values()), default=None)
-    if ref_area is None or ref_length is None:
+    reference = vehicle.reference_wing
+    if reference is not None:
+        name, wing = reference
+        ref_area = wing.area if ref_area is None else ref_area
+        ref_length = wing.mean_aerodynamic_chord if ref_length is None else ref_length
+        ref_span = wing.span if ref_span is None else ref_span
+        notes.append(f"reference wing {name}: area {wing.area:g} m^2, span {wing.span:g} m")
+    elif ref_area is None or ref_length is None:
         _, body = vehicle.main_body(body_name)
         flow_length = body.length
         ref_area = math.pi / 4.0 * body.diameter**2 if ref_area is None else ref_area
         ref_length = body.diameter if ref_length is None else ref_length
         notes.append(f"body: length {body.length:g} m, diameter {body.diameter:g} m")
-    if ref_area <= 0.0 or ref_length <= 0.0:
-        raise ValueError("ref_area and ref_length must be positive")
+    ref_span = ref_length if ref_span is None else ref_span
+    if min(ref_area, ref_length, ref_span) <= 0.0:
+        raise ValueError("ref_area, ref_length and ref_span must be positive")
     for surface_name, surface in vehicle.get_components_by_type(AERO_COMPONENTS).items():
         notes.append(f"surface {surface_name}: span {surface.span:g} m")
     if cg_from_nose is None:
@@ -331,11 +350,15 @@ def resolve_references(
         else:
             cg_from_nose = 0.0
             assumptions.append("No vehicle CG: moments are taken about the nose tip.")
+    mass = vehicle.mass_properties
     return References(
         area=ref_area,
         length=ref_length,
         moment_origin_x=cg_from_nose,
         flow_length=flow_length or ref_length,
+        span=ref_span,
+        moment_origin_z=0.0 if mass is None or mass.cg_z is None else mass.cg_z,
+        wing=None if reference is None else reference[0],
         notes=tuple(notes),
         assumptions=tuple(assumptions),
     )
@@ -406,18 +429,21 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         """Resolve the flow model, the reference quantities and the case grid.
 
         Args:
-            vehicle: Vehicle with one axisymmetric body, unless both references are set.
+            vehicle: Vehicle with a reference wing or an axisymmetric body, unless both
+                references are set.
             flow_model: ``euler``, ``navier_stokes`` (laminar) or ``rans``. Has no default.
             turbulence_model: ``sa`` or ``sst``, for ``rans`` only.
             mach_list: Freestream Mach numbers.
             alpha_list_deg: Angles of attack [deg].
             altitude_m: ISA altitude of the freestream [m].
-            ref_area: Force reference area [m^2]. Defaults to the body's frontal area.
-            ref_length: Moment reference length [m]. Defaults to the body diameter.
+            ref_area: Force reference area [m^2]. Defaults to the reference wing's area, or
+                the body's frontal area without one.
+            ref_length: Moment reference length [m]. Defaults to the reference wing's mean
+                chord, or the body diameter.
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
             domain: ``half`` or ``full`` model mesh. ``auto`` takes half if the vehicle is
                 symmetric about y = 0, as the Gmsh mesher decides with its defaults.
-            body_name: Body to use if the vehicle has more than one.
+            body_name: Main body, if several are at the origin.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:

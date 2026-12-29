@@ -23,6 +23,7 @@ from YAADO_Core.ComponentStore import (
     AnyEquipmentComponent,
     AnyPropulsionComponent,
     MassProperties,
+    Wings,
 )
 
 T = TypeVar("T")
@@ -71,14 +72,20 @@ class BaseVehicleConfig(BaseModel):
     @model_validator(mode="after")
     def _validate_one_reference_wing(self) -> BaseVehicleConfig:
         """Allow at most one wing to be the reference of the coefficients."""
-        names = [
-            name
-            for name, wing in self.get_components_by_type(WING_COMPONENTS).items()
-            if wing.is_reference
-        ]
+        names = [name for name, _ in self._reference_wings()]
         if len(names) > 1:
             raise ValueError(f"Only one wing can have is_reference = true, not {', '.join(names)}.")
         return self
+
+    def _reference_wings(self) -> list[tuple[str, Wings]]:
+        """Wings marked as the reference; a valid vehicle has at most one."""
+        wings = self.get_components_by_type(WING_COMPONENTS)
+        return [(name, wing) for name, wing in wings.items() if wing.is_reference]
+
+    @property
+    def reference_wing(self) -> tuple[str, Wings] | None:
+        """Name and wing whose area, chord and span are the reference, or None without one."""
+        return next(iter(self._reference_wings()), None)
 
     @property
     def total_mass(self) -> float | None:

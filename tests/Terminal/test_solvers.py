@@ -1102,7 +1102,8 @@ def test_execute_avl_saves_the_model_pictures_and_deck(
     assert (run_dir / "results.json").is_file()
     assert any("slender-body source line" in w for w in run.warnings)
     headline = {name for name, _, _ in _avl_descriptor().headline_outputs}
-    assert headline <= set(run.results.scalars()) | {"alpha_trim"}
+    # The Harpoon has no reference wing and no trimmed angle.
+    assert headline <= set(run.results.scalars()) | {"alpha_trim", "span_efficiency"}
 
 
 def _openvsp_descriptor() -> SolverDescriptor:

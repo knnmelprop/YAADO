@@ -499,12 +499,9 @@ def _wing_panels(
     assert wing.root_le_from_nose is not None
     root_chord = wing.chord_root
     tip_chord = _tip_chord(name, root_chord, root_chord * wing.taper_ratio, assumptions)
-    # Sweep is given at the quarter chord
-    tip_le = (
-        wing.root_le_from_nose
-        + wing.panel_span * math.tan(math.radians(wing.sweep))
-        + 0.25 * (root_chord - tip_chord)
-    )
+    # A cut-off tip keeps the quarter-chord line.
+    tip_le = wing.root_le_from_nose + wing.tip_le_offset
+    tip_le -= 0.25 * (tip_chord - root_chord * wing.taper_ratio)
     if wing.mirrored and wing.root_z == wing.incidence == wing.twist == 0.0:
         assumptions.append(f"Wing '{name}' is mounted at mid-height without twist or incidence.")
     root_section = section_from_airfoil(wing.airfoil_root)
