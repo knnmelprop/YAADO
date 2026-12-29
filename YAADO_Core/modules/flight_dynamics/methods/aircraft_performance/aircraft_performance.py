@@ -407,9 +407,11 @@ class AircraftPerformanceAnalysis(BaseAnalysis[AircraftPerformanceResults]):
         sweep = aircraft.fine_sweep(mass, air, _SPEEDS)
         limits = sweep.speed_limits
         if limits is None:
+            closest = int(np.argmax(sweep.max_thrust - sweep.drag))
             raise ValueError(
-                f"The engines cannot hold level flight at {altitude:g} m: at most "
-                f"{sweep.max_thrust.max():.3g} N of thrust, at least {sweep.drag.min():.3g} N of drag."
+                f"The engines cannot hold level flight at {altitude:g} m. They come closest at "
+                f"{sweep.velocity[closest]:.3g} m/s, with {sweep.max_thrust[closest]:.3g} N of thrust "
+                f"against {sweep.drag[closest]:.3g} N of drag."
             )
         slowest, fastest = limits
         if fastest >= 0.999 * MAX_MACH * air.speed_of_sound:
