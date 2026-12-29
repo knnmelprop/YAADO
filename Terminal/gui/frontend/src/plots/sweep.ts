@@ -9,6 +9,8 @@ export function sweptValues(series: Series): number[] {
 /** Quantities that depend on the swept variable. A column that never changes says nothing. */
 export function dependentColumns(series: Series): SeriesColumn[] {
   const others = series.columns.filter((column) => column.name !== series.x);
+  // Of a flight, the altitude and the speeds matter most.
+  if (series.flight) others.sort((a, b) => Number(a.name === "x_m") - Number(b.name === "x_m"));
   const varying = others.filter((column) => new Set(column.values).size > 1);
   return varying.length > 0 ? varying : others;
 }
@@ -35,13 +37,13 @@ export function interpolate(xs: number[], ys: (number | null)[], x: number): num
   return a + ((b - a) * (x - xs[low]!)) / (xs[high]! - xs[low]!);
 }
 
-/** Where the slider starts: the condition of the run itself, a named event, or the middle. */
+/** Where the slider starts: the condition of the run itself, the last event on the way, or the middle. */
 export function startPosition(series: Series, metrics: Metric[]): number {
   const xs = sweptValues(series);
   const [first, last] = [xs[0] ?? 0, xs.at(-1) ?? 0];
   const own = metrics.find((metric) => metric.name === series.x || `${metric.name}_deg` === series.x)?.value;
   if (own !== null && own !== undefined && own >= first && own <= last) return own;
-  const events = series.markers ?? [];
+  const events = (series.markers ?? []).filter((event) => event.x > first && event.x < last);
   return events.at(-1)?.x ?? (first + last) / 2;
 }
 

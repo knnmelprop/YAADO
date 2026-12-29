@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -38,18 +39,42 @@ def test_trajectory_is_swept_over_time_with_events(workspace: Path) -> None:
     assert units["h_m"] == "m"
     assert units["q_pa"] == "Pa"
     events = {m.label: m.x for m in samples.markers}
-    assert list(events) == ["Burnout", "Max q", "Apogee"]
+    assert list(events) == ["Ignition", "Burnout", "Max q", "Apogee", "Landing"]
     metrics = {m.name: m for m in detail.metrics}
-    assert events["Apogee"] == pytest.approx(metrics["apogee_time"].value, abs=0.1)
     assert metrics["burnout_mach"].headline
-    assert _series(detail, "launch_angle_sweep").x == "launch_angle_deg"
+    sweep = _series(detail, "launch_angle_sweep")
+    assert sweep.x == "launch_angle_deg"
+    assert samples.flight and not sweep.flight
+
+
+def test_events_of_a_flight_are_within_one_sample_of_the_results(workspace: Path) -> None:
+    _, detail = _run(workspace, "point_mass_3dof_boost", stop_at_burnout=False)
+    samples = _series(detail, "samples")
+    columns = {c.name: [v for v in c.values if v is not None] for c in samples.columns}
+    times, pressure = columns["t_s"], columns["q_pa"]
+    step = max(b - a for a, b in pairwise(times))
+    assert {len(values) for values in columns.values()} == {len(times)}
+    events = {m.label: m.x for m in samples.markers}
+    results = {m.name: m.value for m in detail.metrics}
+    assert events["Ignition"] == 0.0
+    assert events["Burnout"] == results["burnout_time"]
+    assert events["Apogee"] == pytest.approx(results["apogee_time"], abs=step)
+    assert events["Landing"] == pytest.approx(results["flight_time"], abs=1e-9)
+    assert pressure[times.index(events["Max q"])] == max(pressure)
+
+
+def test_a_flight_that_ends_at_burnout_has_no_apogee_or_landing(workspace: Path) -> None:
+    _, detail = _run(workspace, "point_mass_3dof_boost", stop_at_burnout=True)
+    assert [m.label for m in _series(detail, "samples").markers] == ["Ignition", "Burnout", "Max q"]
 
 
 def test_descent_is_swept_over_time(workspace: Path) -> None:
     _, detail = _run(workspace, "parachute_descent")
     samples = _series(detail, "samples")
     assert samples.x == "t_s"
-    assert [m.label for m in samples.markers] == ["Main parachute"]
+    assert samples.flight
+    assert [m.label for m in samples.markers] == ["Apogee", "Drogue parachute", "Main parachute", "Landing"]
+    assert samples.markers[0].x > 0.0
 
 
 def test_two_tables_in_one_csv_are_two_plots(workspace: Path) -> None:

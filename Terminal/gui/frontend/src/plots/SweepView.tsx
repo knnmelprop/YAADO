@@ -1,6 +1,8 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import type { Metric, Series } from "../api/client";
-import { midSentence, readoutDigits, scaleFor } from "../format";
+import { midSentence, readout, readoutDigits, scaleFor } from "../format";
+import { EventLog, Transport } from "./ReplayControls";
+import { useReplay } from "./replay";
 import { countsWholeNumbers, dependentColumns, interpolate, largest, startPosition, sweptValues } from "./sweep";
 
 const Plot = lazy(() => import("./Plot"));
@@ -9,17 +11,17 @@ const SMALL = 176;
 const LARGE = 380;
 const READOUTS = 5;
 
-/** A sweep: readouts at the slider's position above one plot per quantity. */
+/** A sweep: readouts at the slider's position above one plot per quantity. A flight can also be played. */
 export default function SweepView({ series, metrics }: { series: Series; metrics: Metric[] }) {
   const xs = useMemo(() => sweptValues(series), [series]);
   const [enlarged, setEnlarged] = useState<string | null>(null);
 
   const swept = series.columns.find((column) => column.name === series.x)!;
   const whole = countsWholeNumbers(swept);
-  const [at, setAt] = useState(() => {
-    const start = startPosition(series, metrics);
-    return whole ? Math.round(start) : start;
-  });
+  const [first, last] = [xs[0]!, xs.at(-1)!];
+  const start = useMemo(() => startPosition(series, metrics), [series, metrics]);
+  const { clock, playing, speed, setSpeed, seek, toggle, hold } = useReplay(first, last, whole ? Math.round(start) : start);
+  const at = Math.max(first, clock);
   const xScale = scaleFor(swept.unit, largest(swept.values));
   const scaledXs = useMemo(() => xs.map((x) => x / xScale.scale), [xs, xScale.scale]);
   const columns = useMemo(
@@ -37,28 +39,29 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
     [series],
   );
 
-  const [first, last] = [xs[0]!, xs.at(-1)!];
   const within = (x: number) => Math.max(first, Math.min(last, whole ? Math.round(x) : x));
   const values = columns.map((column) => interpolate(xs, column.scaled, at));
   const share = (at - first) / (last - first);
   const xDigits = whole ? 0 : readoutDigits(largest(swept.values) / xScale.scale);
-  const readX = (x: number) => (x / xScale.scale).toFixed(xDigits);
+  const readX = (x: number) => readout(x / xScale.scale, xDigits);
 
   return (
     <div className="sweep">
+      {series.flight && <Transport {...{ clock, playing, speed }} onToggle={toggle} onSpeed={setSpeed} />}
       <div className="readouts" aria-live="off">
-        <Readout label={swept.label} value={readX(at)} unit={xScale.unit} />
+        {!series.flight && <Readout label={swept.label} value={readX(at)} unit={xScale.unit} />}
         {columns.slice(0, READOUTS).map((column, index) => (
           <Readout
             key={column.name}
             label={column.label}
-            value={values[index]?.toFixed(column.digits) ?? "n/a"}
+            value={readout(values[index], column.digits)}
             unit={column.unit}
           />
         ))}
       </div>
+      {series.flight && <EventLog events={series.markers ?? []} clock={clock} pick={seek} />}
       <div className="scrub-box" style={{ "--share": share } as React.CSSProperties}>
-        <Events series={series} first={first} last={last} read={(x) => `${readX(x)} ${xScale.unit}`} pick={setAt} />
+        {!series.flight && <Events series={series} first={first} last={last} read={(x) => `${readX(x)} ${xScale.unit}`} pick={seek} />}
         <input
           className="scrub"
           type="range"
@@ -68,7 +71,10 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
           value={at}
           aria-label={swept.label}
           aria-valuetext={`${readX(at)} ${xScale.unit}`}
-          onChange={(event) => setAt(Number(event.target.value))}
+          onChange={(event) => seek(Number(event.target.value))}
+          onPointerDown={() => hold(true)}
+          onPointerUp={() => hold(false)}
+          onPointerCancel={() => hold(false)}
         />
       </div>
       <div className="plots">
@@ -84,7 +90,7 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
                 {column.label}
                 {column.unit && <span>, {column.unit}</span>}
               </button>
-              <span className="mono">{values[index]?.toFixed(column.digits) ?? "n/a"}</span>
+              <span className="mono">{readout(values[index], column.digits)}</span>
             </h4>
             <Suspense fallback={<div style={{ height: SMALL }} />}>
               <Plot
@@ -96,7 +102,9 @@ export default function SweepView({ series, metrics }: { series: Series; metrics
                 atText={`${readX(at)} ${xScale.unit}`.trim()}
                 value={values[index]}
                 height={enlarged === column.name ? LARGE : SMALL}
-                onPick={(x) => setAt(within(x * xScale.scale))}
+                drawing={playing}
+                onPick={(x) => seek(within(x * xScale.scale))}
+                onHold={hold}
               />
             </Suspense>
           </section>

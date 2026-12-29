@@ -1131,10 +1131,16 @@ export interface components {
          *
          *     ``x`` names the column that was swept (time, Mach number, angle of attack). It is
          *     null for an outline such as an airfoil section, where no column only increases.
+         *     ``flight`` tells that ``x`` is the mission time of a flight, which can be replayed.
          */
         Series: {
             /** Columns */
             columns: components["schemas"]["SeriesColumn"][];
+            /**
+             * Flight
+             * @default false
+             */
+            flight: boolean;
             /** Label */
             label: string;
             /** Markers */

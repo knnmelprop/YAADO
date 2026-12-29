@@ -47,6 +47,13 @@ export function readoutDigits(largest: number): number {
   return size >= 200 ? 0 : size >= 50 ? 1 : size >= 1 ? 2 : 4;
 }
 
+/** A live readout with a fixed count of digits. Rounding must not leave a "-0". */
+export function readout(value: number | null | undefined, digits: number): string {
+  if (value === null || value === undefined) return "n/a";
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? text.replace("-", "") : text;
+}
+
 /** A label inside a sentence: `Dynamic pressure` becomes `dynamic pressure`, Mach stays. */
 export function midSentence(label: string): string {
   return /^(Mach|Reynolds|[A-Z]{2})/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);

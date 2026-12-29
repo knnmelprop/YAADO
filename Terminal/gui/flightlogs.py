@@ -52,6 +52,8 @@ _INDEX_MARKERS = {
     "main_open_idx": "Main parachute",
 }
 _TIME_MARKERS = {"burn_time_s": "Burnout"}
+#: Samples this close to the ground have landed [m].
+_LANDED = 0.01
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class _Block:
     source: str
     columns: dict[str, list[float | None]]
     markers: tuple[tuple[str, float], ...] = ()
+    flight: bool = False
 
 
 class FlightLogLibrary:
@@ -268,7 +271,9 @@ def _sampled_blocks(details: Mapping[str, Any]) -> Iterator[_Block]:
                 yield _Block(key, "results.json", sweep)
         for columns in by_length.values():
             if len(columns) > 1:
-                yield _Block(name or "results", "results.json", columns, _markers(node, columns))
+                yield _Block(
+                    name or "results", "results.json", columns, _markers(node, columns), _is_flight(columns)
+                )
 
 
 def _record_sweep(rows: Any) -> dict[str, list[float | None]] | None:
@@ -285,6 +290,11 @@ def _record_sweep(rows: Any) -> dict[str, list[float | None]] | None:
     return columns if len(columns) > 1 and _swept_column(columns) is not None else None
 
 
+def _is_flight(columns: Mapping[str, list[float | None]]) -> bool:
+    """Whether the samples follow the altitude over mission time."""
+    return "h_m" in columns and _swept_column(columns) == "t_s"
+
+
 def _markers(
     node: Mapping[str, Any], columns: Mapping[str, list[float | None]]
 ) -> tuple[tuple[str, float], ...]:
@@ -294,15 +304,34 @@ def _markers(
         return ()
     values = columns[x]
     found: list[tuple[str, float]] = []
+    if _is_flight(columns):
+        found += [(label, at) for label, row in _flight_ends(node, columns["h_m"]) if (at := values[row]) is not None]
     for key, label in _TIME_MARKERS.items():
         if _is_number(node.get(key)):
             found.append((label, node[key]))
     for key, label in _INDEX_MARKERS.items():
         index = node.get(key)
-        if isinstance(index, int) and 0 <= index < len(values) and (at := values[index]) is not None:
+        if not isinstance(index, int) or not 0 <= index < len(values):
+            continue
+        if key == "apogee_idx" and index == len(values) - 1:
+            continue  # The samples end while the vehicle still climbs.
+        if (at := values[index]) is not None:
             found.append((label, at))
     last = values[-1] or 0.0
     return tuple(sorted((item for item in found if item[1] <= last), key=lambda item: item[1]))
+
+
+def _flight_ends(node: Mapping[str, Any], altitude: Sequence[float | None]) -> Iterator[tuple[str, int]]:
+    """Events at the first and the last row of a flight, which its results do not mark."""
+    descent = "main_open_idx" in node
+    if descent:
+        yield from (("Apogee", 0), ("Drogue parachute", 0))
+    elif "burn_time_s" in node:
+        yield "Ignition", 0
+    ground, last = _finite(node.get("ground_altitude_m")), altitude[-1]
+    # A descent is always followed to the ground, so it records no altitude for it.
+    if descent or (ground is not None and last is not None and abs(last - ground) < _LANDED):
+        yield "Landing", -1
 
 
 def _record_tables(details: Mapping[str, Any], units: Mapping[str, str]) -> Iterator[RecordTable]:
@@ -400,6 +429,7 @@ def _series(block: _Block, units: Mapping[str, str]) -> Series:
         x=swept,
         columns=columns,
         markers=[SeriesMarker(label=label, x=at) for label, at in block.markers],
+        flight=block.flight,
     )
 
 

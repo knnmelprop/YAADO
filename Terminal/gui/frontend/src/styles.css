@@ -310,6 +310,20 @@ pre { max-height: 220px; margin: 12px 0 0; padding: 12px 14px; overflow: auto; b
 .scrub::-webkit-slider-thumb { appearance: none; width: 22px; height: 32px; border: 0; border-radius: 0; background: var(--accent); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
 .scrub::-moz-range-thumb { width: 22px; height: 32px; border: 0; border-radius: 0; background: var(--accent); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
 
+/* The clock, controls and events of a flight that is replayed. */
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 10px; }
+.transport > button { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 104px; }
+.transport svg { width: 12px; height: 12px; fill: currentColor; }
+.transport .choices { padding: 0; }
+.transport .readout-value { margin: 0 0 0 auto; }
+.log { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px 4px; margin-top: 18px; }
+.log button { width: 100%; min-height: 0; padding: 6px 8px; border: 0; border-top: 2px solid var(--track); font-size: 14px; font-weight: 400; line-height: 1.35; text-align: left; color: var(--muted); }
+.log button:hover:not(:disabled) { background: var(--stage); color: var(--text); }
+.log button.lit { border-color: var(--accent); color: var(--text); }
+.log button[aria-current], .log button[aria-current]:hover:not(:disabled) { background: var(--accent); color: #000; }
+.log .mono { display: block; }
+.log + .scrub-box { margin-top: 6px; }
+
 .events { position: relative; height: 26px; }
 .events button {
   position: absolute;

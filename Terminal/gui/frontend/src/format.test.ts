@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatDuration, formatNumber, formatRunTime, midSentence, prettyUnit, scaleFor } from "./format";
+import { formatDuration, formatNumber, formatRunTime, midSentence, prettyUnit, readout, scaleFor } from "./format";
 
 it("picks units that keep numbers short", () => {
   expect(scaleFor("m", 18_400)).toEqual({ scale: 1000, unit: "km" });
@@ -27,4 +27,11 @@ it("writes units, times and labels", () => {
   expect(formatDuration(125)).toBe("2 min 5 s");
   expect(midSentence("Dynamic pressure")).toBe("dynamic pressure");
   expect(midSentence("Mach")).toBe("Mach");
+});
+
+it("rounds a live readout without a negative zero", () => {
+  expect(readout(-7.8e-13, 0)).toBe("0");
+  expect(readout(-0.04, 1)).toBe("0.0");
+  expect(readout(-25, 1)).toBe("-25.0");
+  expect(readout(null, 2)).toBe("n/a");
 });

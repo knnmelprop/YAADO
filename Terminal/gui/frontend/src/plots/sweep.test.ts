@@ -10,6 +10,7 @@ function series(columns: Record<string, (number | null)[]>, markers: Series["mar
     x: "t_s",
     columns: Object.entries(columns).map(([name, values]) => ({ name, label: name, unit: "", values })),
     markers,
+    flight: false,
   };
 }
 
@@ -34,10 +35,16 @@ it("leaves out columns that never change", () => {
   expect(dependentColumns(data).map((column) => column.name)).toEqual(["h_m"]);
 });
 
-it("starts at the run's own condition, then at the last event, then in the middle", () => {
+it("shows the distance of a flight last", () => {
+  const data = { ...series({ t_s: [0, 1], x_m: [0, 5], h_m: [0, 5], mach: [0, 1] }), flight: true };
+  expect(dependentColumns(data).map((column) => column.name)).toEqual(["h_m", "mach", "x_m"]);
+});
+
+it("starts at the run's own condition, then at the last event on the way, then in the middle", () => {
   const plain = series({ t_s: [0, 10], h_m: [0, 5] });
   expect(startPosition(plain, [])).toBe(5);
-  expect(startPosition({ ...plain, markers: [{ label: "Burnout", x: 2 }] }, [])).toBe(2);
+  const events = [{ label: "Burnout", x: 2 }, { label: "Landing", x: 10 }];
+  expect(startPosition({ ...plain, markers: events }, [])).toBe(2);
   const own = { name: "t_s", label: "Time", unit: "s", value: 7, headline: false };
   expect(startPosition(plain, [own])).toBe(7);
 });
