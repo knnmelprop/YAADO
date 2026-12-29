@@ -15,6 +15,7 @@ from Terminal.gui.quantities import describe
         ("ackeret_static_margin", "Ackeret static margin", "cal"),
         ("static_margin_cal", "Static margin", "cal"),
         ("root_chord", "Root chord", "m"),
+        ("cg_x", "CG x", "m"),
     ],
 )
 def test_names_become_labels_with_units(name: str, label: str, unit: str) -> None:

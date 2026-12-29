@@ -99,25 +99,22 @@ export function checkForm(fields: FormField[], values: FormValues): FormErrors {
       });
       continue;
     }
-    if (blankGroup(field, fields, values)) continue;
+    if (blankGroup(field, fields, values) !== null) continue;
     const message = checkField(field, value);
     if (message) errors[field.name] = message;
   }
   return errors;
 }
 
-/** Whether a nested model, such as a component's mass, was left empty as a whole. */
-function blankGroup(field: FormField, fields: FormField[], values: FormValues): boolean {
-  const prefix = groupOf(field.name);
-  if (prefix === null) return false;
-  return fields
-    .filter((other) => groupOf(other.name) === prefix && other.kind !== "text")
-    .every((other) => values[other.name] === "" || values[other.name] === undefined);
-}
-
-function groupOf(name: string): string | null {
-  const dot = name.lastIndexOf(".");
-  return dot < 0 ? null : name.slice(0, dot);
+/** Outermost nested model around a field that was left empty as a whole: `mass` or `mass.inertia`. */
+function blankGroup(field: FormField, fields: FormField[], values: FormValues): string | null {
+  const parents = field.name.split(".").slice(0, -1);
+  const groups = parents.map((_, index) => parents.slice(0, index + 1).join("."));
+  const isBlank = (group: string) =>
+    fields
+      .filter((other) => other.name.startsWith(`${group}.`) && other.kind !== "text")
+      .every((other) => values[other.name] === "" || values[other.name] === undefined);
+  return groups.find(isBlank) ?? null;
 }
 
 /** Contents of a component's form. */
@@ -138,19 +135,18 @@ export function componentToForm(fields: FormField[], component: Json): FormValue
 export function formToComponent(fields: FormField[], values: FormValues, original: Json): Json {
   const component: Json = structuredClone(original);
   for (const field of fields) {
-    const path = field.name.split(".");
+    const blank = blankGroup(field, fields, values);
+    const path = (blank ?? field.name).split(".");
     const last = path.pop()!;
-    if (path.length > 0 && blankGroup(field, fields, values)) {
-      component[path[0]!] = null;
+    const parent = path.reduce<Json>((node, key) => (node[key] ??= {}) as Json, component);
+    if (blank !== null) {
+      parent[last] = null;
       continue;
     }
-    const parent = path.reduce<Json>((node, key) => (node[key] ??= {}) as Json, component);
     const value = values[field.name] ?? "";
     if (typeof value !== "string") {
       parent[last] = value.map((record) => formToComponent(field.items ?? [], record, {}));
-    } else if (value.trim() === "" && field.kind !== "text") {
-      parent[last] = null;
-    } else if (value.trim() === "" && !field.required) {
+    } else if (value.trim() === "" && (field.kind !== "text" || !field.required)) {
       parent[last] = field.default ?? null;
     } else {
       parent[last] = parseText(field, value.trim());

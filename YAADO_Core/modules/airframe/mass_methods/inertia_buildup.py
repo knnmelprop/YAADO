@@ -1,0 +1,749 @@
+"""Mass, center of gravity and inertia of the vehicle, built up from its parts.
+
+A part without an ``inertia`` table gets a simple shape: the body from :mod:`outer_shape`,
+motors and turbojets as cylinders, and fins and wings as thin plates. Axes: x aft from the
+nose tip, y to starboard, z up.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+import numpy as np
+import numpy.typing as npt
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+
+from YAADO_Core.ComponentStore import (
+    BODY_COMPONENTS,
+    BOOSTER_COMPONENTS,
+    TURBOJET_COMPONENTS,
+    AnyComponent,
+    MassProperties,
+)
+from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
+from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+from YAADO_Core.modules.airframe.containers import InertiaBuildupResults, PartInertia
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyShape,
+    OuterShape,
+    Panel,
+    body_shape,
+    outer_shape_from_vehicle,
+)
+
+BodyFill = Literal["solid", "shell"]
+BODY_FILLS: tuple[str, ...] = ("solid", "shell")
+
+#: Tolerance of the mass balance between the parts, the body and the total, as a fraction.
+BALANCE_TOLERANCE = 0.01
+
+#: Difference between the given total center of gravity and the built one that is listed [m].
+CG_AGREEMENT = 0.01
+
+#: Positions [m] and products of inertia (per trace) below this are rounding noise.
+ROUNDING = 1e-12
+
+#: Cells per segment (nose and cylinder) of the body integration.
+BODY_CELLS = 2000
+
+
+@dataclass(frozen=True)
+class Piece:
+    """A rigid piece: its mass, center of gravity and inertia about that center.
+
+    Attributes:
+        mass: Mass [kg].
+        cg: Center of gravity (x, y, z) [m].
+        inertia: 3x3 inertia tensor about ``cg`` along the body axes [kg*m^2].
+    """
+
+    mass: float
+    cg: np.ndarray
+    inertia: np.ndarray
+
+
+@dataclass(frozen=True)
+class NamedPiece:
+    """A piece of the vehicle, with the name and the shape its inertia came from.
+
+    Attributes:
+        name: Component name.
+        shape: How its inertia was found.
+        piece: Mass, center of gravity and inertia.
+    """
+
+    name: str
+    shape: str
+    piece: Piece
+
+
+@dataclass(frozen=True)
+class MassBuild:
+    """The vehicle at launch and at burnout, with the notes of the build.
+
+    Attributes:
+        body: Body shape, for the figure.
+        parts: Named pieces at launch.
+        burnout: Named pieces at burnout, in the same order as ``parts``.
+        launch: The whole vehicle at launch, about its total center of gravity.
+        burnout_total: The whole vehicle at burnout.
+        assumptions: Choices made where the vehicle leaves the inertia open.
+    """
+
+    body: BodyShape
+    parts: tuple[NamedPiece, ...]
+    burnout: tuple[NamedPiece, ...]
+    launch: Piece
+    burnout_total: Piece
+    assumptions: tuple[str, ...]
+
+
+def point_piece(mass: float, cg: npt.ArrayLike) -> Piece:
+    """A point mass, with no inertia about its own center."""
+    return Piece(mass, np.asarray(cg, dtype=float), np.zeros((3, 3)))
+
+
+def combine(pieces: Sequence[Piece]) -> Piece:
+    """Sum of rigid pieces about their total center of gravity (parallel-axis rule).
+
+    Raises:
+        ValueError: If there are no pieces or their mass is not positive.
+    """
+    if not pieces:
+        raise ValueError("No part has a mass: the inertia buildup needs at least one.")
+    mass = sum(piece.mass for piece in pieces)
+    if mass <= 0.0:
+        raise ValueError(f"The total mass must be positive, got {mass:g} kg.")
+    cg = np.sum([piece.mass * piece.cg for piece in pieces], axis=0) / mass
+    inertia = np.zeros((3, 3))
+    for piece in pieces:
+        d = piece.cg - cg
+        inertia += piece.inertia + piece.mass * (float(d @ d) * np.eye(3) - np.outer(d, d))
+    return Piece(mass, cg, inertia)
+
+
+def cylinder_inertia(mass: float, length: float, diameter: float) -> np.ndarray:
+    """Inertia of a uniform solid cylinder along x, about its center [kg*m^2]."""
+    radius_sq = (diameter / 2.0) ** 2
+    transverse = mass * (3.0 * radius_sq + length**2) / 12.0
+    return np.diag([mass * radius_sq / 2.0, transverse, transverse])
+
+
+def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
+    """Elements of the body per unit density: x, mass, axial and transverse inertia.
+
+    Solid: disks of the cross-section. Shell: bands of the surface, the flat base and,
+    where the nose base is narrower than the body, the flat ring at the step. The
+    midpoint rule runs inside the nose and the cylinder separately, so the kink at the
+    joint is never straddled.
+    """
+    xs: list[float] = []
+    masses: list[float] = []
+    axials: list[float] = []
+    transverses: list[float] = []
+    for start, end in ((0.0, shape.nose_length), (shape.nose_length, shape.length)):
+        edges = np.linspace(start, end, BODY_CELLS + 1)
+        mids = 0.5 * (edges[:-1] + edges[1:])
+        dx = np.diff(edges)
+        radii = np.array([shape.radius_at(float(x)) for x in mids])
+        if fill == "solid":
+            mass = math.pi * radii**2 * dx
+            axial = mass * radii**2 / 2.0
+            transverse = mass * (radii**2 / 4.0 + dx**2 / 12.0)
+        else:
+            step = dx * 1e-3
+            slope = np.array(
+                [
+                    (shape.radius_at(float(x + h)) - shape.radius_at(float(x - h))) / (2.0 * h)
+                    for x, h in zip(mids, step)
+                ]
+            )
+            mass = 2.0 * math.pi * radii * dx * np.sqrt(1.0 + slope**2)
+            axial = mass * radii**2
+            transverse = mass * radii**2 / 2.0
+        xs.extend(mids)
+        masses.extend(mass)
+        axials.extend(axial)
+        transverses.extend(transverse)
+    if fill == "shell":
+        radius, nose_radius = shape.radius, shape.nose_radius
+        base = math.pi * radius**2
+        xs.append(shape.length)
+        masses.append(base)
+        axials.append(base * radius**2 / 2.0)
+        transverses.append(base * radius**2 / 4.0)
+        if radius > nose_radius:
+            ring = math.pi * (radius**2 - nose_radius**2)
+            xs.append(shape.nose_length)
+            masses.append(ring)
+            axials.append(ring * (radius**2 + nose_radius**2) / 2.0)
+            transverses.append(ring * (radius**2 + nose_radius**2) / 4.0)
+    return tuple(np.array(values) for values in (xs, masses, axials, transverses))
+
+
+def body_per_unit_mass(shape: BodyShape, fill: BodyFill) -> tuple[float, float, float]:
+    """Centroid and inertia per unit mass of the body.
+
+    Returns:
+        The centroid x from the nose tip [m], the moment about x and the moment about a
+        transverse axis through the centroid [m^2].
+    """
+    x, mass, axial, transverse = _body_elements(shape, fill)
+    total = float(mass.sum())
+    centroid = float((mass * x).sum() / total)
+    ixx = float(axial.sum() / total)
+    iyy = float((transverse + mass * (x - centroid) ** 2).sum() / total)
+    return centroid, ixx, iyy
+
+
+def polygon_moments(points: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+    """Area, centroid and central second moments of a simple polygon.
+
+    Exact for a polygon, by Green's theorem. The vertices may run either way round.
+
+    Args:
+        points: Vertices (n, 2) in order.
+
+    Returns:
+        The area, the centroid, and the 2x2 matrix of second moments about the centroid,
+        integrated over the area (not per unit area).
+    """
+    x, y = points[:, 0], points[:, 1]
+    xn, yn = np.roll(x, -1), np.roll(y, -1)
+    cross = x * yn - xn * y
+    if float(cross.sum()) < 0.0:
+        return polygon_moments(points[::-1])
+    area = 0.5 * float(cross.sum())
+    cx = float((cross * (x + xn)).sum()) / (6.0 * area)
+    cy = float((cross * (y + yn)).sum()) / (6.0 * area)
+    ixx = float((cross * (x * x + x * xn + xn * xn)).sum()) / 12.0
+    iyy = float((cross * (y * y + y * yn + yn * yn)).sum()) / 12.0
+    ixy = float((cross * (x * yn + 2.0 * x * y + 2.0 * xn * yn + xn * y)).sum()) / 24.0
+    second = np.array(
+        [[ixx - area * cx * cx, ixy - area * cx * cy], [ixy - area * cx * cy, iyy - area * cy * cy]]
+    )
+    return area, np.array([cx, cy]), second
+
+
+def panel_plate(panel: Panel, mass_per_area: float) -> Piece:
+    """A fin or wing panel as a thin flat plate of uniform areal density.
+
+    The plate is a trapezoid in the plane of the panel. Its points are
+    ``x e_x + (root_offset + beta) s``, with ``s`` the span direction, ``beta`` the
+    distance along it from the root and ``x`` the axial position.
+
+    Args:
+        panel: The panel.
+        mass_per_area: Areal density [kg/m^2].
+
+    Returns:
+        The piece, with its own center of gravity and inertia about it.
+    """
+    span = panel.tip_offset - panel.root_offset
+    polygon = np.array(
+        [
+            [0.0, panel.root_le],
+            [span, panel.tip_le],
+            [span, panel.tip_le + panel.tip_chord],
+            [0.0, panel.root_le + panel.root_chord],
+        ]
+    )
+    area, centroid, second = polygon_moments(polygon)
+    mass = mass_per_area * area
+    along_x = np.array([1.0, 0.0, 0.0])
+    unit = np.array(panel.span_direction)
+    m_xx = mass_per_area * second[1, 1]
+    m_ss = mass_per_area * second[0, 0]
+    m_xs = mass_per_area * second[0, 1]
+    inertia = (m_xx + m_ss) * np.eye(3) - (
+        m_xx * np.outer(along_x, along_x)
+        + m_ss * np.outer(unit, unit)
+        + m_xs * (np.outer(along_x, unit) + np.outer(unit, along_x))
+    )
+    cg = np.array(centroid[1] * along_x + (panel.root_offset + centroid[0]) * unit, dtype=float)
+    return Piece(mass, cg, inertia)
+
+
+def surface_piece(panels: Sequence[Panel], mass: float) -> Piece:
+    """A fin set or wing: its panels as plates, sharing the mass by area."""
+    areas = [panel_plate(panel, 1.0).mass for panel in panels]
+    density = mass / sum(areas)
+    return combine([panel_plate(panel, density) for panel in panels])
+
+
+def _placed(piece: Piece, data: MassProperties) -> Piece:
+    """The same piece with its center of gravity where the component puts it.
+
+    An unset lateral position keeps the piece's own.
+    """
+    cg_y = piece.cg[1] if data.cg_y is None else data.cg_y
+    cg_z = piece.cg[2] if data.cg_z is None else data.cg_z
+    return Piece(piece.mass, np.array([data.cg_from_nose, cg_y, cg_z]), piece.inertia)
+
+
+def _moments(piece: Piece) -> tuple[float, ...]:
+    """Center of gravity, moments of inertia, and products as integrals of x*y dm etc.
+
+    Rounding noise of a symmetric vehicle becomes zero.
+    """
+    tensor = piece.inertia
+    cg = np.where(np.abs(piece.cg) < ROUNDING, 0.0, piece.cg)
+    products = -np.array([tensor[0, 1], tensor[0, 2], tensor[1, 2]])
+    products[np.abs(products) < ROUNDING * np.trace(tensor)] = 0.0
+    return tuple(float(value) for value in (*cg, *np.diag(tensor), *products))
+
+
+def _burnout(named: NamedPiece, propellant: float) -> NamedPiece:
+    """The same piece after its propellant is burnt, with the same center of gravity."""
+    mass = named.piece.mass - propellant
+    if mass <= 0.0:
+        raise ValueError(
+            f"'{named.name}': propellant_mass {propellant:g} kg is not less than its mass "
+            f"{named.piece.mass:g} kg."
+        )
+    piece = Piece(mass, named.piece.cg, named.piece.inertia * mass / named.piece.mass)
+    return NamedPiece(named.name, named.shape, piece)
+
+
+def build_mass(
+    vehicle: BaseVehicleConfig,
+    *,
+    body_name: str | None = None,
+    body_fill: BodyFill = "solid",
+    components: str | None = None,
+) -> MassBuild:
+    """Build the mass, center of gravity and inertia of a vehicle from its parts.
+
+    The parts keep their masses. The body closes the balance with the total mass and center
+    of gravity in ``mass_properties``, unless its own mass already does (see :func:`_body_piece`).
+
+    Args:
+        vehicle: Vehicle with one axisymmetric body.
+        body_name: Body to use if the vehicle has more than one.
+        body_fill: ``solid`` for a uniform solid of revolution, ``shell`` for a thin shell.
+        components: Comma-separated parts to include. Defaults to every part, except the
+            wings that :func:`outer_shape_from_vehicle` leaves out.
+
+    Returns:
+        The build, with the assumptions made.
+
+    Raises:
+        ValueError: If the parts are heavier than the total mass, or a name is unknown.
+    """
+    body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
+    body_key = next(key for key, component in vehicle.bodies.items() if component is body)
+    shape, body_notes = body_shape(body_key, body)
+    outer = outer_shape_from_vehicle(vehicle, body_name=body_key)
+    everything = vehicle.all_components()
+
+    assumptions: list[str] = []
+    chosen = _chosen_parts(everything, outer, components, assumptions)
+    parts: list[NamedPiece] = []
+    for key in chosen:
+        component = everything[key]
+        if key == body_key or isinstance(component, MassProperties):
+            continue
+        if component.mass is None or component.mass.total_mass is None:
+            assumptions.append(_no_mass_note(key, component))
+            continue
+        panels = [panel for panel in outer.panels if panel.surface == key]
+        mass = component.mass.total_mass
+        parts.append(_part(key, component, component.mass, mass, panels, assumptions))
+
+    if body_key in chosen:
+        body_piece = _body_piece(vehicle, shape, body.mass, body_fill, parts, assumptions)
+        if body_piece is not None:
+            parts.insert(0, body_piece)
+            assumptions += body_notes
+    elif vehicle.total_mass is not None:
+        assumptions.append(
+            f"The body is not in the list of parts: the total is their sum, not the "
+            f"{vehicle.total_mass:g} kg of the vehicle."
+        )
+
+    burnout: list[NamedPiece] = []
+    for part in parts:
+        source = everything[part.name]
+        if isinstance(source, BOOSTER_COMPONENTS):
+            burnout.append(_burnout(part, source.propellant_mass))
+        else:
+            burnout.append(part)
+    return MassBuild(
+        body=shape,
+        parts=tuple(parts),
+        burnout=tuple(burnout),
+        launch=combine([part.piece for part in parts]),
+        burnout_total=combine([part.piece for part in burnout]),
+        assumptions=tuple(assumptions),
+    )
+
+
+def _chosen_parts(
+    everything: dict[str, AnyComponent],
+    outer: OuterShape,
+    components: str | None,
+    assumptions: list[str],
+) -> list[str]:
+    """Names of the parts to include: the given ones, or all that the outer shape places."""
+    given = list(dict.fromkeys(name.strip() for name in (components or "").split(",") if name.strip()))
+    unknown = [name for name in given if name not in everything]
+    if unknown:
+        raise ValueError(f"Unknown parts: {', '.join(unknown)}. Available: {', '.join(everything)}.")
+    if given:
+        return given
+    assumptions += [
+        f"'{name}' is left out: it duplicates the fins, or has no root_le_from_nose."
+        for name in outer.left_out
+    ]
+    return [name for name in everything if name not in outer.left_out]
+
+
+def _no_mass_note(key: str, component: AnyComponent) -> str:
+    """What it means for the buildup that a part has no mass."""
+    note = f"'{key}' has no mass of its own, so it is left out."
+    if isinstance(component, BOOSTER_COMPONENTS):
+        note += f" Its {component.propellant_mass:g} kg of propellant are still on board at burnout."
+    return note
+
+
+def _part(
+    key: str,
+    component: AnyComponent,
+    data: MassProperties,
+    mass: float,
+    panels: Sequence[Panel],
+    assumptions: list[str],
+) -> NamedPiece:
+    """Piece of one part that is not the body."""
+    size = _cylinder_size(component)
+    if data.inertia is not None:
+        shape, piece = "given inertia", Piece(mass, np.zeros(3), data.inertia.matrix)
+    elif panels:
+        shape, piece = "thin plates", surface_piece(panels, mass)
+    elif size is not None:
+        shape = "uniform cylinder"
+        piece = Piece(mass, np.zeros(3), cylinder_inertia(mass, *size))
+    else:
+        shape, piece = "point mass", point_piece(mass, np.zeros(3))
+        assumptions.append(f"'{key}' has no size or inertia in the vehicle: it is a point mass.")
+    return NamedPiece(key, shape, _placed(piece, data))
+
+
+def _cylinder_size(component: AnyComponent) -> tuple[float, float] | None:
+    """Length and diameter of a motor or turbojet that has them, else None."""
+    length: float | None = None
+    diameter: float | None = None
+    if isinstance(component, BOOSTER_COMPONENTS):
+        length, diameter = component.casing_length, component.casing_diameter
+    elif isinstance(component, TURBOJET_COMPONENTS):
+        length, diameter = component.length, component.diameter
+    return None if length is None or diameter is None else (length, diameter)
+
+
+def _body_piece(
+    vehicle: BaseVehicleConfig,
+    shape: BodyShape,
+    data: MassProperties | None,
+    fill: BodyFill,
+    parts: Sequence[NamedPiece],
+    assumptions: list[str],
+) -> NamedPiece | None:
+    """Piece of the body, or None if neither it nor the vehicle has a mass.
+
+    If the body's own mass and the parts add up to the total within
+    :data:`BALANCE_TOLERANCE`, or there is no total, the body keeps its own data. Otherwise
+    it takes the mass that is left, and its center of gravity moves to where the total one
+    is the given one, if that point is inside the body.
+
+    Raises:
+        ValueError: If the parts leave no mass for the body.
+    """
+    target, total = vehicle.mass_properties, vehicle.total_mass
+    own_mass = None if data is None else data.total_mass
+    parts_mass = sum(part.piece.mass for part in parts)
+    centroid, axial, transverse = body_per_unit_mass(shape, fill)
+    unit = np.diag([axial, transverse, transverse])
+    name = "uniform solid of revolution" if fill == "solid" else "thin shell of revolution"
+
+    if data is not None and own_mass is not None and (
+        total is None or abs(parts_mass + own_mass - total) <= BALANCE_TOLERANCE * total
+    ):
+        if data.inertia is not None:
+            piece, name = Piece(own_mass, np.zeros(3), data.inertia.matrix), "given inertia"
+        else:
+            piece = Piece(own_mass, np.zeros(3), own_mass * unit)
+        body = NamedPiece(shape.name, name, _placed(piece, data))
+        reached = float(combine([part.piece for part in (body, *parts)]).cg[0])
+        if target is not None and abs(reached - target.cg_from_nose) > CG_AGREEMENT:
+            assumptions.append(
+                f"The parts give a total center of gravity of {reached:.3g} m, not the "
+                f"{target.cg_from_nose:.3g} m of mass_properties."
+            )
+        return body
+    if target is None or total is None:
+        assumptions.append("Neither the body nor the vehicle has a mass: the body is left out.")
+        return None
+
+    mass = total - parts_mass
+    if mass <= 0.0:
+        raise ValueError(
+            f"The parts add up to {parts_mass:g} kg, which leaves nothing of the vehicle's "
+            f"{total:g} kg for the body: check their masses and mass_properties."
+        )
+    # The body holds the moment that the parts leave of the total one, along each given axis.
+    offsets = [(part.piece.mass, part.piece.cg) for part in parts]
+    cg = np.zeros(3)
+    for axis, wanted in enumerate((target.cg_from_nose, target.cg_y, target.cg_z)):
+        if wanted is not None:
+            cg[axis] = (total * wanted - sum(m * position[axis] for m, position in offsets)) / mass
+    replaced = "" if own_mass is None else f", not its own {own_mass:g} kg"
+    note = f"The body takes the {mass:g} kg that the parts leave of the {total:g} kg{replaced}."
+    if 0.0 <= cg[0] <= shape.length:
+        note += (
+            f" Its center of gravity is set to {cg[0]:.3g} m to give the total one "
+            f"(the center of its shape is at {centroid:.3g} m), but its inertia is still that "
+            "of the uniform shape."
+        )
+    else:
+        reached = target.cg_from_nose + mass * (centroid - cg[0]) / total
+        cg[0] = centroid
+        note += (
+            f" No position inside the body gives the total center of gravity of "
+            f"{target.cg_from_nose:.3g} m, "
+            f"so the body keeps the center of its shape and the total is {reached:.3g} m."
+        )
+    if data is not None and data.inertia is not None:
+        note += " Its given inertia belongs to another mass, so its shape is used."
+    assumptions.append(note)
+    return NamedPiece(shape.name, name, Piece(mass, cg, mass * unit))
+
+
+def _part_row(item: NamedPiece) -> PartInertia:
+    """Typed row of one piece for the results."""
+    cg_x, cg_y, cg_z, ixx, iyy, izz, *_ = _moments(item.piece)
+    return PartInertia(
+        name=item.name,
+        shape=item.shape,
+        mass=float(item.piece.mass),
+        cg_x=cg_x,
+        cg_y=cg_y,
+        cg_z=cg_z,
+        ixx=ixx,
+        iyy=iyy,
+        izz=izz,
+    )
+
+
+def results_from_build(name: str, fidelity: FidelityLevel, build: MassBuild) -> InertiaBuildupResults:
+    """Typed results of a build."""
+    launch = _moments(build.launch)
+    burnout = _moments(build.burnout_total)
+    return InertiaBuildupResults(
+        name=name,
+        fidelity=fidelity,
+        body=build.body,
+        total_mass=build.launch.mass,
+        cg_from_nose=launch[0],
+        cg_y=launch[1],
+        cg_z=launch[2],
+        ixx=launch[3],
+        iyy=launch[4],
+        izz=launch[5],
+        ixy=launch[6],
+        ixz=launch[7],
+        iyz=launch[8],
+        radius_of_gyration_pitch=math.sqrt(launch[4] / build.launch.mass),
+        burnout_total_mass=build.burnout_total.mass,
+        burnout_cg_from_nose=burnout[0],
+        burnout_cg_y=burnout[1],
+        burnout_cg_z=burnout[2],
+        burnout_ixx=burnout[3],
+        burnout_iyy=burnout[4],
+        burnout_izz=burnout[5],
+        burnout_ixy=burnout[6],
+        burnout_ixz=burnout[7],
+        burnout_iyz=burnout[8],
+        parts=tuple(_part_row(item) for item in build.parts),
+        assumptions=build.assumptions,
+    )
+
+
+def format_parts_csv(results: InertiaBuildupResults) -> str:
+    """CSV text of the parts at launch."""
+    lines = ["name,shape,mass_kg,cg_x_m,cg_y_m,cg_z_m,ixx_kgm2,iyy_kgm2,izz_kgm2"]
+    for part in results.parts:
+        lines.append(
+            f"{part.name},{part.shape},{part.mass:.9g},{part.cg_x:.9g},{part.cg_y:.9g},"
+            f"{part.cg_z:.9g},{part.ixx:.9g},{part.iyy:.9g},{part.izz:.9g}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_mass_properties_toml(results: InertiaBuildupResults) -> str:
+    """A ``[mass_properties]`` table with the launch mass, CG and inertia, to paste into a vehicle."""
+    return "\n".join(
+        [
+            "[mass_properties]",
+            'type = "mass"',
+            f"cg_from_nose = {results.cg_from_nose:.9g}",
+            f"cg_y = {results.cg_y:.9g}",
+            f"cg_z = {results.cg_z:.9g}",
+            'cg_source = "Mass and inertia buildup (inertia_buildup)"',
+            f"total_mass = {results.total_mass:.9g}",
+            "",
+            "[mass_properties.inertia]",
+            'type = "inertia"',
+            f"ixx = {results.ixx:.9g}",
+            f"iyy = {results.iyy:.9g}",
+            f"izz = {results.izz:.9g}",
+            f"ixy = {results.ixy:.9g}",
+            f"ixz = {results.ixz:.9g}",
+            f"iyz = {results.iyz:.9g}",
+            "",
+        ]
+    )
+
+
+def plot_breakdown(results: InertiaBuildupResults) -> Figure:
+    """Side view of the body with one marker per part at its center of gravity.
+
+    Marker areas are proportional to mass. The total center of gravity is shown at launch
+    and at burnout.
+
+    Args:
+        results: Results of the buildup.
+
+    Returns:
+        The matplotlib Figure instance.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PathCollection
+
+    body = results.body
+    x = np.linspace(0.0, body.length, 400)
+    radius = np.array([body.radius_at(float(v)) for v in x])
+    fig, ax = plt.subplots(figsize=(9.0, 3.6))
+    ax.fill_between(x, -radius, radius, color="0.88", edgecolor="0.4", lw=1.0)
+    largest = max(part.mass for part in results.parts)
+    for part in results.parts:
+        label = f"{part.name.replace('_', ' ')}, {part.mass:.4g} kg"
+        size = 700.0 * part.mass / largest
+        ax.scatter(part.cg_x, part.cg_z, s=size, alpha=0.65, lw=0, label=label)
+    for state, x_cg, z_cg, marker in (
+        ("launch", results.cg_from_nose, results.cg_z, "k+"),
+        ("burnout", results.burnout_cg_from_nose, results.burnout_cg_z, "kx"),
+    ):
+        ax.plot(x_cg, z_cg, marker, ms=12, mew=1.8, label=f"total at {state}, {x_cg:.3f} m")
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xlabel("Distance from nose tip [m]")
+    ax.set_ylabel("Height [m]")
+    ax.set_title(f"Centers of gravity, marker area proportional to mass (total {results.total_mass:.4g} kg)")
+    ax.grid(True, alpha=0.3)
+    legend = fig.legend(fontsize=8, loc="lower center", ncols=4, frameon=False)
+    for handle in legend.legend_handles[: len(results.parts)]:
+        if isinstance(handle, PathCollection):
+            handle.set_sizes([45.0])
+    fig.tight_layout(rect=(0.0, 0.13, 1.0, 1.0))
+    return fig
+
+
+class InertiaBuildupAnalysis(BaseAnalysis[InertiaBuildupResults]):
+    """Mass, center of gravity and inertia of the vehicle from its parts.
+
+    Example:
+        analysis = InertiaBuildupAnalysis()
+        analysis.setup(vehicle, body_fill="solid")
+        results = analysis.execute()
+    """
+
+    fidelity = FidelityLevel.LEVEL_0
+
+    DEFAULT_BODY_FILL: ClassVar[str] = "solid"
+
+    def __init__(self, name: str = "inertia_buildup") -> None:
+        super().__init__(name)
+        self._build: MassBuild | None = None
+
+    @property
+    def build(self) -> MassBuild:
+        """Build bound by :meth:`setup`.
+
+        Raises:
+            RuntimeError: Before :meth:`setup`.
+        """
+        if self._build is None:
+            raise RuntimeError(f"Analysis '{self.name}' has not been setup yet.")
+        return self._build
+
+    def _setup(
+        self,
+        vehicle: BaseVehicleConfig,
+        *,
+        body_name: str | None = None,
+        body_fill: str = DEFAULT_BODY_FILL,
+        components: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Build the mass, center of gravity and inertia from the parts.
+
+        Args:
+            vehicle: Vehicle with one axisymmetric body.
+            body_name: Body to use if the vehicle has more than one.
+            body_fill: ``solid`` or ``shell``, for a body without an inertia table.
+            components: Comma-separated parts to include. Blank takes every part.
+            **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
+
+        Raises:
+            TypeError: If an unknown setting is passed.
+            ValueError: If the body_fill is unknown or the parts cannot be balanced.
+        """
+        if kwargs:
+            raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
+        if body_fill not in BODY_FILLS:
+            raise ValueError(f"body_fill must be one of {BODY_FILLS}, got '{body_fill}'")
+        build = build_mass(
+            vehicle,
+            body_name=body_name,
+            body_fill=body_fill,  # type: ignore[arg-type]
+            components=components,
+        )
+        self._build = build
+        self.logger.info(
+            "Built mass of vehicle '%s': %.3f kg, CG %.4f m, %d parts",
+            vehicle.name,
+            build.launch.mass,
+            float(build.launch.cg[0]),
+            len(build.parts),
+        )
+        for assumption in build.assumptions:
+            self.logger.warning(assumption)
+
+    def _compute(self, **kwargs: Any) -> InertiaBuildupResults:
+        """Assemble the results from the build."""
+        return results_from_build(self.name, self.fidelity, self.build)
+
+    def validate_results(self, results: InertiaBuildupResults) -> bool:
+        """Check finite values, positive masses and positive definite inertia.
+
+        Args:
+            results: Results produced by :meth:`execute`.
+
+        Returns:
+            True if all checks pass.
+        """
+        if not all(math.isfinite(value) for value in results.scalars().values()):
+            return False
+        if results.total_mass <= 0.0 or results.burnout_total_mass <= 0.0:
+            return False
+        for mass, tensor in (
+            (results.total_mass, self.build.launch.inertia),
+            (results.burnout_total_mass, self.build.burnout_total.inertia),
+        ):
+            if mass <= 0.0 or np.linalg.eigvalsh(tensor)[0] <= 0.0:
+                return False
+        return True

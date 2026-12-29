@@ -30,6 +30,7 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 
 **4. `mass.py`**
 * `MassProperties` (used for distributed mass inside components, or as a global vehicle point-mass)
+* `InertiaTensor` (optional, nested inside `MassProperties` as `inertia`; `cg_y` and `cg_z` place a part beside the axis)
 
 **5. `fuels.py`**
 * `FUELS` and `find_fuel`: the fuel table with lower heating values, used by the ramjet cycle solvers
