@@ -4,11 +4,103 @@
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .mass import MassProperties
+
+
+class InletGeometry(BaseModel):
+    """External-compression inlet geometry and diffuser pressure ratio.
+
+    Nested inside :class:`RamjetEngine` so inlet and cycle solvers can read the
+    capture area, spike dimensions, ramp angles, and subsonic-diffuser loss.
+
+    Attributes:
+        capture_area: Freestream capture area in m^2. Defaults to None. (> 0)
+        spike_length: External conical spike length in meters. Defaults to None. (> 0)
+        spike_base_diameter: Base diameter of the external conical spike in meters. Defaults to None. (> 0)
+        ramp_angles: Turning angle of each external ramp in degrees, each in (0, 45), at most 4. Defaults to None.
+        diffuser_pressure_ratio: Subsonic-diffuser total-pressure ratio. Defaults to None. (0 to 1]
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    UNITS: ClassVar[dict[str, str]] = {
+        "capture_area": "m^2",
+        "spike_length": "m",
+        "spike_base_diameter": "m",
+        "ramp_angles": "deg",
+        "diffuser_pressure_ratio": "-",
+    }
+    HEADLINE_FIELDS: ClassVar[tuple[str, ...]] = ("capture_area", "diffuser_pressure_ratio")
+
+    type: Literal["inlet_geometry"] = Field(default="inlet_geometry", frozen=True)
+
+    capture_area: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[0.045],
+        description="""Freestream capture area in m^2. Defaults to None. (> 0)""",
+    )
+
+    spike_length: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[0.30],
+        description="""External conical spike length in meters. Defaults to None. (> 0)""",
+    )
+
+    spike_base_diameter: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[0.2303],
+        description="""Base diameter of the external conical spike in meters. Defaults to None. (> 0)""",
+    )
+
+    ramp_angles: tuple[float, ...] | None = Field(
+        default=None,
+        examples=[(7.6, 8.5, 9.3)],
+        description="""Turning angle of each external ramp in degrees, each in (0, 45), at most 4. Defaults to None.""",
+    )
+
+    diffuser_pressure_ratio: float | None = Field(
+        default=None,
+        gt=0.0,
+        le=1.0,
+        examples=[0.97],
+        description="""Subsonic-diffuser total-pressure ratio. Defaults to None. (0 to 1]""",
+    )
+
+    @property
+    def spike_half_angle(self) -> float | None:
+        """Half-angle of the external conical spike in degrees, if both dimensions are set."""
+        if self.spike_length is None or self.spike_base_diameter is None:
+            return None
+        return math.degrees(math.atan(self.spike_base_diameter / 2.0 / self.spike_length))
+
+    @field_validator("ramp_angles")
+    @classmethod
+    def _validate_ramp_angles(cls, v: tuple[float, ...] | None) -> tuple[float, ...] | None:
+        """Require at most 4 ramp angles, each strictly in (0, 45) deg."""
+        if v is None:
+            return None
+        if len(v) > 4:
+            raise ValueError(f"ramp_angles accepts at most 4 ramps, got {len(v)}")
+        if any(not 0.0 < angle < 45.0 for angle in v):
+            raise ValueError(f"Each ramp angle must be in (0, 45) deg, got {v}")
+        return v
+
+    @model_validator(mode="after")
+    def _spike_dimensions_paired(self) -> InletGeometry:
+        """Require both spike_length and spike_base_diameter, or neither."""
+        has_len = self.spike_length is not None
+        has_diam = self.spike_base_diameter is not None
+        if has_len != has_diam:
+            raise ValueError("Set both spike_length and spike_base_diameter, or neither")
+        return self
 
 
 class SolidMotor(BaseModel):
@@ -172,6 +264,7 @@ class RamjetEngine(BaseModel):
         combustor_pressure_ratio: Combustor total-pressure ratio pt4/pt2. Defaults to None. (0 to 1]
         nozzle_pressure_ratio: Nozzle total-pressure ratio. Defaults to None. (0 to 1]
         combustion_efficiency: Fraction of the fuel heating value released. Defaults to None. (0 to 1]
+        inlet: External-compression inlet geometry and diffuser pressure ratio. Defaults to None.
         mass: Mass Properties
     """
 
@@ -203,7 +296,7 @@ class RamjetEngine(BaseModel):
     fuel_type: str = Field(
         default="kerosene",
         examples=["kerosene"],
-        description='''Fuel designation (e.g. "kerosene"). Defaults to kerosene.'''
+        description='''Fuel designation (e.g. "kerosene", "jp-10", "hydrogen", "methane", "propane", "ethanol"). Defaults to kerosene.'''
     )
     
     combustor_temp: float = Field(
@@ -273,6 +366,21 @@ class RamjetEngine(BaseModel):
         description='''Fraction of the fuel heating value released. Defaults to None. (0 to 1]'''
     )
 
+    inlet: InletGeometry | None = Field(
+        default=None,
+        examples=[
+            {
+                "type": "inlet_geometry",
+                "capture_area": 0.045,
+                "spike_length": 0.30,
+                "spike_base_diameter": 0.2303,
+                "ramp_angles": (7.6, 8.5, 9.3),
+                "diffuser_pressure_ratio": 0.97,
+            }
+        ],
+        description='''External-compression inlet geometry'''
+    )
+
     mass: MassProperties | None = Field(
         default=None,
         examples=[
@@ -295,6 +403,18 @@ class RamjetEngine(BaseModel):
                 raise ValueError(
                     f"nozzle_area_ratio={self.nozzle_area_ratio} inconsistent with "
                     f"diameters (implies {implied_ratio:.4f}); update one to match"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _spike_half_angle_consistency(self) -> RamjetEngine:
+        """If both spike_half_angle and inlet spike dimensions are given, cross-check within 2%."""
+        if self.spike_half_angle is not None and self.inlet is not None:
+            inlet_angle = self.inlet.spike_half_angle
+            if inlet_angle is not None and abs(inlet_angle - self.spike_half_angle) / inlet_angle > 0.02:
+                raise ValueError(
+                    f"spike_half_angle={self.spike_half_angle} deg inconsistent with "
+                    f"inlet dimensions (implies {inlet_angle:.4f} deg); update one to match"
                 )
         return self
 

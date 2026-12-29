@@ -59,9 +59,24 @@ The analysis reads these values from the ramjet:
 | `combustor_temp` | `tt4` | K | Required field |
 | `nozzle_area_ratio` | None | - | Required field |
 | `nozzle_throat_diameter` | `mdot_air` (air flow in kg/s) | m | You must give one of the two |
-| `fuel_type` | `gamma_hot`, `fuel_lhv` | -, J/kg | Kerosene values. Other fuels must set both. |
+| `fuel_type` | `fuel_lhv`, `gamma_hot` | J/kg, - | Heating value from the fuel table (see Fuels). `gamma_hot` is 1.28. |
 
 A setting replaces the TOML value for one run. The flight altitude is a setting only (`altitude_m`, default 10,000 m).
+
+## Fuels
+
+`fuel_type` selects a fuel from this table, and its lower heating value is the `fuel_lhv` used by the cycle unless you set `fuel_lhv` yourself. Names are case-insensitive, and `-`, `_` and spaces match each other.
+
+| `fuel_type` | Aliases | Lower heating value [MJ/kg] |
+| :--- | :--- | :---: |
+| `kerosene` | `jet-a`, `jet-a1`, `jp-5`, `jp-8`, `rp-1` | 43.0 |
+| `jp-10` | - | 42.1 |
+| `hydrogen` | `h2` | 119.96 |
+| `methane` | `ch4`, `lng` | 50.0 |
+| `propane` | `c3h8` | 46.35 |
+| `ethanol` | - | 26.8 |
+
+The values are at 25 °C, with water as vapor. `gamma_hot` stays at 1.28 for every fuel, because burned air is mostly nitrogen: at 2000 K and the same equivalence ratio, the products of all six fuels have the same frozen value within 0.005 (1.28 at 0.4, 1.26 at 0.7). For a fuel other than kerosene, the run lists `gamma_hot` as an assumed value. A fuel that is not in the table needs `fuel_lhv` set, or the run stops with an error.
 
 ## Losses
 
@@ -168,8 +183,8 @@ CAUTION: Do not use the sweep where the required capture area is above the run c
 
 The model has these limits:
 
-* **Gas properties**: Each gas has a constant ratio of specific heats. The hot gas uses the gas constant of air.
-* **Inlet**: The model has no inlet geometry. It assumes that the inlet supplies the flow that the throat sets. Compare `capture_area` with your inlet.
+* **Gas properties**: Each gas has a constant ratio of specific heats. The hot gas uses the gas constant of air. This is within 4 % for the products of the carbon fuels, but the products of hydrogen hold more water vapor and have an 8 to 13 % larger gas constant. For hydrogen, the exit velocity is therefore about 4 to 6 % too low, and the flow through a choked throat about as much too high.
+* **Inlet**: The model has no inlet geometry. It assumes that the inlet supplies the flow that the throat sets. If the ramjet's `inlet.capture_area` is smaller than the flow the cycle needs, the run warns with both areas.
 * **Losses**: Each loss is one constant number. The analysis does not change `inlet_recovery` with Mach number.
 * **Nozzle**: The throat always chokes, and the flow fills the nozzle. The model does not include flow separation when the exit pressure is low.
 * **Combustor**: The model does not include thermal choking or a stoichiometric limit on the fuel-air ratio.
@@ -223,7 +238,7 @@ $`\eta_r`$ is the MIL-E-5007D ram recovery: $`1 - 0.075 (M_0 - 1)^{1.35}`$ up to
 | `combustor_pressure_ratio` | `pi_b` | Placeholder 0.8924 |
 | `nozzle_pressure_ratio` | `pi_n` | Placeholder 0.97 |
 | `combustion_efficiency` | `eta_b` | Placeholder 0.95 |
-| `fuel_type` | `gamma_hot`, `fuel_lhv` | Kerosene values. Other fuels must set both. |
+| `fuel_type` | `fuel_lhv`, `gamma_hot` | Fuel table values (see Fuels). `gamma_hot` is 1.28. |
 
 The flight altitude (`altitude_m`, default 10,000 m) and the exit pressure ratio (`p0_over_p9`, default 1: perfectly expanded) are settings only. The run lists each placeholder, as Heiser & Pratt does.
 
@@ -265,10 +280,11 @@ The thrust $`F = \dot m_{exit} V_3 - \dot m_{air} V_0`$ has three levels. Each u
 
 ### Air Flow
 
-The captured air flow comes from one source:
+The captured air flow comes from the first of these that is set:
 1. **`capture_area`:** the freestream tube area, with full capture: $`\dot m_{air} = \rho_0 V_0 A_c`$.
 2. **`mdot_air`:** the air flow itself.
-3. **Neither:** the flow that the ramjet's `nozzle_throat_diameter` passes when choked, as in Heiser & Pratt. The sized throat is then the TOML throat. If the sized area ratio differs from the TOML `nozzle_area_ratio` by more than 10 %, the run warns that the TOML nozzle under- or overexpands the flow.
+3. **`inlet.capture_area`:** the ramjet's inlet capture area, used in the same way as `capture_area`.
+4. **Neither:** the flow that the ramjet's `nozzle_throat_diameter` passes when choked, as in Heiser & Pratt. The sized throat is then the TOML throat. If the sized area ratio differs from the TOML `nozzle_area_ratio` by more than 10 %, the run warns that the TOML nozzle under- or overexpands the flow.
 
 The losses, Mach number, combustor temperature and fuel come from the ramjet, with the same fallbacks and placeholder warnings as Heiser & Pratt.
 

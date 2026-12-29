@@ -25,7 +25,7 @@ import csv
 import io
 import math
 from collections.abc import Sequence
-from dataclasses import astuple, fields, replace
+from dataclasses import astuple, dataclass, fields, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 import YAADO_Core.Foundation.constants as const
 from YAADO_Core.ComponentStore import RAMJET_COMPONENTS
+from YAADO_Core.ComponentStore.fuels import FUELS, find_fuel
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -405,6 +406,65 @@ def plot_mach_sweep(
     return fig
 
 
+@dataclass(frozen=True)
+class FuelProperties:
+    """Fuel properties that a ramjet cycle needs, resolved from the fuel table.
+
+    Attributes:
+        name: Fuel name as used in the results.
+        lower_heating_value: Lower heating value [J/kg].
+        gamma_hot: Ratio of specific heats of the products.
+        gamma_hot_assumed: Whether ``gamma_hot`` is the default for a non-kerosene fuel.
+    """
+
+    name: str
+    lower_heating_value: float
+    gamma_hot: float
+    gamma_hot_assumed: bool
+
+
+def resolve_fuel_properties(
+    fuel_type: str,
+    fuel_lhv: float | None,
+    gamma_hot: float | None,
+) -> FuelProperties:
+    """Resolve the fuel properties of a ramjet from the fuel table and the user's values.
+
+    Args:
+        fuel_type: Fuel designation from the ramjet component.
+        fuel_lhv: User-supplied lower heating value [J/kg], or None to use the table.
+        gamma_hot: User-supplied hot-gas ratio of specific heats, or None for the default.
+
+    Returns:
+        The resolved fuel properties.
+
+    Raises:
+        ValueError: If ``fuel_lhv`` is None and ``fuel_type`` is not in the fuel table.
+    """
+    fuel = find_fuel(fuel_type)
+    if fuel_lhv is None:
+        if fuel is None:
+            known = ", ".join(entry.name for entry in FUELS)
+            raise ValueError(
+                f"Unknown fuel_type='{fuel_type}'; known fuels: {known}. Pass fuel_lhv."
+            )
+        resolved_lhv = fuel.lower_heating_value
+    else:
+        resolved_lhv = fuel_lhv
+
+    fuel_name = fuel.name if fuel is not None else fuel_type.strip()
+    if gamma_hot is not None:
+        return FuelProperties(fuel_name, resolved_lhv, gamma_hot, gamma_hot_assumed=False)
+    # The default is tuned for kerosene; other fuels take it as an assumption.
+    is_kerosene = fuel is not None and fuel.name == HeiserPrattCycleAnalysis.DEFAULT_FUEL_TYPE
+    return FuelProperties(
+        name=fuel_name,
+        lower_heating_value=resolved_lhv,
+        gamma_hot=HeiserPrattCycleAnalysis.DEFAULT_GAMMA_HOT,
+        gamma_hot_assumed=not is_kerosene,
+    )
+
+
 class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
     """Ramjet cycle performance at the engine's design point.
 
@@ -439,6 +499,7 @@ class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
         super().__init__(name)
         self._inputs: HeiserPrattInputs | None = None
         self._assumed_losses: tuple[str, ...] = ()
+        self._inlet_capture_area: float | None = None
 
     def _setup(
         self,
@@ -477,30 +538,27 @@ class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
                 ``nozzle_pressure_ratio``, then to a placeholder.
             eta_b: Combustion efficiency. Defaults to the engine's
                 ``combustion_efficiency``, then to a placeholder.
-            gamma_hot: Ratio of specific heats of the products. Required unless
-                the engine burns kerosene.
+            gamma_hot: Ratio of specific heats of the products. Defaults to 1.28
+                (flagged as assumed for non-kerosene fuels).
             gamma_cold: Ratio of specific heats of the inlet air.
-            fuel_lhv: Fuel lower heating value [J/kg]. Required unless the engine
-                burns kerosene.
+            fuel_lhv: Fuel lower heating value [J/kg]. Defaults to the fuel table
+                entry for ``fuel_type``; required if ``fuel_type`` is unknown.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
             TypeError: If an unknown setting is passed.
             ValueError: If the vehicle has no ramjet or several without
                 ``engine_name``, if the mass flow cannot be resolved, if the fuel
-                properties are missing, or if an input is out of range.
+                is unknown without ``fuel_lhv``, or if an input is out of range.
         """
         if kwargs:
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
 
         engine = vehicle.find_single_component(RAMJET_COMPONENTS, engine_name)
+        self._inlet_capture_area = engine.inlet.capture_area if engine.inlet is not None else None
 
-        is_default_fuel = engine.fuel_type.strip().lower() == self.DEFAULT_FUEL_TYPE
-        if not is_default_fuel and (gamma_hot is None or fuel_lhv is None):
-            raise ValueError(
-                f"fuel_type='{engine.fuel_type}' has no default properties: "
-                "pass both gamma_hot and fuel_lhv."
-            )
+        fuel = resolve_fuel_properties(engine.fuel_type, fuel_lhv, gamma_hot)
+        assumed: list[str] = ["gamma_hot"] if fuel.gamma_hot_assumed else []
 
         throat_area = None
         if mdot_air is None:
@@ -510,8 +568,6 @@ class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
                     "ramjet or pass mdot_air to fix the air mass flow."
                 )
             throat_area = math.pi / 4.0 * engine.nozzle_throat_diameter**2
-
-        assumed: list[str] = []
 
         def resolve_loss(
             override: float | None, vehicle_value: float | None, field_name: str, default: float
@@ -540,19 +596,22 @@ class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
             eta_b=resolve_loss(
                 eta_b, engine.combustion_efficiency, "combustion_efficiency", self.DEFAULT_ETA_B
             ),
-            gamma_hot=self.DEFAULT_GAMMA_HOT if gamma_hot is None else gamma_hot,
+            gamma_hot=fuel.gamma_hot,
             gamma_cold=gamma_cold,
-            fuel_lhv=const.LHV_KEROSENE if fuel_lhv is None else fuel_lhv,
+            fuel_lhv=fuel.lower_heating_value,
             mdot_air=mdot_air,
             throat_area=throat_area,
         )
         self.logger.info(
-            "Configured ramjet cycle for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K, AR=%.3f)",
+            "Configured ramjet cycle for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K, AR=%.3f, "
+            "fuel=%s, LHV=%.3e J/kg)",
             vehicle.name,
             self._inputs.mach,
             self._inputs.altitude,
             self._inputs.tt4,
             self._inputs.nozzle_area_ratio,
+            fuel.name,
+            self._inputs.fuel_lhv,
         )
         self._assumed_losses = tuple(assumed)
         if assumed:
@@ -565,10 +624,16 @@ class HeiserPrattCycleAnalysis(BaseAnalysis[HeiserPrattResults]):
                 f"Analysis '{self.name}' must be setup before computation. Call setup() first."
             )
 
-        results = replace(
-            evaluate_cycle(self._inputs, name=self.name, fidelity=self.fidelity),
-            assumed_losses=self._assumed_losses,
-        )
+        results = evaluate_cycle(self._inputs, name=self.name, fidelity=self.fidelity)
+        notes: list[str] = []
+        if self._inlet_capture_area is not None and results.capture_area > self._inlet_capture_area:
+            msg = (
+                f"The inlet captures {self._inlet_capture_area:.4g} m^2, but the engine needs "
+                f"{results.capture_area:.4g} m^2."
+            )
+            self.logger.warning(msg)
+            notes.append(msg)
+        results = replace(results, assumed_losses=self._assumed_losses, notes=tuple(notes))
         self.logger.info(
             "Thrust ideal/cc-loss/real = %.0f/%.0f/%.0f N, mdot_air=%.2f kg/s, f=%.4f, "
             "M_exit=%.3f, V_exit=%.0f m/s, p_exit/p0=%.2f, capture_area=%.4f m^2",

@@ -18,6 +18,7 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 * `SolidMotor`
 * `RamjetEngine`
 * `TurbojetEngine`
+* `InletGeometry` (nested inside `RamjetEngine` as `inlet`, not a vehicle component)
 
 **2. `aero_surfaces.py`**
 * `Fins` (radial rocket fins)
@@ -29,6 +30,9 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 
 **4. `mass.py`**
 * `MassProperties` (used for distributed mass inside components, or as a global vehicle point-mass)
+
+**5. `fuels.py`**
+* `FUELS` and `find_fuel`: the fuel table with lower heating values, used by the ramjet cycle solvers
 
 ### Adding New Components
 When adding a new component (e.g. `Rotors`):

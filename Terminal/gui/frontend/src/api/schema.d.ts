@@ -701,6 +701,62 @@ export interface components {
             unit: string;
         };
         /**
+         * InletGeometry
+         * @description External-compression inlet geometry and diffuser pressure ratio.
+         *
+         *     Nested inside :class:`RamjetEngine` so inlet and cycle solvers can read the
+         *     capture area, spike dimensions, ramp angles, and subsonic-diffuser loss.
+         *
+         *     Attributes:
+         *         capture_area: Freestream capture area in m^2. Defaults to None. (> 0)
+         *         spike_length: External conical spike length in meters. Defaults to None. (> 0)
+         *         spike_base_diameter: Base diameter of the external conical spike in meters. Defaults to None. (> 0)
+         *         ramp_angles: Turning angle of each external ramp in degrees, each in (0, 45), at most 4. Defaults to None.
+         *         diffuser_pressure_ratio: Subsonic-diffuser total-pressure ratio. Defaults to None. (0 to 1]
+         */
+        InletGeometry: {
+            /**
+             * Capture Area
+             * @description Freestream capture area in m^2. Defaults to None. (> 0)
+             * @example 0.045
+             */
+            capture_area?: number | null;
+            /**
+             * Diffuser Pressure Ratio
+             * @description Subsonic-diffuser total-pressure ratio. Defaults to None. (0 to 1]
+             * @example 0.97
+             */
+            diffuser_pressure_ratio?: number | null;
+            /**
+             * Ramp Angles
+             * @description Turning angle of each external ramp in degrees, each in (0, 45), at most 4. Defaults to None.
+             * @example [
+             *       7.6,
+             *       8.5,
+             *       9.3
+             *     ]
+             */
+            ramp_angles?: number[] | null;
+            /**
+             * Spike Base Diameter
+             * @description Base diameter of the external conical spike in meters. Defaults to None. (> 0)
+             * @example 0.2303
+             */
+            spike_base_diameter?: number | null;
+            /**
+             * Spike Length
+             * @description External conical spike length in meters. Defaults to None. (> 0)
+             * @example 0.3
+             */
+            spike_length?: number | null;
+            /**
+             * Type
+             * @default inlet_geometry
+             * @constant
+             */
+            type: "inlet_geometry";
+        };
+        /**
          * LogFile
          * @description A file of a saved run. ``path`` is relative to the run folder.
          */
@@ -821,6 +877,7 @@ export interface components {
          *         combustor_pressure_ratio: Combustor total-pressure ratio pt4/pt2. Defaults to None. (0 to 1]
          *         nozzle_pressure_ratio: Nozzle total-pressure ratio. Defaults to None. (0 to 1]
          *         combustion_efficiency: Fraction of the fuel heating value released. Defaults to None. (0 to 1]
+         *         inlet: External-compression inlet geometry and diffuser pressure ratio. Defaults to None.
          *         mass: Mass Properties
          */
         RamjetEngine: {
@@ -850,11 +907,27 @@ export interface components {
             design_mach: number;
             /**
              * Fuel Type
-             * @description Fuel designation (e.g. "kerosene"). Defaults to kerosene.
+             * @description Fuel designation (e.g. "kerosene", "jp-10", "hydrogen", "methane", "propane", "ethanol"). Defaults to kerosene.
              * @default kerosene
              * @example kerosene
              */
             fuel_type: string;
+            /**
+             * @description External-compression inlet geometry
+             * @example {
+             *       "capture_area": 0.045,
+             *       "diffuser_pressure_ratio": 0.97,
+             *       "ramp_angles": [
+             *         7.6,
+             *         8.5,
+             *         9.3
+             *       ],
+             *       "spike_base_diameter": 0.2303,
+             *       "spike_length": 0.3,
+             *       "type": "inlet_geometry"
+             *     }
+             */
+            inlet?: components["schemas"]["InletGeometry"] | null;
             /**
              * Inlet Recovery
              * @description Inlet total-pressure recovery pt2/pt0 at design_mach. Defaults to None. (0 to 1]
