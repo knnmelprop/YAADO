@@ -5,7 +5,13 @@ from pydantic import BaseModel, Field
 
 from .aero_surfaces import AnyAeroComponent, Fins, Wings
 from .body import AnyBodyComponent, AxisymmetricBody
-from .equipment import AnyEquipmentComponent, Battery, Equipment, FuelTank
+from .equipment import (
+    AnyEquipmentComponent,
+    AnyFuelTankComponent,
+    Battery,
+    Equipment,
+    FuelTank,
+)
 from .mass import MassProperties
 from .propulsion import (
     AnyBoosterComponent,
@@ -70,6 +76,7 @@ __all__ = [
     "AnyBoosterComponent",
     "AnyComponent",
     "AnyEquipmentComponent",
+    "AnyFuelTankComponent",
     "AnyPropulsionComponent",
     "AnyRamjetComponent",
     "InletGeometry",

@@ -143,3 +143,5 @@ class Equipment(BaseModel):
 AnyEquipmentComponent = Annotated[
     FuelTank | Battery | Equipment, Field(discriminator="type")
 ]
+
+AnyFuelTankComponent = FuelTank

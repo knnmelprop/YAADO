@@ -10,8 +10,10 @@ from typing import Any
 import numpy as np
 import pytest
 
+from tests.YAADO_Core.modules.aircraft_layouts import LAYOUTS, WING, aircraft
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import double_wedge
+from YAADO_Core.modules.airframe.containers import InertiaBuildupResults
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem, gmsh_session
 from YAADO_Core.modules.airframe.mass_methods.inertia_buildup import (
     BodyFill,
@@ -310,6 +312,7 @@ def test_a_list_of_parts_replaces_the_default_one() -> None:
         BodyShape("ogive", 2.5, 0.2, "ogive", 0.8, 0.2),
         BodyShape("hemisphere", 1.5, 0.2, "hemispherical", 0.2, 0.2),
         BodyShape("step", 2.5, 0.2, "ogive", 0.8, 0.15),
+        BodyShape("tail cone", 2.5, 0.2, "ogive", 0.8, 0.2, tail_length=0.9, tail_radius=0.05),
     ],
     ids=lambda body: body.name,
 )
@@ -331,3 +334,84 @@ def test_body_agrees_with_the_opencascade_kernel(body: BodyShape, fill: BodyFill
     assert centroid == pytest.approx(expected.cg[0], rel=1e-4)
     assert axial == pytest.approx(expected.inertia[0, 0] / expected.mass, rel=1e-4)
     assert transverse == pytest.approx(expected.inertia[1, 1] / expected.mass, rel=1e-4)
+
+
+def _mass(total_mass: float, cg_from_nose: float, **data: Any) -> dict[str, Any]:
+    return {"type": "mass", "total_mass": total_mass, "cg_from_nose": cg_from_nose, **data}
+
+
+TANK = {
+    "type": "fuel_tank", "fuel_mass": 2.0, "cg_from_nose": 0.7, "cg_z": 0.02,
+    "length": 0.3, "diameter": 0.15, "mass": _mass(0.2, 0.7),
+}
+CAMERA = {"type": "equipment", "is_payload": True, "mass": _mass(0.5, 0.2)}
+
+
+def test_fuel_and_payload_give_the_loading_cases() -> None:
+    results = _build_aircraft(equipment={"tank": TANK, "camera": CAMERA})
+    cases = {case.name: case for case in results.cases}
+    assert list(cases) == [
+        "full", "half fuel", "no fuel",
+        "full, no payload", "half fuel, no payload", "no fuel, no payload",
+    ]
+    assert [cases[name].mass for name in cases] == pytest.approx([8.0, 7.0, 6.0, 7.5, 6.5, 5.5])
+    assert [cases[name].fuel for name in cases] == pytest.approx([2.0, 1.0, 0.0] * 2)
+    # The vehicle weighs 8 kg at 0.55 m with everything on board.
+    assert cases["full"].cg_from_nose == pytest.approx(0.55)
+    assert cases["no fuel"].cg_from_nose == pytest.approx((8.0 * 0.55 - 2.0 * 0.7) / 6.0)
+    assert cases["no fuel, no payload"].cg_from_nose == pytest.approx(
+        (8.0 * 0.55 - 2.0 * 0.7 - 0.5 * 0.2) / 5.5
+    )
+    assert results.burnout_total_mass == pytest.approx(6.0)
+    fuel = next(part for part in results.parts if part.name == "tank fuel")
+    assert (fuel.mass, fuel.cg_x, fuel.cg_z) == (2.0, 0.7, 0.02)
+    assert fuel.iyy == pytest.approx(2.0 * (3.0 * 0.075**2 + 0.3**2) / 12.0)
+
+
+def test_the_cg_is_also_given_on_the_mean_chord() -> None:
+    vehicle = aircraft("canard")
+    assert vehicle.reference_wing is not None
+    _, wing = vehicle.reference_wing
+    # Mean chord of a swept trapezoid, from its own quarter-chord line.
+    y_mean = 1.2 / 3.0 * (1.0 + 2.0 * 0.6) / 1.6
+    quarter = 1.0 + 0.25 * wing.chord_root + y_mean * math.tan(math.radians(15.0))
+    leading_edge = quarter - 0.25 * wing.mean_aerodynamic_chord
+    (case,) = _build_aircraft("canard").cases
+    expected = (0.55 - leading_edge) / wing.mean_aerodynamic_chord
+    assert case.cg_chord_fraction == pytest.approx(expected)
+    plain = {**LAYOUTS["tailless"]["aero_surfaces"], "wing": {**WING, "is_reference": False}}
+    assert _build_aircraft("tailless", aero_surfaces=plain).cases[0].cg_chord_fraction is None
+
+
+def test_a_pair_of_booms_shares_its_mass_beside_the_axis() -> None:
+    bodies = LAYOUTS["twin_boom"]["bodies"]
+    boom = {**bodies["boom"], "mass": _mass(1.0, 1.2)}
+    results = _build_aircraft("twin_boom", bodies={**bodies, "boom": boom})
+    part = next(part for part in results.parts if part.name == "boom")
+    assert part.shape == "solid of revolution"
+    assert (part.cg_x, part.cg_y, part.cg_z) == pytest.approx((1.2, 0.0, 0.02))
+    # Two slender rods of 0.5 kg, 0.35 m from the axis.
+    assert part.ixx == pytest.approx(1.0 * 0.35**2, rel=0.01)
+    assert part.izz == pytest.approx(1.0 * (1.3**2 / 12.0 + 0.35**2), rel=0.05)
+    assert results.cg_from_nose == pytest.approx(0.55)
+
+
+def test_a_vertical_fin_has_its_mass_above_the_axis() -> None:
+    surfaces = LAYOUTS["conventional"]["aero_surfaces"]
+    fin = {**surfaces["fin"], "mass": _mass(0.1, 1.45)}
+    results = _build_aircraft(aero_surfaces={**surfaces, "fin": fin})
+    part = next(part for part in results.parts if part.name == "fin")
+    assert part.cg_y == 0.0
+    assert 0.03 + 0.1 < part.cg_z < 0.03 + 0.15
+
+
+def test_an_empty_tank_without_a_mass_still_carries_its_fuel() -> None:
+    results = _build_aircraft(equipment={"tank": {**TANK, "mass": None}})
+    assert [part.name for part in results.parts if part.name.startswith("tank")] == ["tank fuel"]
+    assert any("only its fuel counts" in note for note in results.assumptions)
+
+
+def _build_aircraft(layout: str = "conventional", **parts: Any) -> InertiaBuildupResults:
+    analysis = InertiaBuildupAnalysis()
+    analysis.setup(aircraft(layout, **parts), enable_logging=False)
+    return analysis.execute()

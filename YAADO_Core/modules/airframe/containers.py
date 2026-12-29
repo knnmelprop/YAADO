@@ -281,6 +281,36 @@ class PartInertia:
 
 
 @dataclass(frozen=True)
+class LoadingCase:
+    """The whole vehicle with some of its fuel, with or without its payload.
+
+    Attributes:
+        name: Loading, e.g. ``half fuel, no payload``.
+        fuel: Fuel and propellant on board.
+        mass: Mass of the vehicle.
+        cg_from_nose: Longitudinal center of gravity from the nose tip.
+        cg_z: Height of the center of gravity.
+        cg_chord_fraction: Center of gravity behind the leading edge of the reference wing's
+            mean chord, as a fraction of that chord, or None without a placed reference wing.
+        ixx: Moment of inertia about x through the center of gravity.
+        iyy: Moment of inertia about y.
+        izz: Moment of inertia about z.
+        ixz: Product of inertia, integral of x*z dm.
+    """
+
+    name: str
+    fuel: Kilograms
+    mass: Kilograms
+    cg_from_nose: Meters
+    cg_z: Meters
+    cg_chord_fraction: Dimensionless | None
+    ixx: KilogramMetersSquared
+    iyy: KilogramMetersSquared
+    izz: KilogramMetersSquared
+    ixz: KilogramMetersSquared
+
+
+@dataclass(frozen=True)
 class InertiaBuildupResults(BaseAnalysisResults):
     """Mass, center of gravity and inertia of the vehicle, at launch and at burnout.
 
@@ -288,7 +318,8 @@ class InertiaBuildupResults(BaseAnalysisResults):
 
     Attributes:
         body: Shape of the body, for the figure.
-        total_mass: Launch mass.
+        attached: Shapes of the other bodies.
+        total_mass: Launch mass, with full fuel and payload.
         cg_from_nose: Longitudinal center of gravity from the nose tip.
         cg_y: Lateral center of gravity.
         cg_z: Vertical center of gravity.
@@ -299,7 +330,8 @@ class InertiaBuildupResults(BaseAnalysisResults):
         ixz: Product of inertia, integral of x*z dm.
         iyz: Product of inertia, integral of y*z dm.
         radius_of_gyration_pitch: Radius of gyration about y at launch.
-        burnout_total_mass: Mass after the propellant of the solid motors is burnt.
+        burnout_total_mass: Mass with the propellant of the solid motors and the fuel in the
+            tanks used up.
         burnout_cg_from_nose: Longitudinal center of gravity at burnout.
         burnout_cg_y: Lateral center of gravity at burnout.
         burnout_cg_z: Vertical center of gravity at burnout.
@@ -310,6 +342,7 @@ class InertiaBuildupResults(BaseAnalysisResults):
         burnout_ixz: Product of inertia at burnout.
         burnout_iyz: Product of inertia at burnout.
         parts: Mass and inertia of each part.
+        cases: The vehicle with all, half and none of its fuel, each also without payload.
         assumptions: Choices made where the vehicle leaves the inertia open.
     """
 
@@ -322,6 +355,7 @@ class InertiaBuildupResults(BaseAnalysisResults):
     )
 
     body: BodyShape
+    attached: tuple[BodyShape, ...]
     total_mass: Kilograms
     cg_from_nose: Meters
     cg_y: Meters
@@ -344,4 +378,5 @@ class InertiaBuildupResults(BaseAnalysisResults):
     burnout_ixz: KilogramMetersSquared
     burnout_iyz: KilogramMetersSquared
     parts: tuple[PartInertia, ...]
+    cases: tuple[LoadingCase, ...]
     assumptions: tuple[str, ...]

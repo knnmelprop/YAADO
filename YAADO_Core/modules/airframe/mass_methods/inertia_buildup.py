@@ -1,15 +1,16 @@
 """Mass, center of gravity and inertia of the vehicle, built up from its parts.
 
-A part without an ``inertia`` table gets a simple shape: the body from :mod:`outer_shape`,
-motors and turbojets as cylinders, and fins and wings as thin plates. Axes: x aft from the
+A part without an ``inertia`` table gets a simple shape: bodies from :mod:`outer_shape`,
+motors, turbojets and the fuel in tanks as cylinders, and fins and wings as thin plates. Axes: x aft from the
 nose tip, y to starboard, z up.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import numpy as np
@@ -21,13 +22,21 @@ if TYPE_CHECKING:
 from YAADO_Core.ComponentStore import (
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
+    CARGO_COMPONENTS,
+    EQUIPMENT_COMPONENTS,
+    FUEL_TANK_COMPONENTS,
     TURBOJET_COMPONENTS,
     AnyComponent,
+    AnyFuelTankComponent,
     MassProperties,
 )
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
-from YAADO_Core.modules.airframe.containers import InertiaBuildupResults, PartInertia
+from YAADO_Core.modules.airframe.containers import (
+    InertiaBuildupResults,
+    LoadingCase,
+    PartInertia,
+)
 from YAADO_Core.modules.airframe.outer_shape import (
     BodyShape,
     OuterShape,
@@ -48,8 +57,11 @@ CG_AGREEMENT = 0.01
 #: Positions [m] and products of inertia (per trace) below this are rounding noise.
 ROUNDING = 1e-12
 
-#: Cells per segment (nose and cylinder) of the body integration.
+#: Cells per segment (nose, cylinder and tail cone) of the body integration.
 BODY_CELLS = 2000
+
+#: Fuel and propellant left in the loading cases, as fractions of what the vehicle starts with.
+FUEL_FRACTIONS: tuple[tuple[str, float], ...] = (("full", 1.0), ("half fuel", 0.5), ("no fuel", 0.0))
 
 
 @dataclass(frozen=True)
@@ -75,11 +87,15 @@ class NamedPiece:
         name: Component name.
         shape: How its inertia was found.
         piece: Mass, center of gravity and inertia.
+        consumable: Part of the mass that is propellant or fuel [kg].
+        is_payload: Whether the vehicle can fly without it.
     """
 
     name: str
     shape: str
     piece: Piece
+    consumable: float = 0.0
+    is_payload: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,9 +105,11 @@ class MassBuild:
     Attributes:
         body: Body shape, for the figure.
         parts: Named pieces at launch.
-        burnout: Named pieces at burnout, in the same order as ``parts``.
+        burnout: Named pieces with the propellant and the fuel used up.
         launch: The whole vehicle at launch, about its total center of gravity.
         burnout_total: The whole vehicle at burnout.
+        cases: The whole vehicle with less fuel, and without its payload.
+        attached: Other bodies, for the figure.
         assumptions: Choices made where the vehicle leaves the inertia open.
     """
 
@@ -100,6 +118,8 @@ class MassBuild:
     burnout: tuple[NamedPiece, ...]
     launch: Piece
     burnout_total: Piece
+    cases: tuple[LoadingCase, ...]
+    attached: tuple[BodyShape, ...]
     assumptions: tuple[str, ...]
 
 
@@ -139,14 +159,17 @@ def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
 
     Solid: disks of the cross-section. Shell: bands of the surface, the flat base and,
     where the nose base is narrower than the body, the flat ring at the step. The
-    midpoint rule runs inside the nose and the cylinder separately, so the kink at the
-    joint is never straddled.
+    midpoint rule runs inside the nose, the cylinder and the tail cone separately, so the
+    kinks at the joints are never straddled.
     """
     xs: list[float] = []
     masses: list[float] = []
     axials: list[float] = []
     transverses: list[float] = []
-    for start, end in ((0.0, shape.nose_length), (shape.nose_length, shape.length)):
+    stations = [0.0, shape.nose_length, shape.tail_start]
+    if shape.tail_length > 0.0:
+        stations.append(shape.length)
+    for start, end in itertools.pairwise(stations):
         edges = np.linspace(start, end, BODY_CELLS + 1)
         mids = 0.5 * (edges[:-1] + edges[1:])
         dx = np.diff(edges)
@@ -172,11 +195,11 @@ def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
         transverses.extend(transverse)
     if fill == "shell":
         radius, nose_radius = shape.radius, shape.nose_radius
-        base = math.pi * radius**2
+        base = math.pi * shape.base_radius**2
         xs.append(shape.length)
         masses.append(base)
-        axials.append(base * radius**2 / 2.0)
-        transverses.append(base * radius**2 / 4.0)
+        axials.append(base * shape.base_radius**2 / 2.0)
+        transverses.append(base * shape.base_radius**2 / 4.0)
         if radius > nose_radius:
             ring = math.pi * (radius**2 - nose_radius**2)
             xs.append(shape.nose_length)
@@ -235,7 +258,8 @@ def panel_plate(panel: Panel, mass_per_area: float) -> Piece:
 
     The plate is a trapezoid in the plane of the panel. Its points are
     ``x e_x + (root_offset + beta) s``, with ``s`` the span direction, ``beta`` the
-    distance along it from the root and ``x`` the axial position.
+    distance along it from the root and ``x`` the axial position. Incidence and twist are
+    left out: they turn a chord by a few degrees.
 
     Args:
         panel: The panel.
@@ -266,7 +290,18 @@ def panel_plate(panel: Panel, mass_per_area: float) -> Piece:
         + m_xs * (np.outer(along_x, unit) + np.outer(unit, along_x))
     )
     cg = np.array(centroid[1] * along_x + (panel.root_offset + centroid[0]) * unit, dtype=float)
-    return Piece(mass, cg, inertia)
+    return Piece(mass, cg + np.array([0.0, panel.origin_y, panel.origin_z]), inertia)
+
+
+def bodies_piece(shapes: Sequence[BodyShape], mass: float, fill: BodyFill) -> Piece:
+    """A pod or boom, or both of a mirrored pair, where the outer shape puts them."""
+    share = mass / len(shapes)
+    pieces: list[Piece] = []
+    for shape in shapes:
+        centroid, axial, transverse = body_per_unit_mass(shape, fill)
+        cg = np.array(shape.nose_tip) + np.array([centroid, 0.0, 0.0])
+        pieces.append(Piece(share, cg, share * np.diag([axial, transverse, transverse])))
+    return combine(pieces)
 
 
 def surface_piece(panels: Sequence[Panel], mass: float) -> Piece:
@@ -298,16 +333,67 @@ def _moments(piece: Piece) -> tuple[float, ...]:
     return tuple(float(value) for value in (*cg, *np.diag(tensor), *products))
 
 
-def _burnout(named: NamedPiece, propellant: float) -> NamedPiece:
-    """The same piece after its propellant is burnt, with the same center of gravity."""
-    mass = named.piece.mass - propellant
+def _with_fuel(part: NamedPiece, fraction: float) -> NamedPiece | None:
+    """The same part with a fraction of its fuel or propellant left, or None if nothing is.
+
+    Its center of gravity stays, and its inertia shrinks with its mass.
+    """
+    mass = part.piece.mass - (1.0 - fraction) * part.consumable
     if mass <= 0.0:
-        raise ValueError(
-            f"'{named.name}': propellant_mass {propellant:g} kg is not less than its mass "
-            f"{named.piece.mass:g} kg."
+        return None
+    scaled = Piece(mass, part.piece.cg, part.piece.inertia * mass / part.piece.mass)
+    return replace(part, piece=scaled)
+
+
+def _loaded(parts: Sequence[NamedPiece], fraction: float, payload: bool) -> list[NamedPiece]:
+    """The parts on board with a fraction of the fuel left, with or without the payload."""
+    aboard = [_with_fuel(part, fraction) for part in parts if payload or not part.is_payload]
+    return [part for part in aboard if part is not None]
+
+
+def loading_cases(
+    parts: Sequence[NamedPiece], chord: tuple[float, float] | None
+) -> tuple[LoadingCase, ...]:
+    """The vehicle with all, half and none of its fuel, each also without its payload.
+
+    Args:
+        parts: Every part, with full fuel.
+        chord: Leading edge from the nose tip and length of the mean chord [m], if known.
+    """
+    fractions = FUEL_FRACTIONS if any(part.consumable for part in parts) else FUEL_FRACTIONS[:1]
+    loads = (True, False) if any(part.is_payload for part in parts) else (True,)
+    cases: list[LoadingCase] = []
+    for payload, (label, fraction) in itertools.product(loads, fractions):
+        aboard = _loaded(parts, fraction, payload)
+        if not aboard:
+            continue
+        total = combine([part.piece for part in aboard])
+        cg_x, _, cg_z, ixx, iyy, izz, _, ixz, _ = _moments(total)
+        cases.append(
+            LoadingCase(
+                name=label if payload else f"{label}, no payload",
+                fuel=fraction * sum(part.consumable for part in parts),
+                mass=total.mass,
+                cg_from_nose=cg_x,
+                cg_z=cg_z,
+                cg_chord_fraction=None if chord is None else (cg_x - chord[0]) / chord[1],
+                ixx=ixx,
+                iyy=iyy,
+                izz=izz,
+                ixz=ixz,
+            )
         )
-    piece = Piece(mass, named.piece.cg, named.piece.inertia * mass / named.piece.mass)
-    return NamedPiece(named.name, named.shape, piece)
+    return tuple(cases)
+
+
+def _mean_chord(vehicle: BaseVehicleConfig) -> tuple[float, float] | None:
+    """Leading edge from the nose tip and length of the reference wing's mean chord [m]."""
+    if vehicle.reference_wing is None:
+        return None
+    _, wing = vehicle.reference_wing
+    if wing.root_le_from_nose is None:
+        return None
+    return wing.root_le_from_nose + wing.mean_chord_le_offset, wing.mean_aerodynamic_chord
 
 
 def build_mass(
@@ -323,8 +409,8 @@ def build_mass(
     of gravity in ``mass_properties``, unless its own mass already does (see :func:`_body_piece`).
 
     Args:
-        vehicle: Vehicle with one axisymmetric body.
-        body_name: Body to use if the vehicle has more than one.
+        vehicle: Vehicle with an axisymmetric body at the origin.
+        body_name: Main body, if several are at the origin.
         body_fill: ``solid`` for a uniform solid of revolution, ``shell`` for a thin shell.
         components: Comma-separated parts to include. Defaults to every part, except the
             wings that :func:`outer_shape_from_vehicle` leaves out.
@@ -333,10 +419,10 @@ def build_mass(
         The build, with the assumptions made.
 
     Raises:
-        ValueError: If the parts are heavier than the total mass, or a name is unknown.
+        ValueError: If the parts are heavier than the total mass, a motor is lighter than
+            its propellant, or a name is unknown.
     """
-    body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
-    body_key = next(key for key, component in vehicle.bodies.items() if component is body)
+    body_key, body = vehicle.main_body(body_name)
     shape, body_notes = body_shape(body_key, body)
     outer = outer_shape_from_vehicle(vehicle, body_name=body_key)
     everything = vehicle.all_components()
@@ -348,12 +434,19 @@ def build_mass(
         component = everything[key]
         if key == body_key or isinstance(component, MassProperties):
             continue
+        if isinstance(component, FUEL_TANK_COMPONENTS):
+            parts.append(_fuel(key, component))
         if component.mass is None or component.mass.total_mass is None:
             assumptions.append(_no_mass_note(key, component))
             continue
-        panels = [panel for panel in outer.panels if panel.surface == key]
+        shapes: Sequence[Panel] | Sequence[BodyShape]
+        if isinstance(component, BODY_COMPONENTS):
+            shapes = [item for item in outer.attached if item.name == key]
+            shapes = shapes or [body_shape(key, component)[0]]
+        else:
+            shapes = [panel for panel in outer.panels if panel.surface == key]
         mass = component.mass.total_mass
-        parts.append(_part(key, component, component.mass, mass, panels, assumptions))
+        parts.append(_part(key, component, component.mass, mass, shapes, body_fill, assumptions))
 
     if body_key in chosen:
         body_piece = _body_piece(vehicle, shape, body.mass, body_fill, parts, assumptions)
@@ -366,19 +459,17 @@ def build_mass(
             f"{vehicle.total_mass:g} kg of the vehicle."
         )
 
-    burnout: list[NamedPiece] = []
-    for part in parts:
-        source = everything[part.name]
-        if isinstance(source, BOOSTER_COMPONENTS):
-            burnout.append(_burnout(part, source.propellant_mass))
-        else:
-            burnout.append(part)
+    burnout = _loaded(parts, 0.0, payload=True)
+    if not burnout:
+        raise ValueError("Only fuel has a mass: give the body or the vehicle one.")
     return MassBuild(
         body=shape,
         parts=tuple(parts),
         burnout=tuple(burnout),
         launch=combine([part.piece for part in parts]),
         burnout_total=combine([part.piece for part in burnout]),
+        cases=loading_cases(parts, _mean_chord(vehicle)),
+        attached=outer.attached,
         assumptions=tuple(assumptions),
     )
 
@@ -405,10 +496,21 @@ def _chosen_parts(
 
 def _no_mass_note(key: str, component: AnyComponent) -> str:
     """What it means for the buildup that a part has no mass."""
+    if isinstance(component, FUEL_TANK_COMPONENTS):
+        return f"The empty tank '{key}' has no mass of its own, so only its fuel counts."
     note = f"'{key}' has no mass of its own, so it is left out."
     if isinstance(component, BOOSTER_COMPONENTS):
         note += f" Its {component.propellant_mass:g} kg of propellant are still on board at burnout."
     return note
+
+
+def _fuel(key: str, tank: AnyFuelTankComponent) -> NamedPiece:
+    """The fuel of a full tank."""
+    size = _cylinder_size(tank)
+    inertia = np.zeros((3, 3)) if size is None else cylinder_inertia(tank.fuel_mass, *size)
+    piece = Piece(tank.fuel_mass, np.array([tank.cg_from_nose, tank.cg_y, tank.cg_z]), inertia)
+    shape = "point mass" if size is None else "uniform cylinder"
+    return NamedPiece(f"{key} fuel", shape, piece, consumable=tank.fuel_mass)
 
 
 def _part(
@@ -416,31 +518,47 @@ def _part(
     component: AnyComponent,
     data: MassProperties,
     mass: float,
-    panels: Sequence[Panel],
+    shapes: Sequence[Panel] | Sequence[BodyShape],
+    fill: BodyFill,
     assumptions: list[str],
 ) -> NamedPiece:
-    """Piece of one part that is not the body."""
+    """Piece of one part that is not the main body.
+
+    Raises:
+        ValueError: If a motor is not heavier than its propellant.
+    """
     size = _cylinder_size(component)
-    if data.inertia is not None:
-        shape, piece = "given inertia", Piece(mass, np.zeros(3), data.inertia.matrix)
-    elif panels:
+    panels = [shape for shape in shapes if isinstance(shape, Panel)]
+    bodies = [shape for shape in shapes if isinstance(shape, BodyShape)]
+    if panels:
         shape, piece = "thin plates", surface_piece(panels, mass)
+    elif bodies:
+        shape, piece = f"{fill} of revolution", bodies_piece(bodies, mass, fill)
     elif size is not None:
         shape = "uniform cylinder"
         piece = Piece(mass, np.zeros(3), cylinder_inertia(mass, *size))
     else:
         shape, piece = "point mass", point_piece(mass, np.zeros(3))
-        assumptions.append(f"'{key}' has no size or inertia in the vehicle: it is a point mass.")
-    return NamedPiece(key, shape, _placed(piece, data))
+        if data.inertia is None and not isinstance(component, EQUIPMENT_COMPONENTS):
+            assumptions.append(f"'{key}' has no size or inertia in the vehicle: it is a point mass.")
+    if data.inertia is not None:
+        shape, piece = "given inertia", replace(piece, inertia=data.inertia.matrix)
+    propellant = component.propellant_mass if isinstance(component, BOOSTER_COMPONENTS) else 0.0
+    if propellant >= mass:
+        raise ValueError(
+            f"'{key}': propellant_mass {propellant:g} kg is not less than its mass {mass:g} kg."
+        )
+    is_payload = isinstance(component, CARGO_COMPONENTS) and component.is_payload
+    return NamedPiece(key, shape, _placed(piece, data), propellant, is_payload)
 
 
 def _cylinder_size(component: AnyComponent) -> tuple[float, float] | None:
-    """Length and diameter of a motor or turbojet that has them, else None."""
+    """Length and diameter of a motor, turbojet or tank that has them, else None."""
     length: float | None = None
     diameter: float | None = None
     if isinstance(component, BOOSTER_COMPONENTS):
         length, diameter = component.casing_length, component.casing_diameter
-    elif isinstance(component, TURBOJET_COMPONENTS):
+    elif isinstance(component, (*TURBOJET_COMPONENTS, *FUEL_TANK_COMPONENTS)):
         length, diameter = component.length, component.diameter
     return None if length is None or diameter is None else (length, diameter)
 
@@ -547,6 +665,7 @@ def results_from_build(name: str, fidelity: FidelityLevel, build: MassBuild) -> 
         name=name,
         fidelity=fidelity,
         body=build.body,
+        attached=build.attached,
         total_mass=build.launch.mass,
         cg_from_nose=launch[0],
         cg_y=launch[1],
@@ -569,6 +688,7 @@ def results_from_build(name: str, fidelity: FidelityLevel, build: MassBuild) -> 
         burnout_ixz=burnout[7],
         burnout_iyz=burnout[8],
         parts=tuple(_part_row(item) for item in build.parts),
+        cases=build.cases,
         assumptions=build.assumptions,
     )
 
@@ -582,6 +702,57 @@ def format_parts_csv(results: InertiaBuildupResults) -> str:
             f"{part.cg_z:.9g},{part.ixx:.9g},{part.iyy:.9g},{part.izz:.9g}"
         )
     return "\n".join(lines) + "\n"
+
+
+def format_cases_csv(results: InertiaBuildupResults) -> str:
+    """CSV text of the loading cases."""
+    lines = ["case,fuel_kg,mass_kg,cg_x_m,cg_z_m,cg_mean_chord,ixx_kgm2,iyy_kgm2,izz_kgm2,ixz_kgm2"]
+    for case in results.cases:
+        chord = "" if case.cg_chord_fraction is None else f"{case.cg_chord_fraction:.9g}"
+        lines.append(
+            f'"{case.name}",{case.fuel:.9g},{case.mass:.9g},{case.cg_from_nose:.9g},{case.cg_z:.9g},'
+            f"{chord},{case.ixx:.9g},{case.iyy:.9g},{case.izz:.9g},{case.ixz:.9g}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def plot_cg_travel(results: InertiaBuildupResults) -> Figure:
+    """Mass against the center of gravity as the fuel is used, with and without the payload.
+
+    Args:
+        results: Results of the buildup.
+
+    Returns:
+        The matplotlib Figure instance.
+    """
+    import matplotlib.pyplot as plt
+
+    in_chords = all(case.cg_chord_fraction is not None for case in results.cases)
+    fig, ax = plt.subplots(figsize=(6.4, 4.4))
+    for label, marker, bare in (("with payload", "o", False), ("without payload", "s", True)):
+        cases = [case for case in results.cases if case.name.endswith("no payload") == bare]
+        if not cases:
+            continue
+        x = [
+            100.0 * (case.cg_chord_fraction or 0.0) if in_chords else case.cg_from_nose
+            for case in cases
+        ]
+        ax.plot(x, [case.mass for case in cases], marker=marker, lw=1.6, label=label)
+        for position, case in zip(x, cases, strict=True):
+            ax.annotate(
+                case.name.removesuffix(", no payload"), (position, case.mass),
+                xytext=(6, 5), textcoords="offset points", fontsize=8,
+            )
+    ax.set_xlabel(
+        "Center of gravity [% of the mean chord]" if in_chords else "Center of gravity from nose tip [m]"
+    )
+    ax.set_ylabel("Mass [kg]")
+    ax.set_title("Travel of the center of gravity")
+    ax.margins(x=0.18, y=0.12)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, frameon=False)
+    fig.tight_layout()
+    return fig
 
 
 def format_mass_properties_toml(results: InertiaBuildupResults) -> str:
@@ -629,6 +800,11 @@ def plot_breakdown(results: InertiaBuildupResults) -> Figure:
     radius = np.array([body.radius_at(float(v)) for v in x])
     fig, ax = plt.subplots(figsize=(9.0, 3.6))
     ax.fill_between(x, -radius, radius, color="0.88", edgecolor="0.4", lw=1.0)
+    for other in results.attached:
+        x = np.linspace(0.0, other.length, 200)
+        radius = np.array([other.radius_at(float(v)) for v in x])
+        x0, _, z0 = other.nose_tip
+        ax.fill_between(x0 + x, z0 - radius, z0 + radius, color="0.93", edgecolor="0.6", lw=0.8)
     largest = max(part.mass for part in results.parts)
     for part in results.parts:
         label = f"{part.name.replace('_', ' ')}, {part.mass:.4g} kg"
@@ -692,8 +868,8 @@ class InertiaBuildupAnalysis(BaseAnalysis[InertiaBuildupResults]):
         """Build the mass, center of gravity and inertia from the parts.
 
         Args:
-            vehicle: Vehicle with one axisymmetric body.
-            body_name: Body to use if the vehicle has more than one.
+            vehicle: Vehicle with an axisymmetric body at the origin.
+            body_name: Main body, if several are at the origin.
             body_fill: ``solid`` or ``shell``, for a body without an inertia table.
             components: Comma-separated parts to include. Blank takes every part.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.

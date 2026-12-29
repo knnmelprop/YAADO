@@ -4,7 +4,7 @@
 * **Fidelity**: Level 0 (simple shapes, instant)
 * **Status**: Implemented and verified.
 
-Builds the mass, center of gravity and inertia tensor of the vehicle from its parts, at launch and at burnout. 6-DOF flight and dynamic stability need these numbers.
+Builds the mass, center of gravity and inertia tensor of the vehicle from its parts, with all, half and none of its fuel, and without its payload. 6-DOF flight and dynamic stability need these numbers.
 
 ![Mass breakdown of the AGM-84 Harpoon example](images/mass_breakdown.png)
 
@@ -41,10 +41,12 @@ An `inertia` table always wins. Otherwise the part gets a simple shape of unifor
 
 | Part | Shape |
 | :--- | :--- |
-| Body | The nose and cylinder that the mesher uses, as a solid (`body_fill = solid`) or as a thin shell with a flat base (`body_fill = shell`) |
+| Bodies | The nose, cylinder and tail cone that the mesher uses, as a solid (`body_fill = solid`) or as a thin shell with a flat base (`body_fill = shell`). The mass of a mirrored pair is shared by both |
+| Fuel in a tank | Cylinder `length` x `diameter` at the tank's `cg_from_nose`, `cg_y` and `cg_z`; the `mass` of the tank is that of the empty one |
 | Solid motor | Cylinder `casing_length` x `casing_diameter` |
 | Turbojet | Cylinder `length` x `diameter` |
 | Fins and wings | Thin flat plates, with the mass shared by area |
+| Equipment and batteries | Point mass |
 | Ramjet, or a motor without a size | Point mass, listed in the run |
 
 The parts are combined about the total center of gravity with the parallel-axis rule:
@@ -66,21 +68,28 @@ The launch mass and its center of gravity come from `mass_properties`. The body 
 
 Both examples in the Hangar use rule 2, because their `fuselage` holds the mass of the whole vehicle.
 
+## Loading Cases
+
+The results give the mass, center of gravity and inertia with all, half and none of the fuel. The propellant of solid motors counts as fuel. If a part has `is_payload = true`, each case is also given without the payload. The masses in `mass_properties` are those with full fuel and payload.
+
+With a reference wing, the center of gravity is also given behind the leading edge of its mean aerodynamic chord, as a share of that chord. To check the stability over the whole flight, run AVL with the `cg_from_nose` of the foremost and the aftmost case.
+
 ## Options
 
 * **`components`**: names of the parts to include, separated by commas. Blank takes every part that the outer shape places. A wing without `root_le_from_nose` is left out, such as `planar_equivalent` in the Harpoon example, which duplicates the fins.
 * **`body_fill`**: `solid` (default) or `shell`.
-* **`body_name`**: only for a vehicle with several bodies.
+* **`body_name`**: only if several bodies are at the origin.
 
 ## Saved Files
 
 * `mass_properties.toml`: a `[mass_properties]` table with the inertia, to paste into the vehicle file.
 * `parts.csv`: mass, center of gravity and inertia of each part.
 * `mass_breakdown.png`: side view with one marker per part. The marker area is proportional to the mass.
+* `loading_cases.csv` and `cg_travel.png`: the loading cases, for a vehicle with fuel, propellant or payload.
 
 ## Limits
 
 * **Uneven mass in the body:** by rule 2, the body's center of gravity can be far from the center of its shape, but its own inertia is still that of the uniform shape. In the Harpoon example, the two are 1.3 m apart. The pitch inertia is then only a rough estimate. For a better one, give the body its own mass, position and inertia.
-* **Burnout:** each solid motor loses its `propellant_mass` at its own center of gravity, and its inertia shrinks with its mass. Fuel of ramjets and turbojets stays on board.
+* **Fuel and propellant** are used at one point: the center of gravity of the motor or of the full tank. The inertia shrinks with the mass. All tanks empty together.
 * **Thin plates:** fins and wings have no thickness.
 * **Outer shape:** `max_diameter` and `total_length` of the body have no position, so they are not used.

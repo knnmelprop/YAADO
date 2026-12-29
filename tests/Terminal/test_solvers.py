@@ -100,6 +100,7 @@ def test_catalog_lists_only_repaired_solvers() -> None:
         "conical_inlet",
         "multi_shock_inlet",
         "xfoil_polar",
+        "drag_buildup",
         "avl_vortex_lattice",
         "su2_decks",
         "su2",
