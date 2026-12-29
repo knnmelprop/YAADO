@@ -113,6 +113,9 @@ yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver b
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver barrowman_extended \
          --set alpha_deg=8
 
+# Mass, center of gravity and inertia of the parts, at launch and at burnout; writes a mass_properties.toml
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver inertia_buildup
+
 # Supersonic static margin (DATCOM-class build-up) at Mach 2.5
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver datcom_class_stability --set mach=2.5
 

@@ -77,6 +77,22 @@ def test_invalid_values_name_the_field(client: TestClient) -> None:
     assert response.json()["detail"][0]["loc"][-1] == "count"
 
 
+def test_inertia_of_a_part_is_saved_and_checked(client: TestClient, workspace: Path) -> None:
+    vehicle_id = _copy(client)
+    config = client.get("/api/vehicle", params={"id": vehicle_id}).json()["config"]
+    mass = config["propulsion"]["sustainer"]["mass"]
+    mass |= {"cg_z": -0.1, "inertia": {"ixx": 2.0, "iyy": 9.0, "izz": 9.0}}
+    assert client.put("/api/vehicle", params={"id": vehicle_id}, json=config).status_code == 200
+    on_disk = BaseVehicleConfig.from_toml(workspace / "Hangar" / vehicle_id).propulsion["sustainer"].mass
+    assert on_disk is not None and on_disk.inertia is not None
+    assert (on_disk.cg_z, on_disk.inertia.iyy, on_disk.inertia.ixy) == (-0.1, 9.0, 0.0)
+
+    mass["inertia"]["izz"] = 90.0
+    response = client.put("/api/vehicle", params={"id": vehicle_id}, json=config)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == "inertia"
+
+
 def test_a_broken_file_is_listed_with_its_problem(client: TestClient, workspace: Path) -> None:
     (workspace / "Hangar" / "Broken.toml").write_text("name = \n", encoding="utf-8")
     listed = {v["id"]: v for v in client.get("/api/vehicles").json()}

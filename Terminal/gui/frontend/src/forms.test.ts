@@ -89,6 +89,32 @@ describe("component forms", () => {
     expect(checkForm(BODY, { ...values, "mass.total_mass": "5" })).toEqual({ "mass.cg_from_nose": "Enter a value" });
   });
 
+  describe("with a model nested in a nested model", () => {
+    const part = [
+      ...BODY,
+      field("mass.inertia.ixx", { required: true }),
+      field("mass.inertia.iyy", { required: true }),
+      field("mass.inertia.ixy", { default: 0 }),
+    ];
+    const plain = { ...body, mass: { ...body.mass, inertia: null } };
+
+    it("keeps the mass when only the inertia is empty", () => {
+      expect(formToComponent(part, componentToForm(part, plain), plain)).toEqual(plain);
+    });
+
+    it("asks for the rest of a started inertia, and fills the products with their default", () => {
+      const started = { ...componentToForm(part, plain), "mass.inertia.ixx": "2" };
+      expect(checkForm(part, started)).toEqual({ "mass.inertia.iyy": "Enter a value" });
+      const whole = { ...started, "mass.inertia.iyy": "3" };
+      expect(formToComponent(part, whole, plain).mass).toEqual({ ...body.mass, inertia: { ixx: 2, iyy: 3, ixy: 0 } });
+    });
+
+    it("asks for the position of a part that has only an inertia", () => {
+      const values = { ...componentToForm(part, { ...body, mass: null }), "mass.inertia.ixx": "2", "mass.inertia.iyy": "3" };
+      expect(checkForm(part, values)).toEqual({ "mass.cg_from_nose": "Enter a value" });
+    });
+  });
+
   it("names the record and field of a problem in a list", () => {
     const fins = [field("control_surfaces", { kind: "list", items: [field("max_deflection", { maximum: 90 })] })];
     const values = componentToForm(fins, { control_surfaces: [{ max_deflection: 30 }, { max_deflection: 95 }] });

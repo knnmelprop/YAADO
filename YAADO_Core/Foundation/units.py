@@ -29,6 +29,9 @@ Kilograms = Annotated[float, "kg"]
 #: Absolute temperature [K]
 Kelvin = Annotated[float, "K"]
 
+#: Moment of inertia [kg*m^2]
+KilogramMetersSquared = Annotated[float, "kg*m^2"]
+
 # -----------------------------------------------------------------------------
 # Kinematics & Dynamics
 # -----------------------------------------------------------------------------
