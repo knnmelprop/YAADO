@@ -90,7 +90,7 @@ def test_default_registry_holds_only_verified_external_solvers():
     """Verified methods register their solvers: AVL (a Python package), OpenVSP, SU2, XFOIL."""
     import YAADO_Core.modules.airframe.generator_methods.openvsp
     import YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner
-    import YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler
+    import YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner
     import YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner  # noqa: F401
 
     assert DEFAULT_REGISTRY.all_solvers() == ["avl", "openvsp", "su2", "xfoil"]

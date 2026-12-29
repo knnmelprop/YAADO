@@ -136,7 +136,7 @@ class MarkerMesh:
 
 @dataclass(frozen=True)
 class GmshMeshResults(BaseAnalysisResults):
-    """Volume mesh around a vehicle for an inviscid flow solver.
+    """Volume mesh around a vehicle for an inviscid or a viscous flow solver.
 
     Attributes:
         mesh_file: SU2 mesh among the run's artifacts.
@@ -146,11 +146,15 @@ class GmshMeshResults(BaseAnalysisResults):
         left_out: Lifting surfaces that are not in the mesh.
         cells_per_diameter: Cells across the body diameter.
         n_nodes: Mesh nodes.
-        n_tetrahedra: Volume cells.
+        n_tetrahedra: Tetrahedra.
+        n_prisms: Prisms of the boundary-layer cells; 0 in a mesh for inviscid flow.
+        n_layers: Layers of boundary-layer cells.
+        first_layer_height: Height of the cells on the wall, or None without layers.
+        layer_height: Height of all layers away from corners, or None without layers.
         n_wall_triangles: Triangles on the vehicle.
         markers: Boundary markers.
-        min_quality: Smallest signed inverse condition number of the cells (1 is ideal).
-        n_poor: Cells with a poor quality.
+        min_quality: Smallest signed inverse condition number of the tetrahedra (1 is ideal).
+        n_poor: Tetrahedra with a poor quality.
         farfield_radius: Radius of the far field.
         volume: Volume of the whole vehicle.
         wetted_area: Surface area of the whole vehicle without its base.
@@ -173,6 +177,10 @@ class GmshMeshResults(BaseAnalysisResults):
     cells_per_diameter: int
     n_nodes: int
     n_tetrahedra: int
+    n_prisms: int
+    n_layers: int
+    first_layer_height: Meters | None
+    layer_height: Meters | None
     n_wall_triangles: int
     markers: tuple[MarkerMesh, ...]
     min_quality: Dimensionless

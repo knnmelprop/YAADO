@@ -182,6 +182,12 @@ class FlightLogLibrary:
         )
 
 
+def _csv_rows(path: Path) -> list[list[str]]:
+    """Rows of a CSV file. SU2 pads its values, and the quoted names above them, with spaces."""
+    with open(path, newline="", encoding="utf-8") as handle:
+        return [[cell.strip() for cell in row] for row in csv.reader(handle, skipinitialspace=True)]
+
+
 def read_table(path: Path) -> RecordTable:
     """Read a CSV file for viewing, with its numbers as numbers.
 
@@ -192,8 +198,7 @@ def read_table(path: Path) -> RecordTable:
         The first :data:`MAX_TABLE_ROWS` rows, padded to equal length.
     """
     try:
-        with open(path, newline="", encoding="utf-8") as handle:
-            rows = [row for row in csv.reader(handle) if row]
+        rows = [row for row in _csv_rows(path) if row]
     except (UnicodeDecodeError, csv.Error) as exc:
         raise GuiError(f"{path.name} is not a readable table: {exc}") from exc
     width = max((len(row) for row in rows), default=0)
@@ -336,8 +341,7 @@ def _csv_blocks(folder: Path) -> Iterator[_Block]:
     """Sweeps that a run saved as CSV files. A blank line separates tables in one file."""
     for path in sorted((folder / "artifacts").glob("*.csv")):
         try:
-            with open(path, newline="", encoding="utf-8") as handle:
-                lines = list(csv.reader(handle))
+            lines = _csv_rows(path)
         except (UnicodeDecodeError, csv.Error):
             continue
         tables = [list(group) for filled, group in groupby(lines, key=bool) if filled]
