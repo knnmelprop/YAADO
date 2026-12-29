@@ -141,16 +141,18 @@ from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep impo
 from YAADO_Core.modules.wind_tunnel.containers import (
     AvlResults,
     SU2ConfigResults,
-    SU2EulerResults,
+    SU2Results,
     XfoilPolarResults,
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
-from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_runner
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
+    FLOW_MODELS,
+    TURBULENCE_MODELS,
     SU2ConfigGeneration,
 )
-from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import SU2EulerAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner import SU2Analysis
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import XFOILAnalysis
 
@@ -182,7 +184,8 @@ class SolverParam:
         unit: Canonical SI unit string (e.g. deg, m, s).
         param_type: Python type (float, int, bool, str, or tuple for comma-separated floats).
         default: Default value in canonical SI units. ``None`` makes the parameter
-            optional: it may be left blank and the solver resolves the value.
+            optional, unless it is ``required``: it may be left blank and the solver resolves
+            the value.
         description: Informative parameter explanation tooltip/hint.
         min_value: Optional minimum numerical bound.
         max_value: Optional maximum numerical bound.
@@ -190,6 +193,8 @@ class SolverParam:
         choices: Values a ``str`` parameter may take on a given vehicle, offered as a list.
         preselect: Whether the form fills a blank choice with the first entry. Otherwise
             blank stays a valid choice that means ``placeholder``.
+        required: Whether the user must give a value, because no default would be right. The
+            form then starts empty.
     """
 
     name: str
@@ -204,6 +209,7 @@ class SolverParam:
     placeholder: str = ""
     choices: Callable[[BaseVehicleConfig], tuple[Choice, ...]] | None = None
     preselect: bool = False
+    required: bool = False
 
     def parse(self, raw: str) -> Any:
         """Convert text input to this parameter's type and check its bounds.
@@ -215,9 +221,12 @@ class SolverParam:
             The parsed value, or ``None`` for a blank optional parameter.
 
         Raises:
-            ValueError: If the text does not parse or the value is out of bounds.
+            ValueError: If the text does not parse, the value is out of bounds, or a required
+                value is missing.
         """
         text = raw.strip()
+        if not text and self.required:
+            raise ValueError("Enter a value")
         if not text and self.default is None:
             return None
         if self.param_type is bool:
@@ -434,6 +443,81 @@ def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     """How much of the vehicle to mesh."""
     labels = {"auto": "auto: half if symmetric", "half": "half vehicle", "full": "full vehicle"}
     return tuple(Choice(domain, labels[domain]) for domain in GmshMeshAnalysis.DOMAINS)
+
+
+def flow_model_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The equations SU2 can solve."""
+    return tuple(Choice(name, label) for name, (_, label) in FLOW_MODELS.items())
+
+
+def turbulence_model_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
+    """The turbulence models of a RANS run."""
+    return tuple(Choice(name, label) for name, label in TURBULENCE_MODELS.items())
+
+
+#: Choice of the equations, shared by the SU2 run and the decks.
+_FLOW_MODEL_PARAMS: tuple[SolverParam, ...] = (
+    SolverParam(
+        name="flow_model",
+        label="Flow Model",
+        symbol="flow",
+        unit="",
+        param_type=str,
+        default=None,
+        description="euler (no friction), navier_stokes (laminar) or rans (turbulent)",
+        placeholder="required",
+        choices=flow_model_choices,
+        required=True,
+    ),
+    SolverParam(
+        name="turbulence_model",
+        label="Turbulence Model",
+        symbol="turb",
+        unit="",
+        param_type=str,
+        default=None,
+        description="sa or sst. RANS needs one; the other flow models take none",
+        placeholder="none",
+        choices=turbulence_model_choices,
+    ),
+)
+#: Size of the boundary-layer cells, shared by the mesher and the SU2 run.
+_LAYER_PARAMS: tuple[SolverParam, ...] = (
+    SolverParam(
+        name="y_plus",
+        label="First Cell y+",
+        symbol="y+",
+        unit="-",
+        param_type=float,
+        default=GmshMeshAnalysis.DEFAULT_Y_PLUS,
+        description="Height of the first cell at the wall, in viscous units. For viscous flow only",
+        min_value=GmshMeshAnalysis.MIN_Y_PLUS,
+        max_value=GmshMeshAnalysis.MAX_Y_PLUS,
+    ),
+    SolverParam(
+        name="layer_growth",
+        label="Layer Growth",
+        symbol="r",
+        unit="-",
+        param_type=float,
+        default=GmshMeshAnalysis.DEFAULT_LAYER_GROWTH,
+        description="Height of a boundary-layer cell over the one below it. For viscous flow only",
+        min_value=GmshMeshAnalysis.MIN_LAYER_GROWTH,
+        max_value=GmshMeshAnalysis.MAX_LAYER_GROWTH,
+    ),
+    SolverParam(
+        name="n_layers",
+        label="Layers",
+        symbol="n",
+        unit="-",
+        param_type=int,
+        default=None,
+        description="Boundary-layer cells on top of each other. Blank covers the boundary layer",
+        min_value=2,
+        max_value=GmshMeshAnalysis.MAX_LAYERS,
+        placeholder="auto",
+    ),
+)
 
 
 # Motor, wind, rail and thrust-direction options the launch angle sweep shares with the main run.
@@ -1932,14 +2016,14 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
-        solver_id="su2_euler_decks",
-        name="SU2 Euler Config Decks",
+        solver_id="su2_decks",
+        name="SU2 Config Decks",
         discipline="AERODYNAMICS",
         fidelity=SU2ConfigGeneration.fidelity,
         solver_cls=SU2ConfigGeneration,
         description=(
-            "Writes one SU2 Euler deck per Mach number and angle of attack, with the ISA "
-            "freestream and the body's frontal area and diameter as references. Decks only: "
+            "Writes one SU2 deck per Mach number and angle of attack for Euler, laminar or RANS "
+            "flow, with the ISA freestream and the body's frontal area and diameter as references. Decks only: "
             "mesh the vehicle with the Gmsh mesher and run SU2_CFD on each deck yourself."
         ),
         required_components_desc=(
@@ -1956,6 +2040,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("mesh_filename", "-", "Mesh File Expected"),
         ),
         parameters=(
+            *_FLOW_MODEL_PARAMS,
             SolverParam(
                 name="mach_list",
                 label="Mach Numbers",
@@ -2037,15 +2122,16 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
-        solver_id="su2_euler",
-        name="SU2 Euler Flow",
+        solver_id="su2",
+        name="SU2 Flow",
         discipline="AERODYNAMICS",
-        fidelity=SU2EulerAnalysis.fidelity,
-        solver_cls=SU2EulerAnalysis,
+        fidelity=SU2Analysis.fidelity,
+        solver_cls=SU2Analysis,
         description=(
-            "Meshes the vehicle (or takes a saved mesh), runs SU2's compressible Euler solver "
-            "at every Mach number and angle of attack, and reads back drag, lift and pitching "
-            "moment. Fits the normal-force slope and the aerodynamic center per Mach number."
+            "Meshes the vehicle (or takes a saved mesh), runs SU2 at every Mach number and angle "
+            "of attack with the flow model you pick, and reads back drag, lift and pitching "
+            "moment, and the skin friction of viscous flow. Fits the normal-force slope and the "
+            "aerodynamic center per Mach number."
         ),
         required_components_desc=(
             "SU2_CFD v8 on PATH. One axisymmetric body with nose_length, as for the Gmsh mesher, "
@@ -2054,23 +2140,30 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         headline_outputs=(
             ("cd0", "-", "Drag Coefficient near 0 deg"),
             ("cd0_forebody", "-", "Drag Coefficient without Base"),
+            ("cd0_pressure", "-", "Pressure Drag Coefficient"),
+            ("cd0_friction", "-", "Friction Drag Coefficient"),
             ("cn_alpha", "1/rad", "Normal-Force Slope"),
             ("x_ac", "m", "Aerodynamic Center from Nose"),
             ("moment_origin_x", "m", "Moment Reference from Nose"),
             ("n_converged", "-", "Converged Cases"),
-            ("n_tetrahedra", "-", "Mesh Cells"),
+            ("flow_model", "-", "Flow Model"),
+            ("turbulence_model", "-", "Turbulence Model"),
+            ("reynolds", "-", "Reynolds Number"),
+            ("n_tetrahedra", "-", "Tetrahedra"),
+            ("n_prisms", "-", "Boundary-Layer Cells"),
         ),
         parameters=(
+            *_FLOW_MODEL_PARAMS,
             SolverParam(
                 name="mach_list",
                 label="Mach Numbers",
                 symbol="M",
                 unit="-",
                 param_type=tuple,
-                default=SU2EulerAnalysis.DEFAULT_MACH_LIST,
+                default=SU2Analysis.DEFAULT_MACH_LIST,
                 description="Comma-separated freestream Mach numbers, 0.3 to 10",
-                min_value=SU2EulerAnalysis.MIN_MACH,
-                max_value=SU2EulerAnalysis.MAX_MACH,
+                min_value=SU2Analysis.MIN_MACH,
+                max_value=SU2Analysis.MAX_MACH,
             ),
             SolverParam(
                 name="alpha_list_deg",
@@ -2078,7 +2171,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 symbol="α",
                 unit="deg",
                 param_type=tuple,
-                default=SU2EulerAnalysis.DEFAULT_ALPHA_LIST_DEG,
+                default=SU2Analysis.DEFAULT_ALPHA_LIST_DEG,
                 description="Comma-separated; two or more give the normal-force slope",
                 min_value=-30.0,
                 max_value=30.0,
@@ -2089,7 +2182,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 symbol="h",
                 unit="m",
                 param_type=float,
-                default=SU2EulerAnalysis.DEFAULT_ALTITUDE_M,
+                default=SU2Analysis.DEFAULT_ALTITUDE_M,
                 description="ISA altitude of the freestream",
                 min_value=0.0,
                 max_value=80000.0,
@@ -2111,7 +2204,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 symbol="N",
                 unit="-",
                 param_type=int,
-                default=SU2EulerAnalysis.DEFAULT_CELLS_PER_DIAMETER,
+                default=SU2Analysis.DEFAULT_CELLS_PER_DIAMETER,
                 description="Resolution of a new mesh (12 coarse, 16 medium, 24 fine)",
                 min_value=GmshMeshAnalysis.MIN_CELLS_PER_DIAMETER,
                 max_value=GmshMeshAnalysis.MAX_CELLS_PER_DIAMETER,
@@ -2138,16 +2231,17 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.005,
                 max_value=0.49,
             ),
+            *_LAYER_PARAMS,
             SolverParam(
                 name="iterations",
                 label="Iteration Limit",
                 symbol="N_it",
                 unit="-",
                 param_type=int,
-                default=SU2EulerAnalysis.DEFAULT_ITERATIONS,
-                description="Per case; a case stops earlier when its residual has converged",
+                default=SU2Analysis.DEFAULT_ITERATIONS,
+                description="Per case; a case stops earlier when it has converged",
                 min_value=10,
-                max_value=SU2EulerAnalysis.MAX_ITERATIONS,
+                max_value=SU2Analysis.MAX_ITERATIONS,
             ),
             SolverParam(
                 name="threads",
@@ -2176,14 +2270,15 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
     ),
     SolverDescriptor(
         solver_id="gmsh_euler_mesh",
-        name="Gmsh Euler Mesh",
+        name="Gmsh Flow Mesh",
         discipline="AIRFRAME",
         fidelity=GmshMeshAnalysis.fidelity,
         solver_cls=GmshMeshAnalysis,
         description=(
             "Builds the body, fins and wings from the vehicle as one solid and fills the air "
-            "around it with tetrahedra for inviscid flow. Saves the mesh in SU2 format with "
-            "the markers the SU2 decks use, and a STEP file of the vehicle."
+            "around it with tetrahedra, and with thin prisms on the walls for viscous flow if "
+            "you ask for boundary layers. Saves the mesh in SU2 format with the markers the SU2 "
+            "decks use, and a STEP file of the vehicle."
         ),
         required_components_desc=(
             "One axisymmetric body (AxisymmetricBody) with nose_length. Fins need chord_root and "
@@ -2191,6 +2286,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
         headline_outputs=(
             ("n_tetrahedra", "-", "Tetrahedra"),
+            ("n_prisms", "-", "Boundary-Layer Cells"),
+            ("first_layer_height", "m", "First Cell Height"),
+            ("layer_height", "m", "Height of All Layers"),
             ("n_nodes", "-", "Nodes"),
             ("n_wall_triangles", "-", "Triangles on the Vehicle"),
             ("min_quality", "-", "Worst Cell Quality"),
@@ -2234,6 +2332,15 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 preselect=True,
             ),
             SolverParam(
+                name="boundary_layers",
+                label="Boundary Layers",
+                symbol="BL",
+                unit="bool",
+                param_type=bool,
+                default=False,
+                description="Thin prisms on the walls, which viscous flow needs. Set the values below",
+            ),
+            SolverParam(
                 name="fin_roll_deg",
                 label="Fin Roll",
                 symbol="φ",
@@ -2267,6 +2374,29 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=GmshMeshAnalysis.MIN_FARFIELD_LENGTHS,
                 max_value=100.0,
             ),
+            SolverParam(
+                name="mach",
+                label="Layer Mach Number",
+                symbol="M",
+                unit="-",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_MACH,
+                description="Highest Mach number of the flow, which sizes the first cell",
+                min_value=0.01,
+                max_value=10.0,
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Layer Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=GmshMeshAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the flow, which sizes the first cell",
+                min_value=0.0,
+                max_value=80000.0,
+            ),
+            *_LAYER_PARAMS,
             _body_param("Body to mesh, if the vehicle has several"),
         ),
     ),
@@ -3044,7 +3174,7 @@ def check_solver_compatibility(
             return True, f"Ready ({ramjet_name}); no spike_half_angle, so set it below"
         return True, f"Ready ({ramjet_name}, {ramjet.spike_half_angle:g} deg spike)"
 
-    if descriptor.solver_id == "su2_euler_decks":
+    if descriptor.solver_id == "su2_decks":
         bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
         if not bodies:
             return True, "Ready; no body, so set the reference area and length"
@@ -3053,8 +3183,8 @@ def check_solver_compatibility(
         body_name, body = next(iter(bodies.items()))
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 
-    if descriptor.solver_id == "su2_euler":
-        version, problem = su2_euler.su2_status()
+    if descriptor.solver_id == "su2":
+        version, problem = su2_runner.su2_status()
         if problem is not None:
             return False, problem
         saved = len(mesh_file_choices(vehicle))
@@ -3342,10 +3472,10 @@ def _save_run_artifacts(
         logger.save_artifact("sweep.csv", avl_runner.format_sweep_csv(results))
         if results.controls:
             logger.save_artifact("controls.csv", avl_runner.format_controls_csv(results))
-    elif isinstance(results, SU2EulerResults):
-        logger.save_figure(su2_euler.plot_coefficients(results), "coefficients.png", show=False)
-        logger.save_figure(su2_euler.plot_residuals(results), "convergence.png", show=False)
-        logger.save_artifact("coefficients.csv", su2_euler.format_points_csv(results))
+    elif isinstance(results, SU2Results):
+        logger.save_figure(su2_runner.plot_coefficients(results), "coefficients.png", show=False)
+        logger.save_figure(su2_runner.plot_residuals(results), "convergence.png", show=False)
+        logger.save_artifact("coefficients.csv", su2_runner.format_points_csv(results))
     elif isinstance(results, OpenVSPExportResults) and results.stl_file is not None:
         stl = (logger.artifacts_dir / results.stl_file).read_text(encoding="utf-8")
         logger.save_figure(
@@ -3392,7 +3522,7 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
         (
             XfoilPolarResults,
             SU2ConfigResults,
-            SU2EulerResults,
+            SU2Results,
             GmshSliceResults,
             GmshMeshResults,
             OpenVSPExportResults,

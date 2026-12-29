@@ -1,9 +1,10 @@
-"""Tetrahedral mesh around a vehicle for inviscid (Euler) flow, made with Gmsh.
+"""Mesh around a vehicle for inviscid or viscous flow, made with Gmsh.
 
 Builds the vehicle from its components as one OpenCASCADE solid, cuts it out of a sphere
 (half a sphere if the vehicle is symmetric about y = 0), and fills the rest with
 tetrahedra. Cells are smallest on the nose tip and the edges of fins and wings and grow
-linearly toward the far field. The mesh is written in SU2's format with the markers
+linearly toward the far field. For viscous flow, layers of prisms cover the walls first
+(see :mod:`.prism_layers`). The mesh is written in SU2's format with the markers
 ``airframe``, ``base``, ``farfield`` and, for half a vehicle, ``symmetry``; the solid is
 saved as a STEP file.
 
@@ -38,6 +39,16 @@ from YAADO_Core.modules.airframe.gmsh_process import (
     gmsh_problem,
     gmsh_session,
     run_gmsh,
+)
+from YAADO_Core.modules.airframe.mesher_methods.layered_mesh import (
+    SurfaceMesh,
+    fill_outside,
+    write_su2_mesh,
+)
+from YAADO_Core.modules.airframe.mesher_methods.prism_layers import (
+    LayerSizing,
+    grow_prisms,
+    size_layers,
 )
 from YAADO_Core.modules.airframe.outer_shape import (
     BodyShape,
@@ -83,6 +94,7 @@ class MeshJob:
         farfield_lengths: Radius of the far field in body lengths.
         mesh_path: SU2 mesh to write.
         step_path: STEP file of the vehicle to write.
+        layers: Boundary-layer cells on the walls, or None for inviscid flow.
     """
 
     shape: OuterShape
@@ -91,6 +103,7 @@ class MeshJob:
     farfield_lengths: float
     mesh_path: str
     step_path: str
+    layers: LayerSizing | None = None
 
 
 @dataclass(frozen=True)
@@ -99,19 +112,24 @@ class MeshedVehicle:
 
     Attributes:
         n_nodes: Mesh nodes.
-        n_tetrahedra: Volume cells.
+        n_tetrahedra: Tetrahedra.
+        n_prisms: Prisms of the boundary-layer cells.
+        n_thinned: Wall nodes with thinner layers than asked for.
         markers: Triangles and area of each boundary marker.
         volume: Volume of the whole vehicle from the CAD kernel [m^3].
         wetted_area: Surface area of the whole vehicle without its base [m^2].
         base_area: Area of the base of the whole vehicle [m^2].
-        min_quality: Smallest signed inverse condition number of the cells.
-        n_poor: Cells with a quality below :attr:`GmshMeshAnalysis.POOR_QUALITY`.
+        min_quality: Smallest signed inverse condition number of the tetrahedra.
+        n_poor: Tetrahedra with a quality below :attr:`GmshMeshAnalysis.POOR_QUALITY`.
         wall: Corners of the airframe and base triangles, (n, 3, 3).
         symmetry: Corners of the symmetry plane triangles, (n, 3, 3).
+        layer_sides: Corners of the prism sides on the symmetry plane, (n, 4, 3).
     """
 
     n_nodes: int
     n_tetrahedra: int
+    n_prisms: int
+    n_thinned: int
     markers: tuple[MarkerMesh, ...]
     volume: float
     wetted_area: float
@@ -120,6 +138,7 @@ class MeshedVehicle:
     n_poor: int
     wall: Triangles
     symmetry: Triangles
+    layer_sides: Triangles
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +506,12 @@ class _SizeFields:
             self._gmsh.option.setNumber(f"Mesh.MeshSize{option}", 0)
 
 
+def _largest_cell(job: MeshJob, farfield_radius: float) -> float:
+    """Cell size at the far field [m]."""
+    growth = _VOLUME_GROWTH * GmshMeshAnalysis.DEFAULT_CELLS_PER_DIAMETER / job.cells_per_diameter
+    return min(growth, _MAX_VOLUME_GROWTH) * farfield_radius
+
+
 def _set_cell_sizes(
     gmsh: ModuleType, shape: OuterShape, boundary: _Boundary, job: MeshJob, farfield_radius: float
 ) -> None:
@@ -494,8 +519,7 @@ def _set_cell_sizes(
     body = shape.body
     walls = [*boundary.airframe, *boundary.base]
     body_size = 2.0 * body.radius / job.cells_per_diameter
-    growth = _VOLUME_GROWTH * GmshMeshAnalysis.DEFAULT_CELLS_PER_DIAMETER / job.cells_per_diameter
-    fields = _SizeFields(gmsh, walls, min(growth, _MAX_VOLUME_GROWTH) * farfield_radius)
+    fields = _SizeFields(gmsh, walls, _largest_cell(job, farfield_radius))
     fields.on_surfaces(walls, body_size)
 
     panel_sizes = {
@@ -603,6 +627,122 @@ def boundary_is_closed(
     return bool(counts.max() <= 2) and np.array_equal(rows[counts == 1], expected)
 
 
+@dataclass(frozen=True)
+class _Mesh:
+    """Mesh of the flow domain in numbers.
+
+    Attributes:
+        positions: Nodes [m], by node number.
+        triangles: Node numbers of the boundary triangles of every marker.
+        n_nodes: Nodes in use.
+        n_tetrahedra: Tetrahedra.
+        n_prisms: Prisms.
+        n_thinned: Wall nodes with thinner layers than asked for.
+        min_quality: Worst quality of the tetrahedra.
+        n_poor: Tetrahedra with a poor quality.
+        layer_sides: Node numbers of the prism sides on the symmetry plane, (n, 4).
+    """
+
+    positions: npt.NDArray[np.float64]
+    triangles: dict[str, npt.NDArray[np.int64]]
+    n_nodes: int
+    n_tetrahedra: int
+    n_prisms: int
+    n_thinned: int
+    min_quality: float
+    n_poor: int
+    layer_sides: npt.NDArray[np.int64]
+
+
+def _node_positions(gmsh: ModuleType) -> npt.NDArray[np.float64]:
+    """Positions of the mesh nodes, indexed by node number."""
+    node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    positions = np.empty((int(node_tags.max()) + 1, 3))
+    positions[np.asarray(node_tags, dtype=np.int64)] = np.asarray(coordinates).reshape(-1, 3)
+    return positions
+
+
+def _mesh_tetrahedra(gmsh: ModuleType, job: MeshJob, boundary: _Boundary) -> _Mesh:
+    """Fill the flow domain with tetrahedra up to the walls and write the mesh."""
+    gmsh.model.mesh.generate(3)
+    # The default optimizer leaves slivers along fin roots; Netgen's removes them.
+    gmsh.model.mesh.optimize("Netgen")
+    cell_tags, cell_nodes = gmsh.model.mesh.getElementsByType(4)
+    tetrahedra = np.asarray(cell_nodes, dtype=np.int64).reshape(-1, 4)
+    triangles = {name: _marker_triangles(gmsh, tags) for name, tags in boundary.named()}
+    if not boundary_is_closed(tetrahedra, np.vstack(list(triangles.values()))):
+        raise GmshError(f"The mesh around '{job.shape.vehicle}' is not watertight")
+    quality = np.asarray(gmsh.model.mesh.getElementQualities(cell_tags, "minSICN"))
+    gmsh.write(job.mesh_path)
+    return _Mesh(
+        positions=_node_positions(gmsh),
+        triangles=triangles,
+        n_nodes=len(np.unique(tetrahedra)),
+        n_tetrahedra=len(tetrahedra),
+        n_prisms=0,
+        n_thinned=0,
+        min_quality=float(quality.min()),
+        n_poor=int((quality < GmshMeshAnalysis.POOR_QUALITY).sum()),
+        layer_sides=np.empty((0, 4), dtype=np.int64),
+    )
+
+
+def _mesh_with_layers(
+    gmsh: ModuleType, job: MeshJob, boundary: _Boundary, fluid: int, farfield_radius: float,
+    sizing: LayerSizing,
+) -> _Mesh:
+    """Grow boundary-layer cells on the walls, fill the rest and write the mesh."""
+    gmsh.model.mesh.generate(2)
+    # Out of the fluid is into the vehicle; the layers need triangles that face the flow.
+    gmsh.model.mesh.setOutwardOrientation(fluid)
+    positions = _node_positions(gmsh)
+    walls = {
+        name: _marker_triangles(gmsh, tags)[:, ::-1]
+        for name, tags in boundary.named()
+        if name in (AIRFRAME, BASE)
+    }
+    wall = SurfaceMesh.from_numbered(positions, np.vstack(list(walls.values())))
+    farfield = SurfaceMesh.from_numbered(positions, _marker_triangles(gmsh, boundary.farfield))
+    owner = np.repeat(list(walls), [len(triangles) for triangles in walls.values()])
+    tolerance = _LENGTH_TOLERANCE * job.shape.body.length
+    layers = grow_prisms(
+        wall.points,
+        wall.triangles,
+        first_height=sizing.first_height,
+        growth=sizing.growth,
+        n_layers=sizing.n_layers,
+        on_symmetry=np.abs(wall.points[:, 1]) < tolerance if job.half else None,
+    )
+    symmetry = SYMMETRY if job.half else None
+    mesh = fill_outside(
+        gmsh,
+        layers,
+        {name: owner == name for name in walls},
+        farfield,
+        farfield_marker=FARFIELD,
+        symmetry_marker=symmetry,
+        reach=farfield_radius,
+        largest=_largest_cell(job, farfield_radius),
+        poor_quality=GmshMeshAnalysis.POOR_QUALITY,
+    )
+    shell = layers.triangles + layers.n_layers * len(wall.points)
+    outside = [triangles for name, triangles in mesh.triangles.items() if name not in walls]
+    if not boundary_is_closed(mesh.tetrahedra, np.vstack([shell, *outside])):
+        raise GmshError(f"The mesh around '{job.shape.vehicle}' is not watertight")
+    write_su2_mesh(mesh, symmetry, Path(job.mesh_path))
+    return _Mesh(
+        positions=mesh.points,
+        triangles=mesh.triangles,
+        n_nodes=len(mesh.points),
+        n_tetrahedra=len(mesh.tetrahedra),
+        n_prisms=len(mesh.prisms),
+        n_thinned=layers.n_thinned,
+        min_quality=mesh.min_quality,
+        n_poor=mesh.n_poor,
+        layer_sides=mesh.symmetry_quads,
+    )
+
+
 def mesh_vehicle(job: MeshJob) -> MeshedVehicle:
     """Build and mesh a vehicle; runs in the Gmsh child process.
 
@@ -646,22 +786,15 @@ def mesh_vehicle(job: MeshJob) -> MeshedVehicle:
         _set_cell_sizes(gmsh, shape, boundary, job, radius)
         gmsh.option.setNumber("Mesh.Algorithm", 6)
         gmsh.option.setNumber("Mesh.Algorithm3D", 1)
-        gmsh.model.mesh.generate(3)
-        # The default optimizer leaves slivers along fin roots; Netgen's removes them.
-        gmsh.model.mesh.optimize("Netgen")
-
-        node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
-        positions = np.empty((int(node_tags.max()) + 1, 3))
-        positions[np.asarray(node_tags, dtype=np.int64)] = np.asarray(coordinates).reshape(-1, 3)
-        cell_tags, cell_nodes = gmsh.model.mesh.getElementsByType(4)
-        tetrahedra = np.asarray(cell_nodes, dtype=np.int64).reshape(-1, 4)
-        triangles = {name: _marker_triangles(gmsh, tags) for name, tags in boundary.named()}
-        if not boundary_is_closed(tetrahedra, np.vstack(list(triangles.values()))):
-            raise GmshError(f"The mesh around '{shape.vehicle}' is not watertight")
+        mesh = (
+            _mesh_tetrahedra(gmsh, job, boundary)
+            if job.layers is None
+            else _mesh_with_layers(gmsh, job, boundary, domain[0][1], radius, job.layers)
+        )
 
         markers = []
-        for name, nodes in triangles.items():
-            corners = positions[nodes]
+        for name, nodes in mesh.triangles.items():
+            corners = mesh.positions[nodes]
             normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
             area = float(np.linalg.norm(normals, axis=1).sum() / 2.0)
             markers.append(MarkerMesh(name, len(nodes), area))
@@ -669,26 +802,29 @@ def mesh_vehicle(job: MeshJob) -> MeshedVehicle:
                 raise GmshError(
                     f"The meshed {name} area {area:.4g} m^2 misses the CAD area {areas[name]:.4g} m^2"
                 )
-        quality = np.asarray(gmsh.model.mesh.getElementQualities(cell_tags, "minSICN"))
-        gmsh.write(job.mesh_path)
-
-        wall = np.vstack([triangles[name] for name in (AIRFRAME, BASE) if name in triangles])
+        wall = np.vstack(
+            [mesh.triangles[name] for name in (AIRFRAME, BASE) if name in mesh.triangles]
+        )
+        symmetry = mesh.triangles.get(SYMMETRY, np.empty((0, 3), dtype=np.int64))
         return MeshedVehicle(
-            n_nodes=len(np.unique(tetrahedra)),
-            n_tetrahedra=len(tetrahedra),
+            n_nodes=mesh.n_nodes,
+            n_tetrahedra=mesh.n_tetrahedra,
+            n_prisms=mesh.n_prisms,
+            n_thinned=mesh.n_thinned,
             markers=tuple(markers),
             volume=volume,
             wetted_area=sides * areas[AIRFRAME],
             base_area=sides * areas.get(BASE, 0.0),
-            min_quality=float(quality.min()),
-            n_poor=int((quality < GmshMeshAnalysis.POOR_QUALITY).sum()),
-            wall=positions[wall],
-            symmetry=positions[triangles.get(SYMMETRY, np.empty((0, 3), dtype=np.int64))],
+            min_quality=mesh.min_quality,
+            n_poor=mesh.n_poor,
+            wall=mesh.positions[wall],
+            symmetry=mesh.positions[symmetry],
+            layer_sides=mesh.positions[mesh.layer_sides],
         )
 
 
 class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
-    """Tetrahedral Euler mesh around a vehicle, built from its components.
+    """Mesh around a vehicle for inviscid or viscous flow, built from its components.
 
     Example:
         analysis = GmshMeshAnalysis()
@@ -707,6 +843,15 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
     MAX_CELLS_PER_DIAMETER: ClassVar[int] = 64
     MIN_FARFIELD_LENGTHS: ClassVar[float] = 2.0
     DOMAINS: ClassVar[tuple[str, ...]] = ("auto", "half", "full")
+    DEFAULT_MACH: ClassVar[float] = 2.0
+    DEFAULT_ALTITUDE_M: ClassVar[float] = 0.0
+    DEFAULT_Y_PLUS: ClassVar[float] = 1.0
+    DEFAULT_LAYER_GROWTH: ClassVar[float] = 1.2
+    MIN_Y_PLUS: ClassVar[float] = 0.05
+    MAX_Y_PLUS: ClassVar[float] = 300.0
+    MIN_LAYER_GROWTH: ClassVar[float] = 1.05
+    MAX_LAYER_GROWTH: ClassVar[float] = 1.6
+    MAX_LAYERS: ClassVar[int] = 120
     #: Cells below this quality are counted and reported.
     POOR_QUALITY: ClassVar[float] = 0.05
 
@@ -716,6 +861,7 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
         self._half = False
         self._cells_per_diameter = self.DEFAULT_CELLS_PER_DIAMETER
         self._farfield_lengths = self.DEFAULT_FARFIELD_LENGTHS
+        self._layers: LayerSizing | None = None
 
     def _setup(
         self,
@@ -728,6 +874,12 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
         fin_roll_deg: float | None = None,
         fin_thickness_ratio: float = DEFAULT_FIN_THICKNESS_RATIO,
         body_name: str | None = None,
+        boundary_layers: bool = False,
+        mach: float = DEFAULT_MACH,
+        altitude_m: float = DEFAULT_ALTITUDE_M,
+        y_plus: float = DEFAULT_Y_PLUS,
+        layer_growth: float = DEFAULT_LAYER_GROWTH,
+        n_layers: int | None = None,
         **kwargs: Any,
     ) -> None:
         """Resolve the vehicle shape and the mesh settings.
@@ -743,6 +895,13 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
                 even set and one fin up for an odd set.
             fin_thickness_ratio: Thickness over chord of fins that give none.
             body_name: Body to use if the vehicle has more than one.
+            boundary_layers: Whether prisms cover the walls, as viscous flow needs. The
+                settings below apply only then.
+            mach: Mach number that sizes the first cell.
+            altitude_m: ISA altitude that sizes the first cell [m].
+            y_plus: Wanted y+ of the first node off the wall.
+            layer_growth: Height of a cell over the one below it.
+            n_layers: Number of layers. Defaults to as many as cover the boundary layer.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
@@ -783,6 +942,11 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
         self._half = domain == "half" or (domain == "auto" and shape.has_symmetry_plane)
         self._cells_per_diameter = cells_per_diameter
         self._farfield_lengths = farfield_lengths
+        self._layers = (
+            self._size_layers(shape.body.length, mach, altitude_m, y_plus, layer_growth, n_layers)
+            if boundary_layers
+            else None
+        )
         self.logger.info(
             "Meshing '%s' (%s): body and %d panels, %d cells per diameter",
             vehicle.name,
@@ -790,6 +954,35 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
             len(shape.panels),
             cells_per_diameter,
         )
+
+    def _size_layers(
+        self, length: float, mach: float, altitude_m: float, y_plus: float, growth: float,
+        n_layers: int | None,
+    ) -> LayerSizing:
+        """Check the boundary-layer settings and size the cells."""
+        if mach <= 0.0:
+            raise ValueError(f"mach must be positive, got {mach:g}")
+        if not self.MIN_Y_PLUS <= y_plus <= self.MAX_Y_PLUS:
+            raise ValueError(f"y_plus must be within {self.MIN_Y_PLUS:g} and {self.MAX_Y_PLUS:g}")
+        if not self.MIN_LAYER_GROWTH <= growth <= self.MAX_LAYER_GROWTH:
+            raise ValueError(
+                f"layer_growth must be within {self.MIN_LAYER_GROWTH:g} and {self.MAX_LAYER_GROWTH:g}"
+            )
+        if n_layers is not None and not 2 <= n_layers <= self.MAX_LAYERS:
+            raise ValueError(f"n_layers must be within 2 and {self.MAX_LAYERS}")
+        layers = size_layers(
+            mach, altitude_m, length, y_plus=y_plus, growth=growth, n_layers=n_layers
+        )
+        if layers.n_layers > self.MAX_LAYERS:
+            raise ValueError(
+                f"The boundary layer needs {layers.n_layers} layers, more than {self.MAX_LAYERS}: "
+                "raise layer_growth or y_plus"
+            )
+        self.logger.info(
+            "Boundary-layer cells: %d layers from %.3g m, %.3g m in all, for y+ %.3g at Reynolds %.3g",
+            layers.n_layers, layers.first_height, layers.total_height, y_plus, layers.reynolds,
+        )
+        return layers
 
     @property
     def is_half(self) -> bool:
@@ -822,6 +1015,7 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
             farfield_lengths=self._farfield_lengths,
             mesh_path=str((folder / MESH_FILENAME).resolve()),
             step_path=str((folder / STEP_FILENAME).resolve()),
+            layers=self._layers,
         )
         outcome = run_gmsh(mesh_vehicle, job, cancel_token=self.cancel_token)
         mesh = outcome.value
@@ -829,13 +1023,20 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
         if self.logger.enabled:
             self.logger.save_figure(plot_mesh(mesh, shape), "mesh.png", show=False)
         self.logger.info(
-            "%d nodes, %d tetrahedra, worst quality %.3f", mesh.n_nodes, mesh.n_tetrahedra, mesh.min_quality
+            "%d nodes, %d tetrahedra, %d prisms, worst tetrahedron %.3f",
+            mesh.n_nodes, mesh.n_tetrahedra, mesh.n_prisms, mesh.min_quality,
         )
         assumptions = list(shape.assumptions)
         if mesh.n_poor:
             assumptions.append(
-                f"{mesh.n_poor} of {mesh.n_tetrahedra} cells have a quality below "
+                f"{mesh.n_poor} of {mesh.n_tetrahedra} tetrahedra have a quality below "
                 f"{self.POOR_QUALITY:g} (worst {mesh.min_quality:.2g})."
+            )
+        layers = self._layers
+        if mesh.n_thinned:
+            assumptions.append(
+                f"The boundary-layer cells are thinner than asked at {mesh.n_thinned} wall nodes, "
+                "next to corners and edges."
             )
         markers = {marker.name: marker for marker in mesh.markers}
         return GmshMeshResults(
@@ -849,6 +1050,10 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
             cells_per_diameter=self._cells_per_diameter,
             n_nodes=mesh.n_nodes,
             n_tetrahedra=mesh.n_tetrahedra,
+            n_prisms=mesh.n_prisms,
+            n_layers=layers.n_layers if layers else 0,
+            first_layer_height=layers.first_height if layers else None,
+            layer_height=layers.total_height if layers else None,
             n_wall_triangles=sum(markers[name].n_triangles for name in (AIRFRAME, BASE) if name in markers),
             markers=mesh.markers,
             min_quality=mesh.min_quality,
@@ -914,6 +1119,9 @@ def plot_mesh(mesh: MeshedVehicle, shape: OuterShape) -> Figure:
     axes[0, 1].set(xlabel="y [m]", ylabel="z [m]", title="From behind")
     around = mesh.symmetry if len(mesh.symmetry) else mesh.wall
     title = "Symmetry plane" if len(mesh.symmetry) else "Surface mesh"
+    if len(mesh.layer_sides):
+        for ax in axes[1]:
+            draw(ax, mesh.layer_sides, (0, 2), "bisque", 1)
     draw(axes[1, 0], around, (0, 2), "white", 1)
     margin = 1.5 * shape.max_radius
     axes[1, 0].set(xlabel="x [m]", ylabel="z [m]", title=f"{title} around the vehicle")
@@ -923,6 +1131,9 @@ def plot_mesh(mesh: MeshedVehicle, shape: OuterShape) -> Figure:
     axes[1, 1].set(xlabel="x [m]", ylabel="z [m]", title="Nose")
     axes[1, 1].set_xlim(-0.3 * body.nose_length, 1.2 * body.nose_length)
     axes[1, 1].set_ylim(-0.75 * body.nose_length, 0.75 * body.nose_length)
-    fig.suptitle(f"{shape.vehicle}: {mesh.n_tetrahedra:,} tetrahedra, {mesh.n_nodes:,} nodes")
+    prisms = f"{mesh.n_prisms:,} prisms, " if mesh.n_prisms else ""
+    fig.suptitle(
+        f"{shape.vehicle}: {mesh.n_tetrahedra:,} tetrahedra, {prisms}{mesh.n_nodes:,} nodes"
+    )
     fig.tight_layout()
     return fig

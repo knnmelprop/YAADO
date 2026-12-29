@@ -1,11 +1,11 @@
-"""SU2 Euler configuration decks for a Mach number and angle-of-attack grid.
+"""SU2 configuration decks for a Mach number and angle-of-attack grid.
 
 Writes one SU2 ``.cfg`` deck per (Mach, angle of attack) pair for SU2's compressible
-Euler solver. The freestream state comes from the ISA atmosphere at the chosen altitude,
-and the force and moment references from the vehicle: the body's frontal area and
-diameter, about the vehicle CG, unless overridden (for example with a wing area and
-mean chord). The decks name the mesh and the markers that the Gmsh mesher writes. This
-module does not run SU2; that is tracked in issue #44.
+Euler, laminar Navier-Stokes or RANS solver. The freestream state comes from the ISA
+atmosphere at the chosen altitude, and the force and moment references from the vehicle:
+the body's frontal area and diameter, about the vehicle CG, unless overridden (for example
+with a wing area and mean chord). The decks name the mesh and the markers that the Gmsh
+mesher writes. ``su2_runner`` runs them.
 
 Reference:
     Economon, T. D. et al., "SU2: An Open-Source Suite for Multiphysics Simulation and
@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 from YAADO_Core.ComponentStore import AERO_COMPONENTS, BODY_COMPONENTS
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.atmosphere import AtmosphereState, isa_atmosphere
+from YAADO_Core.Foundation.constants import SUTHERLAND_MU0, SUTHERLAND_T, T0_ISA
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
     AIRFRAME,
@@ -34,29 +35,170 @@ from YAADO_Core.modules.wind_tunnel.containers import SU2Case, SU2ConfigResults
 
 MANIFEST_FILENAME = "run_manifest.json"
 
-#: Solver numerics shared by every deck (Euler, JST scheme, residual convergence).
-#: Option names follow SU2 v8; a test has SU2_CFD read every deck.
+#: Flow models by setting, with SU2's name of the solver and the name shown to the user.
+FLOW_MODELS: dict[str, tuple[str, str]] = {
+    "euler": ("EULER", "Euler"),
+    "navier_stokes": ("NAVIER_STOKES", "Laminar Navier-Stokes"),
+    "rans": ("RANS", "RANS"),
+}
+#: Turbulence models of ``rans`` by setting, with the name shown to the user.
+TURBULENCE_MODELS: dict[str, str] = {"sa": "Spalart-Allmaras", "sst": "Menter SST"}
+
+#: Numerics shared by every deck. Option names follow SU2 v8; a test has SU2_CFD read a deck
+#: of every flow model.
 SOLVER_SETTINGS: tuple[tuple[str, str], ...] = (
-    ("SOLVER", "EULER"),
     ("MATH_PROBLEM", "DIRECT"),
     ("REF_DIMENSIONALIZATION", "DIMENSIONAL"),
-    ("MARKER_EULER", f"( {AIRFRAME}, {BASE} )"),
     ("MARKER_FAR", f"( {FARFIELD} )"),
     ("MARKER_MONITORING", f"( {AIRFRAME}, {BASE} )"),
     ("MARKER_PLOTTING", f"( {AIRFRAME}, {BASE} )"),
     ("CONV_NUM_METHOD_FLOW", "JST"),
-    ("NUM_METHOD_GRAD", "WEIGHTED_LEAST_SQUARES"),
     ("CFL_NUMBER", "5.0"),
-    ("CONV_FIELD", "RMS_DENSITY"),
     ("HISTORY_OUTPUT", "(ITER, RMS_RES, AERO_COEFF, AERO_COEFF_SURF)"),
 )
 #: Largest number of iterations of a deck.
 DEFAULT_ITERATIONS = 5000
 #: A case has converged when the density residual is this many orders below the
-#: freestream density.
+#: freestream density, ...
 RESIDUAL_ORDERS = 8.0
+#: ... or when the drag coefficient stays within this fraction of itself ...
+DRAG_TOLERANCE = 1e-3
+#: ... over this many iterations.
+DRAG_WINDOW = 200
 #: Files a deck writes: a restart, the volume and surface solutions, and surface values.
 DECK_OUTPUT_FILES = "(RESTART, PARAVIEW, SURFACE_PARAVIEW, SURFACE_CSV)"
+
+#: Extra lines of an inviscid deck.
+_EULER_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("MARKER_EULER", f"( {AIRFRAME}, {BASE} )"),
+    ("NUM_METHOD_GRAD", "WEIGHTED_LEAST_SQUARES"),
+    ("CONV_FIELD", "RMS_DENSITY"),
+)
+#: Extra lines of a viscous deck: adiabatic no-slip walls, Sutherland viscosity as in the ISA,
+#: and a CFL number that grows, as the thin wall cells need. SU2's Cauchy value is the mean
+#: relative change per iteration, so the drag cannot drift further than DRAG_TOLERANCE.
+_VISCOUS_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("MARKER_HEATFLUX", f"( {AIRFRAME}, 0.0, {BASE}, 0.0 )"),
+    ("INIT_OPTION", "TD_CONDITIONS"),
+    ("VISCOSITY_MODEL", "SUTHERLAND"),
+    ("MU_REF", f"{SUTHERLAND_MU0:g}"),
+    ("MU_T_REF", f"{T0_ISA:g}"),
+    ("SUTHERLAND_CONSTANT", f"{SUTHERLAND_T:g}"),
+    ("NUM_METHOD_GRAD", "GREEN_GAUSS"),
+    ("CFL_ADAPT", "YES"),
+    ("CFL_ADAPT_PARAM", "( 0.1, 1.2, 1.0, 100.0, 0.001 )"),
+    ("LINEAR_SOLVER", "FGMRES"),
+    ("LINEAR_SOLVER_PREC", "ILU"),
+    ("LINEAR_SOLVER_ERROR", "1E-2"),
+    ("LINEAR_SOLVER_ITER", "10"),
+    ("CONV_FIELD", "DRAG"),
+    ("CONV_CAUCHY_ELEMS", f"{DRAG_WINDOW}"),
+    ("CONV_CAUCHY_EPS", f"{DRAG_TOLERANCE / DRAG_WINDOW:g}"),
+    ("CONV_STARTITER", f"{DRAG_WINDOW}"),
+    ("WRT_FORCES_BREAKDOWN", "YES"),
+)
+#: Extra lines of a RANS deck: first-order upwind turbulence equations.
+_RANS_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("CONV_NUM_METHOD_TURB", "SCALAR_UPWIND"),
+    ("MUSCL_TURB", "NO"),
+    ("TIME_DISCRE_TURB", "EULER_IMPLICIT"),
+)
+#: Extra lines of each turbulence model. The SST freestream is the calm atmosphere: with
+#: 0.1% turbulence its specific dissipation is a few times speed over length, as Menter asks.
+_TURBULENCE_SETTINGS: dict[str, tuple[tuple[str, str], ...]] = {
+    "sa": (("KIND_TURB_MODEL", "SA"),),
+    "sst": (
+        ("KIND_TURB_MODEL", "SST"),
+        ("SST_OPTIONS", "V2003m"),
+        ("FREESTREAM_TURBULENCEINTENSITY", "0.001"),
+        ("FREESTREAM_TURB2LAMVISCRATIO", "10.0"),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class FlowModel:
+    """Equations that SU2 solves.
+
+    Attributes:
+        name: A key of ``FLOW_MODELS``.
+        turbulence: A key of ``TURBULENCE_MODELS`` for ``rans``, else None.
+    """
+
+    name: str
+    turbulence: str | None = None
+
+    @property
+    def is_viscous(self) -> bool:
+        """Whether the walls hold the flow, so that the mesh needs boundary-layer cells."""
+        return self.name != "euler"
+
+    @property
+    def label(self) -> str:
+        """Name shown to the user."""
+        name = FLOW_MODELS[self.name][1]
+        return f"{name}, {TURBULENCE_MODELS[self.turbulence]}" if self.turbulence else name
+
+    @property
+    def settings(self) -> tuple[tuple[str, str], ...]:
+        """Deck lines that depend on the model."""
+        solver = (("SOLVER", FLOW_MODELS[self.name][0]),)
+        if not self.is_viscous:
+            return solver + _EULER_SETTINGS
+        if self.turbulence is None:
+            return solver + _VISCOUS_SETTINGS
+        return solver + _TURBULENCE_SETTINGS[self.turbulence] + _VISCOUS_SETTINGS + _RANS_SETTINGS
+
+
+def resolve_flow_model(flow_model: str | None, turbulence_model: str | None) -> FlowModel:
+    """Check the user's choice of the equations.
+
+    Args:
+        flow_model: A key of ``FLOW_MODELS``. There is no default: each model gives a
+            different kind of result.
+        turbulence_model: A key of ``TURBULENCE_MODELS``, for ``rans`` only.
+
+    Returns:
+        The flow model.
+
+    Raises:
+        ValueError: If a choice is missing, unknown or does not apply.
+    """
+    models, turbulence = ", ".join(FLOW_MODELS), ", ".join(TURBULENCE_MODELS)
+    if not flow_model:
+        raise ValueError(f"Set flow_model: one of {models}")
+    if flow_model not in FLOW_MODELS:
+        raise ValueError(f"flow_model must be one of {models}, got '{flow_model}'")
+    if flow_model != "rans":
+        if turbulence_model:
+            raise ValueError(f"turbulence_model is for flow_model=rans only, not {flow_model}")
+        return FlowModel(flow_model)
+    if not turbulence_model:
+        raise ValueError(f"flow_model=rans needs turbulence_model: one of {turbulence}")
+    if turbulence_model not in TURBULENCE_MODELS:
+        raise ValueError(f"turbulence_model must be one of {turbulence}, got '{turbulence_model}'")
+    return FlowModel(flow_model, turbulence_model)
+
+
+@dataclass(frozen=True)
+class References:
+    """Reference quantities of the force and moment coefficients.
+
+    Attributes:
+        area: Force reference area [m^2].
+        length: Moment reference length [m].
+        moment_origin_x: Moment reference point from the nose tip [m].
+        flow_length: Length of the Reynolds number [m]: the body, or ``length`` without one.
+        notes: Lines describing the vehicle.
+        assumptions: Choices made where the vehicle gives no value.
+    """
+
+    area: float
+    length: float
+    moment_origin_x: float
+    flow_length: float
+    notes: tuple[str, ...] = ()
+    assumptions: tuple[str, ...] = ()
 
 
 def su2_config_filename(mach: float, alpha_deg: float) -> str:
@@ -69,33 +211,26 @@ def su2_config_filename(mach: float, alpha_deg: float) -> str:
 
 def build_su2_config(
     vehicle_name: str,
-    mach: float,
-    alpha_deg: float,
+    case: SU2Case,
+    flow: FlowModel,
     altitude_m: float,
     freestream: AtmosphereState,
-    ref_area: float,
-    ref_length: float,
-    moment_origin_x: float,
-    filename: str,
-    geometry_notes: tuple[str, ...] = (),
+    references: References,
+    *,
     half_model: bool = False,
     iterations: int = DEFAULT_ITERATIONS,
     output_files: str = DECK_OUTPUT_FILES,
     mesh_filename: str = MESH_FILENAME,
 ) -> str:
-    """Render the SU2 deck of one Euler case.
+    """Render the SU2 deck of one case.
 
     Args:
         vehicle_name: Vehicle the deck belongs to, for the header.
-        mach: Freestream Mach number.
-        alpha_deg: Angle of attack [deg].
+        case: Mach number, angle of attack and deck name, which also names the outputs.
+        flow: Equations to solve.
         altitude_m: ISA altitude of ``freestream`` [m].
         freestream: Atmospheric state at ``altitude_m``.
-        ref_area: Reference area of the force coefficients [m^2].
-        ref_length: Reference length of the moment coefficients [m].
-        moment_origin_x: Moment reference point, from the nose tip [m].
-        filename: Name the deck is saved under; sets the restart and history names.
-        geometry_notes: Lines describing the vehicle, written as comments.
+        references: Reference quantities of the coefficients.
         half_model: Whether the mesh holds half of the vehicle. SU2 then integrates half of
             the forces, so half of the reference area keeps the coefficients of the whole
             vehicle.
@@ -106,30 +241,35 @@ def build_su2_config(
     Returns:
         The deck text.
     """
-    stem = filename.rsplit(".", 1)[0]
+    stem = case.filename.rsplit(".", 1)[0]
     residual = math.log10(freestream.density) - RESIDUAL_ORDERS
+    viscous_state = [
+        f"REYNOLDS_LENGTH= {references.flow_length:.6g}",
+        f"BREAKDOWN_FILENAME= {forces_filename(case)}",
+    ]
     lines = [
-        f"% YAADO SU2 Euler case for vehicle {vehicle_name!r}",
-        f"% Mach {mach:g}, angle of attack {alpha_deg:g} deg, ISA {altitude_m:g} m",
-        f"% To run: SU2_CFD {filename} (needs the mesh {mesh_filename})",
-        *(f"% {note}" for note in geometry_notes),
+        f"% YAADO SU2 case for vehicle {vehicle_name!r}: {flow.label}",
+        f"% Mach {case.mach:g}, angle of attack {case.alpha:g} deg, ISA {altitude_m:g} m",
+        f"% To run: SU2_CFD {case.filename} (needs the mesh {mesh_filename})",
+        *(f"% {note}" for note in references.notes),
         "%",
-        *(f"{key}= {value}" for key, value in SOLVER_SETTINGS),
+        *(f"{key}= {value}" for key, value in (*flow.settings, *SOLVER_SETTINGS)),
         *([f"MARKER_SYM= ( {SYMMETRY} )"] if half_model else []),
         f"CONV_RESIDUAL_MINVAL= {residual:.2f}",
         f"ITER= {iterations}",
         f"OUTPUT_FILES= {output_files}",
         "%",
-        f"MACH_NUMBER= {mach:g}",
-        f"AOA= {alpha_deg:g}",
+        f"MACH_NUMBER= {case.mach:g}",
+        f"AOA= {case.alpha:g}",
         f"FREESTREAM_TEMPERATURE= {freestream.temperature:.3f}",
         f"FREESTREAM_PRESSURE= {freestream.pressure:.2f}",
+        *(viscous_state if flow.is_viscous else []),
         "%",
-        f"REF_ORIGIN_MOMENT_X= {moment_origin_x:.4f}",
+        f"REF_ORIGIN_MOMENT_X= {references.moment_origin_x:.4f}",
         "REF_ORIGIN_MOMENT_Y= 0.0",
         "REF_ORIGIN_MOMENT_Z= 0.0",
-        f"REF_AREA= {ref_area / 2.0 if half_model else ref_area:.6g}",
-        f"REF_LENGTH= {ref_length:.6g}",
+        f"REF_AREA= {references.area / 2.0 if half_model else references.area:.6g}",
+        f"REF_LENGTH= {references.length:.6g}",
         "%",
         f"MESH_FILENAME= {mesh_filename}",
         "MESH_FORMAT= SU2",
@@ -142,23 +282,9 @@ def build_su2_config(
     return "\n".join(lines) + "\n"
 
 
-@dataclass(frozen=True)
-class References:
-    """Reference quantities of the force and moment coefficients.
-
-    Attributes:
-        area: Force reference area [m^2].
-        length: Moment reference length [m].
-        moment_origin_x: Moment reference point from the nose tip [m].
-        notes: Lines describing the vehicle.
-        assumptions: Choices made where the vehicle gives no value.
-    """
-
-    area: float
-    length: float
-    moment_origin_x: float
-    notes: tuple[str, ...]
-    assumptions: tuple[str, ...]
+def forces_filename(case: SU2Case) -> str:
+    """Name of the file with a case's pressure and friction forces."""
+    return f"forces_{case.filename.rsplit('.', 1)[0]}.dat"
 
 
 def resolve_references(
@@ -187,8 +313,11 @@ def resolve_references(
     """
     notes: list[str] = []
     assumptions: list[str] = []
+    bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
+    flow_length = max((body.length for body in bodies.values()), default=None)
     if ref_area is None or ref_length is None:
         body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
+        flow_length = body.length
         ref_area = math.pi / 4.0 * body.diameter**2 if ref_area is None else ref_area
         ref_length = body.diameter if ref_length is None else ref_length
         notes.append(f"body: length {body.length:g} m, diameter {body.diameter:g} m")
@@ -202,7 +331,14 @@ def resolve_references(
         else:
             cg_from_nose = 0.0
             assumptions.append("No vehicle CG: moments are taken about the nose tip.")
-    return References(ref_area, ref_length, cg_from_nose, tuple(notes), tuple(assumptions))
+    return References(
+        area=ref_area,
+        length=ref_length,
+        moment_origin_x=cg_from_nose,
+        flow_length=flow_length or ref_length,
+        notes=tuple(notes),
+        assumptions=tuple(assumptions),
+    )
 
 
 def case_grid(mach_list: tuple[float, ...], alpha_list_deg: tuple[float, ...]) -> tuple[SU2Case, ...]:
@@ -222,11 +358,11 @@ def case_grid(mach_list: tuple[float, ...], alpha_list_deg: tuple[float, ...]) -
 
 
 class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
-    """SU2 Euler decks for every (Mach, angle of attack) pair of a grid.
+    """SU2 decks for every (Mach, angle of attack) pair of a grid.
 
     Example:
         analysis = SU2ConfigGeneration()
-        analysis.setup(vehicle, mach_list=(1.5, 2.5), alpha_list_deg=(0.0, 4.0))
+        analysis.setup(vehicle, flow_model="euler", mach_list=(1.5, 2.5))
         results = analysis.execute()
         n_decks = results.n_configs
     """
@@ -240,23 +376,23 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
     DOMAINS: ClassVar[tuple[str, ...]] = ("auto", "half", "full")
     MAX_CASES: ClassVar[int] = 400
 
-    def __init__(self, name: str = "su2_euler_decks") -> None:
+    def __init__(self, name: str = "su2_decks") -> None:
         super().__init__(name)
         self._vehicle_name = ""
         self._cases: tuple[SU2Case, ...] = ()
         self._altitude = self.DEFAULT_ALTITUDE_M
         self._freestream = isa_atmosphere(self.DEFAULT_ALTITUDE_M)
-        self._ref_area = 0.0
-        self._ref_length = 0.0
-        self._moment_origin_x = 0.0
+        self._flow = FlowModel("euler")
+        self._references = References(1.0, 1.0, 0.0, 1.0)
         self._half_model = False
-        self._notes: tuple[str, ...] = ()
         self._assumptions: tuple[str, ...] = ()
 
     def _setup(
         self,
         vehicle: BaseVehicleConfig,
         *,
+        flow_model: str | None = None,
+        turbulence_model: str | None = None,
         mach_list: tuple[float, ...] = DEFAULT_MACH_LIST,
         alpha_list_deg: tuple[float, ...] = DEFAULT_ALPHA_LIST_DEG,
         altitude_m: float = DEFAULT_ALTITUDE_M,
@@ -267,10 +403,12 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         body_name: str | None = None,
         **kwargs: Any,
     ) -> None:
-        """Resolve the reference quantities and the case grid.
+        """Resolve the flow model, the reference quantities and the case grid.
 
         Args:
             vehicle: Vehicle with one axisymmetric body, unless both references are set.
+            flow_model: ``euler``, ``navier_stokes`` (laminar) or ``rans``. Has no default.
+            turbulence_model: ``sa`` or ``sst``, for ``rans`` only.
             mach_list: Freestream Mach numbers.
             alpha_list_deg: Angles of attack [deg].
             altitude_m: ISA altitude of the freestream [m].
@@ -284,10 +422,12 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
 
         Raises:
             TypeError: If an unknown setting is passed.
-            ValueError: If no reference can be found, or a setting is out of range.
+            ValueError: If no flow model is set, no reference can be found, or a setting is
+                out of range.
         """
         if kwargs:
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
+        flow = resolve_flow_model(flow_model, turbulence_model)
         if not mach_list or not alpha_list_deg:
             raise ValueError("Give at least one Mach number and one angle of attack")
         if any(mach <= 0.0 for mach in mach_list):
@@ -302,9 +442,7 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
             body_name=body_name,
         )
         cases = case_grid(mach_list, alpha_list_deg)
-        ref_area, ref_length = references.area, references.length
-        cg_from_nose = references.moment_origin_x
-        notes, assumptions = list(references.notes), list(references.assumptions)
+        assumptions = list(references.assumptions)
         half_model = domain == "half"
         if domain == "auto":
             try:
@@ -317,25 +455,29 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
 
         self._vehicle_name = vehicle.name
         self._cases = cases
+        self._flow = flow
         self._altitude = altitude_m
         self._freestream = isa_atmosphere(altitude_m)
-        self._ref_area = ref_area
-        self._ref_length = ref_length
-        self._moment_origin_x = cg_from_nose
+        self._references = references
         self._half_model = half_model
-        self._notes = tuple(notes)
+        layers = (
+            f" with boundary_layers=true, mach={max(mach_list):g} and altitude_m={altitude_m:g}"
+            if flow.is_viscous
+            else ""
+        )
         decks_only = (
             f"Decks only, for a {'half' if half_model else 'full'} model: make {MESH_FILENAME} "
-            "with the Gmsh mesher, then run SU2_CFD on each deck next to it."
+            f"with the Gmsh mesher{layers}, then run SU2_CFD on each deck next to it."
         )
         self._assumptions = (decks_only, *assumptions)
         self.logger.info(
-            "Configured %d SU2 Euler decks for vehicle '%s' at %.0f m (A_ref %.4g m^2, L_ref %.4g m)",
-            len(self._cases),
+            "Configured %d SU2 decks (%s) for vehicle '%s' at %.0f m (A_ref %.4g m^2, L_ref %.4g m)",
+            len(cases),
+            flow.label,
             vehicle.name,
             altitude_m,
-            ref_area,
-            ref_length,
+            references.area,
+            references.length,
         )
 
     def _compute(self, **kwargs: Any) -> SU2ConfigResults:
@@ -343,16 +485,12 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
         for case in self._cases:
             deck = build_su2_config(
                 self._vehicle_name,
-                case.mach,
-                case.alpha,
+                case,
+                self._flow,
                 self._altitude,
                 self._freestream,
-                self._ref_area,
-                self._ref_length,
-                self._moment_origin_x,
-                case.filename,
-                self._notes,
-                self._half_model,
+                self._references,
+                half_model=self._half_model,
             )
             self.logger.save_artifact(case.filename, deck)
         self.logger.save_json(self._cases, MANIFEST_FILENAME)
@@ -361,13 +499,15 @@ class SU2ConfigGeneration(BaseAnalysis[SU2ConfigResults]):
             fidelity=self.fidelity,
             cases=self._cases,
             n_configs=len(self._cases),
+            flow_model=self._flow.name,
+            turbulence_model=self._flow.turbulence,
             altitude=self._altitude,
             freestream_temperature=self._freestream.temperature,
             freestream_pressure=self._freestream.pressure,
             freestream_density=self._freestream.density,
-            ref_area=self._ref_area,
-            ref_length=self._ref_length,
-            moment_origin_x=self._moment_origin_x,
+            ref_area=self._references.area,
+            ref_length=self._references.length,
+            moment_origin_x=self._references.moment_origin_x,
             mesh_filename=MESH_FILENAME,
             is_half=self._half_model,
             assumptions=self._assumptions,

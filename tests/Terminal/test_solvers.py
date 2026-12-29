@@ -76,7 +76,7 @@ from YAADO_Core.modules.wind_tunnel.containers import (
     XfoilPolarResults,
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
-from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_euler
+from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_runner
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
 HARPOON_PATH = Path("Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml")
@@ -99,8 +99,8 @@ def test_catalog_lists_only_repaired_solvers() -> None:
         "multi_shock_inlet",
         "xfoil_polar",
         "avl_vortex_lattice",
-        "su2_euler_decks",
-        "su2_euler",
+        "su2_decks",
+        "su2",
         "gmsh_euler_mesh",
         "gmsh_step_slicer",
         "openvsp_model",
@@ -774,7 +774,7 @@ def test_execute_xfoil_without_a_surface_on_a_multi_surface_vehicle(
 
 
 def _su2_descriptor() -> SolverDescriptor:
-    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "su2_euler_decks")
+    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "su2_decks")
 
 
 def test_su2_compatibility_follows_the_body() -> None:
@@ -795,8 +795,8 @@ def test_a_vehicle_with_two_bodies_picks_one(monkeypatch: pytest.MonkeyPatch) ->
     vehicle = _two_bodies()
     assert [choice.value for choice in body_choices(vehicle)] == ["fuselage", "pod"]
     monkeypatch.setattr(solvers, "gmsh_problem", lambda: None)
-    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
-    for solver_id in ("su2_euler_decks", "gmsh_euler_mesh", "su2_euler"):
+    monkeypatch.setattr(su2_runner, "su2_status", lambda: ("8.5.0", None))
+    for solver_id in ("su2_decks", "gmsh_euler_mesh", "su2"):
         descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == solver_id)
         assert "body_name" in {p.name for p in descriptor.parameters}
         is_ready, msg = check_solver_compatibility(descriptor, vehicle)
@@ -804,12 +804,28 @@ def test_a_vehicle_with_two_bodies_picks_one(monkeypatch: pytest.MonkeyPatch) ->
         assert "Flight Deck" not in msg
 
     run = execute_solver(
-        _su2_descriptor(), vehicle, {"body_name": "pod", "mach_list": (2.0,)}, enable_logging=False
+        _su2_descriptor(), vehicle,
+        {"flow_model": "euler", "body_name": "pod", "mach_list": (2.0,)}, enable_logging=False,
     )
     assert run.results.scalars()["ref_length"] == 0.2
 
     is_ready, msg = check_solver_compatibility(_su2_descriptor(), BaseVehicleConfig(name="Glider"))
     assert is_ready and "set the reference area and length" in msg
+
+
+def test_su2_needs_the_user_to_pick_a_flow_model() -> None:
+    """Blank is refused in the form, and a run without it lists the choices."""
+    vehicle = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
+    for descriptor in (_su2_descriptor(), _su2_run_descriptor()):
+        params = {p.name: p for p in descriptor.parameters}
+        flow = params["flow_model"]
+        assert flow.required and flow.default is None and flow.choices is not None
+        assert [c.value for c in flow.choices(vehicle)] == ["euler", "navier_stokes", "rans"]
+        with pytest.raises(ValueError, match="Enter a value"):
+            flow.parse(" ")
+        assert params["turbulence_model"].parse("") is None
+    with pytest.raises(ValueError, match="Set flow_model: one of euler, navier_stokes, rans"):
+        execute_solver(_su2_descriptor(), vehicle, enable_logging=False)
 
 
 def test_execute_su2_writes_one_deck_per_case(
@@ -819,7 +835,8 @@ def test_execute_su2_writes_one_deck_per_case(
     monkeypatch.chdir(tmp_path)
 
     run = execute_solver(
-        _su2_descriptor(), vehicle, {"mach_list": (1.5, 2.5), "alpha_list_deg": (0.0, 4.0)}
+        _su2_descriptor(), vehicle,
+        {"flow_model": "euler", "mach_list": (1.5, 2.5), "alpha_list_deg": (0.0, 4.0)},
     )
 
     assert isinstance(run.results, SU2ConfigResults)
@@ -963,16 +980,16 @@ def test_a_cancelled_mesher_run_leaves_nothing(
 
 
 def _su2_run_descriptor() -> SolverDescriptor:
-    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "su2_euler")
+    return next(d for d in REPAIRED_SOLVERS if d.solver_id == "su2")
 
 
 def test_su2_run_compatibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     harpoon = BaseVehicleConfig.from_toml(HARPOON_PATH.resolve())
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("", "SU2_CFD not found"))
+    monkeypatch.setattr(su2_runner, "su2_status", lambda: ("", "SU2_CFD not found"))
     assert check_solver_compatibility(_su2_run_descriptor(), harpoon) == (False, "SU2_CFD not found")
 
-    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
+    monkeypatch.setattr(su2_runner, "su2_status", lambda: ("8.5.0", None))
     monkeypatch.setattr(solvers, "gmsh_problem", lambda: None)
     assert check_solver_compatibility(_su2_run_descriptor(), harpoon) == (
         True, "Ready (SU2 v8.5.0; 0 saved meshes)",
@@ -997,8 +1014,8 @@ def test_execute_su2_run_saves_coefficients_and_figures(
     monkeypatch.chdir(tmp_path)
     mesh = tmp_path / "airframe.su2"
     mesh.write_text("MARKER_TAG= airframe\nMARKER_TAG= farfield\nMARKER_TAG= symmetry\n", encoding="utf-8")
-    monkeypatch.setattr(su2_euler, "su2_status", lambda: ("8.5.0", None))
-    monkeypatch.setattr(su2_euler, "su2_executable", lambda: "SU2_CFD")
+    monkeypatch.setattr(su2_runner, "su2_status", lambda: ("8.5.0", None))
+    monkeypatch.setattr(su2_runner, "su2_executable", lambda: "SU2_CFD")
 
     def fake(args: list[str], *, cwd: Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
         deck = (Path(cwd) / args[-1]).read_text(encoding="utf-8")
@@ -1012,11 +1029,15 @@ def test_execute_su2_run_saves_coefficients_and_figures(
         )
         return subprocess.CompletedProcess(args, 0, "", "")
 
-    monkeypatch.setattr(su2_euler, "run_process", fake)
-    run = execute_solver(_su2_run_descriptor(), harpoon, {"mesh_file": str(mesh), "threads": 1})
+    monkeypatch.setattr(su2_runner, "run_process", fake)
+    run = execute_solver(
+        _su2_run_descriptor(), harpoon,
+        {"flow_model": "euler", "mesh_file": str(mesh), "threads": 1},
+    )
     if gmsh_problem() is None:
         meshed = execute_solver(
-            _su2_run_descriptor(), harpoon, {"cells_per_diameter": 6, "threads": 1, "alpha_list_deg": (0.0,)}
+            _su2_run_descriptor(), harpoon,
+            {"flow_model": "euler", "cells_per_diameter": 6, "threads": 1, "alpha_list_deg": (0.0,)},
         )
         assert meshed.output_dir is not None
         assert (tmp_path / meshed.output_dir / "artifacts" / "airframe.su2").is_file()

@@ -58,7 +58,10 @@ function inWords(field: FormField, value: string, offered?: FieldOption[]): stri
 /** What is wrong with the text of one input, or null. The server checks again. */
 export function checkField(field: FormField, text: string): string | null {
   const value = text.trim();
-  if (value === "") return field.required && field.kind !== "text" ? "Enter a value" : null;
+  if (value === "") {
+    if (!field.required || field.kind === "text") return null;
+    return field.kind === "choice" ? "Choose one" : "Enter a value";
+  }
   if (field.kind === "number" || field.kind === "integer") {
     const number = Number(value);
     if (!Number.isFinite(number)) return "Enter a number";
