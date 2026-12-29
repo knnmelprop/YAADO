@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore import InletGeometry, RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.powerplant.containers import MultiShockInletResults
@@ -162,3 +163,52 @@ def test_design_curves_csv_and_figure() -> None:
     assert text.startswith("n_oblique_shocks,optimum_recovery")
     assert "mach,recovery_fixed_ramps,mil_e_5007d_recovery" in text
     assert len(plot_design_curves(by_count, by_mach, results).axes) == 2
+
+
+def _wedge_vehicle(inlet: InletGeometry | None = None) -> BaseVehicleConfig:
+    """Ramjet vehicle for the multi-ramp inlet tests, with an optional inlet."""
+    engine = RamjetEngine(design_mach=2.6, combustor_temp=2150.0, nozzle_area_ratio=2.25, inlet=inlet)
+    return BaseVehicleConfig(name="wedge_inlet", propulsion={"ramjet": engine})
+
+
+def test_wedge_ramps_from_inlet_when_none_given() -> None:
+    """With no ramp or count setting, the vehicle's ramp angles are used."""
+    inlet = InletGeometry(ramp_angles=(7.6, 8.5, 9.3))
+    analysis = MultiShockInletAnalysis()
+    analysis.setup(_wedge_vehicle(inlet), enable_logging=False)
+    results = analysis.execute()
+    assert results.total_turning == pytest.approx(25.4)
+    assert results.optimized is False
+
+
+def test_wedge_given_count_finds_the_optimum_despite_vehicle_ramps() -> None:
+    """A given shock count always gives the optimum for that count."""
+    inlet = InletGeometry(ramp_angles=(7.6, 8.5, 9.3))
+    analysis = MultiShockInletAnalysis()
+    analysis.setup(_wedge_vehicle(inlet), enable_logging=False, n_oblique_shocks=3)
+    assert analysis.execute().optimized is True
+
+
+def test_wedge_given_ramps_win_over_vehicle_ramps() -> None:
+    """Ramp angles given as an option win over the vehicle's."""
+    inlet = InletGeometry(ramp_angles=(7.6, 8.5, 9.3))
+    analysis = MultiShockInletAnalysis()
+    analysis.setup(_wedge_vehicle(inlet), enable_logging=False, deflections_deg=(5.0, 5.0))
+    assert analysis.execute().total_turning == pytest.approx(10.0)
+
+
+def test_wedge_no_ramps_anywhere_uses_default_optimum() -> None:
+    """Without vehicle ramps the default number of optimum ramps is used."""
+    analysis = MultiShockInletAnalysis()
+    analysis.setup(_wedge_vehicle(), enable_logging=False)
+    results = analysis.execute()
+    assert results.optimized is True
+    assert any("placeholder" in note for note in results.assumptions)
+
+
+def test_wedge_diffuser_ratio_from_inlet_is_not_flagged() -> None:
+    """The inlet's diffuser ratio replaces the placeholder."""
+    inlet = InletGeometry(diffuser_pressure_ratio=0.93)
+    analysis = MultiShockInletAnalysis()
+    analysis.setup(_wedge_vehicle(inlet), enable_logging=False)
+    assert not any("placeholder" in note for note in analysis.execute().assumptions)

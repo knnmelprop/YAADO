@@ -1,5 +1,23 @@
 # Inlet Methods
 
+## Inlet Geometry in the Vehicle File
+
+The ramjet can hold its inlet, so that the inlet and cycle solvers read it from the vehicle. Every value is optional, and a setting of a run always replaces it.
+
+```toml
+[propulsion.sustainer.inlet]
+type = "inlet_geometry"
+capture_area = 0.045            # m^2
+spike_length = 0.30             # m
+spike_base_diameter = 0.2303    # m, gives a half-angle of 21 deg
+ramp_angles = [7.6, 8.5, 9.3]   # deg, turning angle of each ramp, at most 4
+diffuser_pressure_ratio = 0.97
+```
+
+In the Hangar, these are the "Inlet" values of the ramjet:
+
+<img src="images/hangar_inlet.png" alt="Inlet values of a ramjet in the Hangar" width="316">
+
 ## Conical Spike Inlet (Taylor-Maccoll)
 
 * **Method class**: `ConicalInletAnalysis` in [`taylor_maccoll.py`](taylor_maccoll.py)
@@ -17,8 +35,8 @@ If the spike is too blunt for an attached shock at the flight Mach number, a nor
 | Input | Setting | From the TOML | Default |
 | :--- | :--- | :--- | :--- |
 | Flight Mach | `mach` | `design_mach` | - |
-| Spike half-angle [deg] | `cone_half_angle_deg` | `spike_half_angle` | Required |
-| Diffuser pressure ratio | `pi_diffuser` | - | 0.97 placeholder, flagged |
+| Spike half-angle [deg] | `cone_half_angle_deg` | `spike_half_angle`, then the angle of `inlet` spike dimensions | Required |
+| Diffuser pressure ratio | `pi_diffuser` | `inlet.diffuser_pressure_ratio` | 0.97 placeholder, flagged |
 
 A logged run also saves `recovery_vs_mach.png` and `recovery_vs_mach.csv`: the recovery of the same spike from Mach 1.2 to 1.5 times the run Mach, next to the MIL-E-5007D curve. Put the recovery into the ramjet's `inlet_recovery` to use it in the Heiser & Pratt cycle.
 
@@ -45,8 +63,10 @@ This module calculates the recovery of an external-compression inlet with $`n`$ 
 | :--- | :--- | :--- | :--- |
 | Flight Mach | `mach` | `design_mach` | - |
 | Number of optimum ramps | `n_oblique_shocks` | - | 3 |
-| Ramp increments [deg] | `deflections_deg` | - | Optimum |
-| Diffuser pressure ratio | `pi_diffuser` | - | 0.97 placeholder, flagged |
+| Ramp increments [deg] | `deflections_deg` | `inlet.ramp_angles` | Optimum |
+| Diffuser pressure ratio | `pi_diffuser` | `inlet.diffuser_pressure_ratio` | 0.97 placeholder, flagged |
+
+With both `n_oblique_shocks` and `deflections_deg` blank, the vehicle's `inlet.ramp_angles` are used if the vehicle has them. A given `n_oblique_shocks` always gives the optimum for that count, even when the vehicle has ramps.
 
 A logged run also saves `inlet_design.png` and `inlet_design.csv`, with two curves:
 * the optimum recovery for 0 to 8 oblique shocks at the run Mach, next to MIL-E-5007D, which shows how many ramps you need

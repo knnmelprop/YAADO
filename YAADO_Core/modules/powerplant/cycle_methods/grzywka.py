@@ -43,6 +43,7 @@ from YAADO_Core.modules.powerplant.cycle_methods.heiser_pratt import (
     R_PRODUCTS,
     HeiserPrattCycleAnalysis,
     choked_mass_flux,
+    resolve_fuel_properties,
 )
 
 
@@ -296,8 +297,8 @@ class GrzywkaNozzleAnalysis(BaseAnalysis[GrzywkaCycleResults]):
     ) -> None:
         """Resolve the ramjet and build the sizing inputs.
 
-        The air flow comes from ``capture_area`` or ``mdot_air``; with neither, it
-        is the flow the ramjet's ``nozzle_throat_diameter`` passes when choked.
+        The air flow comes from ``capture_area``, ``mdot_air``, the engine's
+        ``inlet.capture_area``, or the choked ``nozzle_throat_diameter``, in that order.
 
         Args:
             vehicle: Vehicle with a ramjet propulsion component.
@@ -314,40 +315,39 @@ class GrzywkaNozzleAnalysis(BaseAnalysis[GrzywkaCycleResults]):
                 ``nozzle_pressure_ratio``, then a placeholder.
             eta_b: Combustion efficiency. Defaults to ``combustion_efficiency``, then
                 a placeholder.
-            gamma_hot: Ratio of specific heats of the products. Required unless the
-                ramjet burns kerosene.
-            fuel_lhv: Fuel lower heating value [J/kg]. Required unless the ramjet
-                burns kerosene.
+            gamma_hot: Ratio of specific heats of the products. Defaults to 1.28
+                (flagged as assumed for non-kerosene fuels).
+            fuel_lhv: Fuel lower heating value [J/kg]. Defaults to the fuel table
+                entry for ``fuel_type``; required if ``fuel_type`` is unknown.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
             TypeError: If an unknown setting is passed.
-            ValueError: If the vehicle has no ramjet, the air flow or fuel properties
-                are missing, or a setting is out of range.
+            ValueError: If the vehicle has no ramjet, the air flow is missing,
+                the fuel is unknown without ``fuel_lhv``, or a setting is out of range.
         """
         if kwargs:
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
         engine = vehicle.find_single_component(RAMJET_COMPONENTS, engine_name)
         defaults = HeiserPrattCycleAnalysis
-        if engine.fuel_type.strip().lower() != defaults.DEFAULT_FUEL_TYPE and (
-            gamma_hot is None or fuel_lhv is None
-        ):
-            raise ValueError(
-                f"fuel_type='{engine.fuel_type}' has no default properties: "
-                "pass both gamma_hot and fuel_lhv."
-            )
+
+        fuel = resolve_fuel_properties(engine.fuel_type, fuel_lhv, gamma_hot)
+        assumed: list[str] = ["gamma_hot"] if fuel.gamma_hot_assumed else []
+
+        self._toml_area_ratio = None
+        effective_capture_area = capture_area
+        if effective_capture_area is None and mdot_air is None and engine.inlet is not None:
+            effective_capture_area = engine.inlet.capture_area
 
         throat_area = None
-        if capture_area is None and mdot_air is None:
+        if effective_capture_area is None and mdot_air is None:
             if engine.nozzle_throat_diameter is None:
                 raise ValueError(
                     f"Vehicle '{vehicle.name}': set capture_area or mdot_air, or "
-                    "nozzle_throat_diameter on the ramjet."
+                    "inlet.capture_area or nozzle_throat_diameter on the ramjet."
                 )
             throat_area = math.pi / 4.0 * engine.nozzle_throat_diameter**2
             self._toml_area_ratio = engine.nozzle_area_ratio
-
-        assumed: list[str] = []
 
         def resolve(override: float | None, value: float | None, label: str, default: float) -> float:
             if override is not None:
@@ -369,20 +369,23 @@ class GrzywkaNozzleAnalysis(BaseAnalysis[GrzywkaCycleResults]):
                               defaults.DEFAULT_PI_NOZZLE),
             eta_b=resolve(eta_b, engine.combustion_efficiency, "combustion_efficiency",
                           defaults.DEFAULT_ETA_B),
-            gamma_hot=defaults.DEFAULT_GAMMA_HOT if gamma_hot is None else gamma_hot,
+            gamma_hot=fuel.gamma_hot,
             gamma_cold=const.GAMMA_AIR,
-            fuel_lhv=const.LHV_KEROSENE if fuel_lhv is None else fuel_lhv,
-            capture_area=capture_area,
+            fuel_lhv=fuel.lower_heating_value,
+            capture_area=effective_capture_area,
             mdot_air=mdot_air,
             throat_area=throat_area,
         )
         self._assumed = tuple(assumed)
         self.logger.info(
-            "Configured nozzle sizing for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K)",
+            "Configured nozzle sizing for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K, "
+            "fuel=%s, LHV=%.3e J/kg)",
             vehicle.name,
             self._inputs.mach,
             self._inputs.altitude,
             self._inputs.tt4,
+            fuel.name,
+            self._inputs.fuel_lhv,
         )
         if assumed:
             self.logger.warning("Placeholder values used for: %s", ", ".join(assumed))

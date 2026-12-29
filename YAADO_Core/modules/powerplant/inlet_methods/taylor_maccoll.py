@@ -321,9 +321,10 @@ class ConicalInletAnalysis(BaseAnalysis[ConicalInletResults]):
             engine_name: Ramjet to use if the vehicle has more than one.
             mach: Flight Mach number (> 1). Defaults to the ramjet's ``design_mach``.
             cone_half_angle_deg: Spike half-angle [deg]. Defaults to the ramjet's
-                ``spike_half_angle``.
-            pi_diffuser: Subsonic-diffuser total-pressure ratio. Defaults to a
-                placeholder that the results flag.
+                ``spike_half_angle``, then to the angle from ``inlet`` dimensions.
+            pi_diffuser: Subsonic-diffuser total-pressure ratio. Defaults to
+                ``inlet.diffuser_pressure_ratio``, then to a placeholder that the
+                results flag.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
@@ -335,11 +336,16 @@ class ConicalInletAnalysis(BaseAnalysis[ConicalInletResults]):
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
         engine = vehicle.find_single_component(RAMJET_COMPONENTS, engine_name)
 
-        cone = engine.spike_half_angle if cone_half_angle_deg is None else cone_half_angle_deg
+        inlet_angle = engine.inlet.spike_half_angle if engine.inlet is not None else None
+        cone = cone_half_angle_deg
+        if cone is None:
+            cone = engine.spike_half_angle
+        if cone is None:
+            cone = inlet_angle
         if cone is None:
             raise ValueError(
-                f"Vehicle '{vehicle.name}': set spike_half_angle on the ramjet or pass "
-                "cone_half_angle_deg."
+                f"Vehicle '{vehicle.name}': set spike_half_angle or inlet spike dimensions "
+                "on the ramjet, or pass cone_half_angle_deg."
             )
         if not 0.0 < cone < 90.0:
             raise ValueError(f"cone_half_angle_deg must be in (0, 90), got {cone}")
@@ -347,18 +353,23 @@ class ConicalInletAnalysis(BaseAnalysis[ConicalInletResults]):
         if flight_mach <= 1.0:
             raise ValueError(f"The conical shock needs a supersonic Mach number, got {flight_mach}")
 
+        inlet_diffuser = engine.inlet.diffuser_pressure_ratio if engine.inlet is not None else None
         assumptions: list[str] = []
-        if pi_diffuser is None:
-            pi_diffuser = self.DEFAULT_PI_DIFFUSER
+        if pi_diffuser is not None:
+            resolved_diffuser = pi_diffuser
+        elif inlet_diffuser is not None:
+            resolved_diffuser = inlet_diffuser
+        else:
+            resolved_diffuser = self.DEFAULT_PI_DIFFUSER
             assumptions.append(
-                f"Subsonic-diffuser pressure ratio is a placeholder ({pi_diffuser:g})."
+                f"Subsonic-diffuser pressure ratio is a placeholder ({resolved_diffuser:g})."
             )
-        elif not 0.0 < pi_diffuser <= 1.0:
-            raise ValueError(f"pi_diffuser must be in (0, 1], got {pi_diffuser}")
+        if not 0.0 < resolved_diffuser <= 1.0:
+            raise ValueError(f"pi_diffuser must be in (0, 1], got {resolved_diffuser}")
 
         self._mach = flight_mach
         self._cone_half_angle = cone
-        self._pi_diffuser = pi_diffuser
+        self._pi_diffuser = resolved_diffuser
         self._assumptions = assumptions
         self.logger.info(
             "Configured conical inlet for vehicle '%s' (M=%.2f, spike half-angle=%.1f deg)",

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore import InletGeometry
 from YAADO_Core.ComponentStore.propulsion import RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -158,3 +159,53 @@ def test_mach_sweep_csv_and_figure() -> None:
     lines = format_mach_sweep_csv(points).strip().splitlines()
     assert lines[0] == "mach,recovery,mil_e_5007d_recovery,attached"
     assert len(plot_recovery_vs_mach(points, results).axes) == 1
+
+
+def _conical_vehicle(inlet: InletGeometry | None, spike_half_angle: float | None = None) -> BaseVehicleConfig:
+    """Ramjet vehicle for the conical inlet tests, with an optional inlet and spike angle."""
+    engine = RamjetEngine(
+        design_mach=2.6, combustor_temp=2150.0, nozzle_area_ratio=2.25, inlet=inlet, spike_half_angle=spike_half_angle
+    )
+    return BaseVehicleConfig(name="conical_inlet", propulsion={"ramjet": engine})
+
+
+def test_conical_cone_angle_from_inlet_dimensions() -> None:
+    """With no spike angle on the ramjet, the cone uses the angle of the inlet's spike."""
+    inlet = InletGeometry(spike_length=0.30, spike_base_diameter=0.2303)
+    analysis = ConicalInletAnalysis()
+    analysis.setup(_conical_vehicle(inlet), enable_logging=False)
+    assert analysis.execute().cone_half_angle == pytest.approx(21.0, abs=0.01)
+
+
+def test_conical_option_wins_over_vehicle_values() -> None:
+    """A cone angle given as an option wins over the vehicle's spike angle."""
+    analysis = ConicalInletAnalysis()
+    analysis.setup(_conical_vehicle(None, spike_half_angle=20.0), enable_logging=False, cone_half_angle_deg=15.0)
+    assert analysis.execute().cone_half_angle == pytest.approx(15.0)
+
+
+def test_conical_diffuser_ratio_from_inlet_is_not_flagged() -> None:
+    """The inlet's diffuser ratio is used and no placeholder is reported."""
+    inlet = InletGeometry(spike_length=0.30, spike_base_diameter=0.2303, diffuser_pressure_ratio=0.95)
+    analysis = ConicalInletAnalysis()
+    analysis.setup(_conical_vehicle(inlet), enable_logging=False)
+    results = analysis.execute()
+    assert results.pt_diffuser == pytest.approx(0.95)
+    assert not any("placeholder" in note for note in results.assumptions)
+
+
+def test_conical_diffuser_option_wins_over_inlet() -> None:
+    """A diffuser ratio given as an option wins over the inlet's."""
+    inlet = InletGeometry(spike_length=0.30, spike_base_diameter=0.2303, diffuser_pressure_ratio=0.95)
+    analysis = ConicalInletAnalysis()
+    analysis.setup(_conical_vehicle(inlet), enable_logging=False, pi_diffuser=0.9)
+    assert analysis.execute().pt_diffuser == pytest.approx(0.9)
+
+
+def test_conical_placeholder_diffuser_is_flagged() -> None:
+    """Without any diffuser value the placeholder is used and flagged."""
+    analysis = ConicalInletAnalysis()
+    analysis.setup(_conical_vehicle(None, spike_half_angle=20.0), enable_logging=False)
+    results = analysis.execute()
+    assert results.pt_diffuser == pytest.approx(ConicalInletAnalysis.DEFAULT_PI_DIFFUSER)
+    assert any("placeholder" in note for note in results.assumptions)

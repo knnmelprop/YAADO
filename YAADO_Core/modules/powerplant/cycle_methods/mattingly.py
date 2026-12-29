@@ -43,6 +43,7 @@ from YAADO_Core.modules.powerplant.containers import (
 )
 from YAADO_Core.modules.powerplant.cycle_methods.heiser_pratt import (
     HeiserPrattCycleAnalysis,
+    resolve_fuel_properties,
 )
 from YAADO_Core.modules.powerplant.inlet_methods.taylor_maccoll import (
     mil_e_5007d_recovery,
@@ -319,29 +320,24 @@ class MattinglyCycleAnalysis(BaseAnalysis[RamjetCycleResults]):
             eta_b: Combustion efficiency. Defaults to ``combustion_efficiency``, then
                 to a placeholder.
             p0_over_p9: Ambient over exit static pressure; 1 is perfectly expanded.
-            gamma_hot: Ratio of specific heats of the products. Required unless the
-                ramjet burns kerosene.
-            fuel_lhv: Fuel lower heating value [J/kg]. Required unless the ramjet
-                burns kerosene.
+            gamma_hot: Ratio of specific heats of the products. Defaults to 1.28
+                (flagged as assumed for non-kerosene fuels).
+            fuel_lhv: Fuel lower heating value [J/kg]. Defaults to the fuel table
+                entry for ``fuel_type``; required if ``fuel_type`` is unknown.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
             TypeError: If an unknown setting is passed.
-            ValueError: If the vehicle has no ramjet, the fuel properties are missing,
-                or a setting is out of range.
+            ValueError: If the vehicle has no ramjet, the fuel is unknown without
+                ``fuel_lhv``, or a setting is out of range.
         """
         if kwargs:
             raise TypeError(f"Unknown settings for '{self.name}': {sorted(kwargs)}")
         engine = vehicle.find_single_component(RAMJET_COMPONENTS, engine_name)
         defaults = HeiserPrattCycleAnalysis
-        is_kerosene = engine.fuel_type.strip().lower() == defaults.DEFAULT_FUEL_TYPE
-        if not is_kerosene and (gamma_hot is None or fuel_lhv is None):
-            raise ValueError(
-                f"fuel_type='{engine.fuel_type}' has no default properties: "
-                "pass both gamma_hot and fuel_lhv."
-            )
 
-        assumed: list[str] = []
+        fuel = resolve_fuel_properties(engine.fuel_type, fuel_lhv, gamma_hot)
+        assumed: list[str] = ["gamma_hot"] if fuel.gamma_hot_assumed else []
 
         def resolve(override: float | None, vehicle_value: float | None, label: str,
                     default: float) -> float:
@@ -370,8 +366,8 @@ class MattinglyCycleAnalysis(BaseAnalysis[RamjetCycleResults]):
                           defaults.DEFAULT_ETA_B),
             p0_over_p9=p0_over_p9,
             gamma_c=const.GAMMA_AIR,
-            gamma_t=defaults.DEFAULT_GAMMA_HOT if gamma_hot is None else gamma_hot,
-            fuel_lhv=const.LHV_KEROSENE if fuel_lhv is None else fuel_lhv,
+            gamma_t=fuel.gamma_hot,
+            fuel_lhv=fuel.lower_heating_value,
         )
         for label, value in (("pi_d_max", inputs.pi_d_max), ("pi_b", inputs.pi_b),
                              ("pi_n", inputs.pi_n), ("eta_b", inputs.eta_b)):
@@ -383,11 +379,14 @@ class MattinglyCycleAnalysis(BaseAnalysis[RamjetCycleResults]):
         self._inputs = inputs
         self._assumed = tuple(assumed)
         self.logger.info(
-            "Configured Mattingly cycle for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K)",
+            "Configured Mattingly cycle for vehicle '%s' (M=%.2f, h=%.0f m, Tt4=%.0f K, "
+            "fuel=%s, LHV=%.3e J/kg)",
             vehicle.name,
             inputs.mach,
             inputs.altitude,
             inputs.tt4,
+            fuel.name,
+            inputs.fuel_lhv,
         )
         if assumed:
             self.logger.warning("Placeholder values used for: %s", ", ".join(assumed))

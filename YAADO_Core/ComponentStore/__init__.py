@@ -10,6 +10,7 @@ from .propulsion import (
     AnyBoosterComponent,
     AnyPropulsionComponent,
     AnyRamjetComponent,
+    InletGeometry,
     RamjetEngine,
     SolidMotor,
     TurbojetEngine,
@@ -47,5 +48,6 @@ __all__ = [
     "AnyComponent",
     "AnyPropulsionComponent",
     "AnyRamjetComponent",
+    "InletGeometry",
     "MassProperties",
 ]

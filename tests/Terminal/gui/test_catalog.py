@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from Terminal.gui.catalog import component_catalog, solver_catalog
+from Terminal.gui.catalog import component_catalog, schema_fields, solver_catalog
 from Terminal.solvers import REPAIRED_SOLVERS
 from tests.Terminal.gui.conftest import ALVRJ, HARPOON
-from YAADO_Core.ComponentStore import ALL_COMPONENTS
+from YAADO_Core.ComponentStore import ALL_COMPONENTS, RamjetEngine
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 
@@ -53,3 +53,13 @@ def test_readiness_explains_what_is_missing(client: TestClient) -> None:
     solvers = {s["solver_id"]: s for s in client.get("/api/vehicle", params={"id": ALVRJ}).json()["solvers"]}
     assert solvers["heiser_pratt_cycle"]["ready"]
     assert solvers["xfoil_polar"]["options"]["surface"]
+
+
+def test_ramjet_inlet_is_flattened_like_mass() -> None:
+    """The nested inlet shows up as dotted form inputs, with its ramp list and units."""
+    fields = {field.name: field for field in schema_fields(RamjetEngine)}
+    assert fields["inlet.capture_area"].unit == "m^2"
+    assert fields["inlet.ramp_angles"].kind == "numbers"
+    assert fields["inlet.ramp_angles"].unit == "deg"
+    assert "mass.total_mass" in fields
+    assert "inlet.type" not in fields
