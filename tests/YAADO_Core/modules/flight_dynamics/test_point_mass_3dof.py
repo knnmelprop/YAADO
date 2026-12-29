@@ -24,9 +24,18 @@ from YAADO_Core.modules.flight_dynamics.containers import (
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
     PointMass3DOFBoostAnalysis,
     boost_dynamics,
+    mass_at_time,
     resolve_booster_params_from_vehicle,
+    run_launch_angle_sweep,
+    thrust_at,
     thrust_elevation_rad,
     wind_velocity_ms,
+)
+from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
+    curve_from_motor,
+    format_eng,
+    motor_from_curve,
+    read_eng,
 )
 
 
@@ -493,6 +502,8 @@ def test_plot_boost_phase_and_full_flight() -> None:
         v_ms=np.array([0.0, 100.0, 250.0, 200.0, 100.0, 80.0]),
         mach=np.array([0.0, 0.3, 0.8, 0.6, 0.3, 0.2]),
         q_pa=np.array([0.0, 5000.0, 25000.0, 15000.0, 4000.0, 2000.0]),
+        thrust_n=np.array([3500.0, 3500.0, 3500.0, 0.0, 0.0, 0.0]),
+        mass_kg=np.array([20.0, 16.0, 12.0, 12.0, 12.0, 12.0]),
         q_max_idx=2,
         apogee_idx=3,
         burn_time_s=4.0,
@@ -600,6 +611,8 @@ def test_plots_clip_y_axis_to_zero_and_ground() -> None:
         v_ms=np.array([0.0, 150.0, 300.0]),
         mach=np.array([0.0, 0.45, 0.9]),
         q_pa=np.array([0.0, 12000.0, 35000.0]),
+        thrust_n=np.array([3500.0, 3500.0, 3500.0]),
+        mass_kg=np.array([20.0, 16.0, 12.0]),
         q_max_idx=2,
         apogee_idx=2,
         burn_time_s=4.0,
@@ -928,3 +941,118 @@ def test_pitch_schedule_lowers_apogee_and_extends_range(vehicle: BaseVehicleConf
     )
     assert pitched.flight_range > fixed.flight_range
     assert pitched.apogee_altitude < fixed.apogee_altitude
+
+
+MOTORS = Path("Hangar/examples/motors").resolve()
+C6 = MOTORS / "Estes_C6.eng"
+
+
+def _build_small_rocket() -> BaseVehicleConfig:
+    """A 58 g model rocket, motor included, without a motor of its own in the file."""
+    return BaseVehicleConfig(
+        name="small_rocket",
+        bodies={
+            "body": AxisymmetricBody(
+                length=0.35, diameter=0.0248, nose_length=0.07, nose_diameter=0.0248,
+                total_length=0.35,
+            )
+        },
+        aero_surfaces={
+            "fins": Fins(count=3, span=0.04, sweep=30.0, chord_root=0.05, chord_tip=0.03)
+        },
+        mass_properties=MassProperties(cg_from_nose=0.2, total_mass=0.058),
+    )
+
+
+def _fly(vehicle: BaseVehicleConfig, **options: Any) -> PointMassBoostResults:
+    """Fly to the ground without writing files."""
+    analysis = PointMass3DOFBoostAnalysis("motor_flight")
+    options = {
+        "launch_angle_deg": 85.0, "altitude_m": 0.0, "stop_at_burnout": False, **options
+    }
+    analysis.setup(vehicle, enable_logging=False, **options)
+    return analysis.execute()
+
+
+def test_real_motor_flight_matches_a_fine_integration() -> None:
+    """Apogee on the C6 curve, against a separate RK4 integration with 0.5 ms steps."""
+    results = _fly(_build_small_rocket(), motor_file=str(C6), fins_name="fins")
+    assert results.apogee_altitude == pytest.approx(574.98, abs=0.05)
+    assert results.apogee_time == pytest.approx(10.35, abs=0.01)
+    assert results.motor == "C6"
+    assert "launch mass stays 0.058 kg" in results.assumptions[0]
+
+
+def test_real_motor_as_constant_thrust() -> None:
+    """The SolidMotor of the curve gives a finite apogee close to that of the curve itself."""
+    vehicle = _build_small_rocket()
+    vehicle.propulsion["c6"] = motor_from_curve(read_eng(C6))
+    constant = _fly(vehicle, fins_name="fins").apogee_altitude
+    curve = _fly(vehicle, motor_file=str(C6), fins_name="fins").apogee_altitude
+    assert constant == pytest.approx(curve, rel=0.02)
+    assert constant != pytest.approx(curve, rel=1e-3)
+
+
+def test_flat_curve_flies_like_the_constant_motor(
+    vehicle: BaseVehicleConfig, tmp_path: Path
+) -> None:
+    """A flat thrust curve reproduces the constant-thrust flight of the same motor."""
+    motor = next(iter(vehicle.propulsion.values()))
+    assert isinstance(motor, SolidMotor)
+    motor.isp_vacuum = motor.isp_sl
+    curve = curve_from_motor(motor, "flat")
+    path = tmp_path / "flat.eng"
+    path.write_text(format_eng(curve), encoding="utf-8")
+    constant, flat = _fly(vehicle), _fly(vehicle, motor_file=str(path))
+    assert flat.apogee_altitude == pytest.approx(constant.apogee_altitude, rel=2e-3)
+    assert flat.q_max == pytest.approx(constant.q_max, rel=2e-3)
+
+
+def test_samples_carry_thrust_and_mass(vehicle: BaseVehicleConfig) -> None:
+    """The samples show the thrust and mass that the flight was integrated with."""
+    params = resolve_booster_params_from_vehicle(vehicle)
+    samples = _fly(vehicle).samples
+    assert samples is not None
+    for i in (0, 50, len(samples.t_s) - 1):
+        t_s, h_m = float(samples.t_s[i]), float(samples.h_m[i])
+        assert samples.thrust_n[i] == pytest.approx(thrust_at(t_s, h_m, params))
+        assert samples.mass_kg[i] == pytest.approx(mass_at_time(t_s, params))
+    real = _fly(_build_small_rocket(), motor_file=str(C6)).samples
+    assert real is not None
+    curve = read_eng(C6)
+    np.testing.assert_allclose(real.thrust_n, np.interp(real.t_s, curve.time, curve.thrust))
+    assert real.mass_kg[[0, -1]] == pytest.approx([0.058, 0.058 - 0.0108])
+
+
+@pytest.mark.parametrize("rail_length_m", [0.0, 1.0])
+def test_vehicle_waits_for_the_thrust(tmp_path: Path, rail_length_m: float) -> None:
+    """A slow start holds the vehicle on the pad, and the wait does not count as a landing."""
+    path = tmp_path / "slow.eng"
+    path.write_text("SLOW 18 70 0 .0108 .0231 X\n0.8 0.1\n0.9 14\n1.5 0\n", encoding="utf-8")
+    results = _fly(_build_small_rocket(), motor_file=str(path), rail_length_m=rail_length_m)
+    samples = results.samples
+    assert samples is not None
+    waiting = samples.t_s < 0.8
+    assert waiting.sum() > 10
+    assert not samples.h_m[waiting].any()
+    assert results.apogee_altitude > 50.0
+    assert results.stopped_reason == "ground_impact"
+
+
+def test_motor_that_cannot_fly_the_vehicle(vehicle: BaseVehicleConfig) -> None:
+    """Too little thrust and too much propellant are found before the flight."""
+    with pytest.raises(ValueError, match="cannot lift the vehicle"):
+        _fly(vehicle, motor_file=str(C6))
+    with pytest.raises(ValueError, match="weighs as much as the vehicle"):
+        _fly(_build_small_rocket(), motor_file=str(MOTORS / "Cesaroni_O25000.eng"))
+    with pytest.raises(FileNotFoundError):
+        _fly(vehicle, motor_file="no_such_motor.eng")
+
+
+def test_sweep_flies_the_motor_file() -> None:
+    """The launch angle sweep uses the same motor as the main run."""
+    points = run_launch_angle_sweep(
+        _build_small_rocket(), angles_deg=(85.0,), altitude_m=0.0, stop_at_burnout=False,
+        motor_file=str(C6), fins_name="fins",
+    )
+    assert points[0].apogee_altitude == pytest.approx(574.98, abs=0.05)

@@ -98,10 +98,10 @@ def test_bare_runtime_errors_exit_1(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert _exit_code(["-b", "--vehicle", str(missing), "--solver", "point_mass_3dof_boost"]) == 1
     assert "not found" in capsys.readouterr().err
 
-    no_booster = tmp_path / "no_booster.toml"
-    no_booster.write_text('name = "NoBooster"\n')
-    assert _exit_code(["-b", "--vehicle", str(no_booster), "--solver", "point_mass_3dof_boost"]) == 1
-    assert "booster propulsion" in capsys.readouterr().err
+    no_body = tmp_path / "no_body.toml"
+    no_body.write_text('name = "NoBody"\n')
+    assert _exit_code(["-b", "--vehicle", str(no_body), "--solver", "point_mass_3dof_boost"]) == 1
+    assert "fuselage/body" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -386,3 +386,19 @@ def test_bare_bates_grain_run(capsys: pytest.CaptureFixture[str]) -> None:
     smaller_throat = json.loads(capsys.readouterr().out)["results"]
     assert smaller_throat["peak_chamber_pressure"] > base["peak_chamber_pressure"]
     assert _exit_code([*argv, "--set", "throat_diameter_m=0.05"]) not in (0, None)
+
+
+def test_bare_flight_on_a_motor_file(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify --set motor_file flies the vehicle on a real motor."""
+    motor = "Hangar/examples/motors/Cesaroni_O25000.eng"
+    argv = [
+        "-b", "--vehicle", str(HARPOON_PATH), "--no-log", "--json", "--set", f"motor_file={motor}",
+    ]
+    assert _exit_code([*argv, "--solver", "point_mass_3dof_boost"]) == 0
+    flight = json.loads(capsys.readouterr().out)
+    assert flight["params"]["motor_file"] == motor
+    assert flight["results"]["nominal_burn_time"] == pytest.approx(1.32)
+    assert "O25,000-VM-P" in flight["warnings"][0]
+    assert _exit_code([*argv, "--solver", "solid_motor"]) == 0
+    impulse = json.loads(capsys.readouterr().out)["results"]["total_impulse"]
+    assert impulse == pytest.approx(30794.0, rel=0.02)

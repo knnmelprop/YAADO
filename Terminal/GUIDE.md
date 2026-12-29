@@ -81,6 +81,12 @@ yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver l
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver heiser_pratt_cycle \
          --set altitude_m=12000 --set eta_inlet=0.8
 
+# Real motor from a RASP .eng file: its impulse and thrust, then a full flight on its thrust curve
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver solid_motor \
+         --set motor_file=Hangar/examples/motors/Cesaroni_O25000.eng
+yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver point_mass_3dof_boost \
+         --set motor_file=Hangar/examples/motors/Cesaroni_O25000.eng --set stop_at_burnout=false
+
 # Parametric cycle per unit air flow: specific thrust, TSFC and efficiencies at Mach 3
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver mattingly_cycle --set mach=3 --set tt4=2200
 
@@ -146,6 +152,8 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 | `--no-log` | Write nothing to `FlightLogs/`. |
 | `--no-sweep` | Skip the parameter sweep (and its figure and CSV) saved with logged runs. |
 | `--list-solvers` | List the solver catalog, then exit. |
+
+For a real motor, put its RASP `.eng` file, for example from [thrustcurve.org](https://www.thrustcurve.org), anywhere in `Hangar/`. The 3-DOF flight, the parachute descent, the landing dispersion, the launch angle optimizer and the solid motor analysis then offer it as **Motor File**. A saved BATES grain run holds a `motor.eng` too, so you can fly the motor you designed. The launch mass stays the `total_mass` of the vehicle, so it must include the motor (see the [module README](../YAADO_Core/modules/powerplant/motor_methods/README.md#real-motors-and-thrust-curves)).
 
 The ramjet's `fuel_type` sets the heating value (kerosene, JP-10, hydrogen, methane, propane or ethanol), and its `inlet` table holds the capture area, spike and ramps that the inlet and cycle solvers read (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md#fuels)).
 

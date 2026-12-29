@@ -6,13 +6,15 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 
 | Submodule | Method / Tool | File | Fidelity | Description |
 | :--- | :--- | :--- | :---: | :--- |
-| **Flight Dynamics** | `PointMass3DOFBoostAnalysis` | [`flight_dynamics/methods/point_mass_3dof.py`](flight_dynamics/methods/point_mass_3dof.py) | L0 | 3-DOF point-mass rocket boost trajectory simulation |
+| **Flight Dynamics** | `PointMass3DOFBoostAnalysis` | [`flight_dynamics/methods/point_mass_3dof.py`](flight_dynamics/methods/point_mass_3dof.py) | L0 | 3-DOF point-mass rocket boost trajectory simulation, on a constant or a measured thrust curve |
 | **Flight Dynamics** | `LandingDispersionAnalysis` | [`flight_dynamics/methods/landing_dispersion.py`](flight_dynamics/methods/landing_dispersion.py) | L0 | Monte Carlo spread of the apogee and landing point of a 3-DOF flight, with a Google Earth map |
 | **Powerplant** | `HeiserPrattCycleAnalysis` | [`powerplant/cycle_methods/heiser_pratt.py`](powerplant/cycle_methods/heiser_pratt.py) | L2 | 1-D two-gas ramjet station cycle with finite nozzle area ratio |
 | **Powerplant** | `MattinglyCycleAnalysis` | [`powerplant/cycle_methods/mattingly.py`](powerplant/cycle_methods/mattingly.py) | L2 | Parametric real-ramjet cycle per unit air flow: specific thrust, TSFC and efficiencies vs. Mach |
 | **Powerplant** | `GrzywkaNozzleAnalysis` | [`powerplant/cycle_methods/grzywka.py`](powerplant/cycle_methods/grzywka.py) | L2 | Combustor and fully expanded nozzle sizing (throat and exit) with three thrust levels |
 | **Powerplant** | `ConicalInletAnalysis` | [`powerplant/inlet_methods/taylor_maccoll.py`](powerplant/inlet_methods/taylor_maccoll.py) | L0 | Single-cone inlet recovery with the Taylor-Maccoll conical shock |
 | **Powerplant** | `MultiShockInletAnalysis` | [`powerplant/inlet_methods/wedge.py`](powerplant/inlet_methods/wedge.py) | L0 | Multi-ramp external-compression inlet with the Oswatitsch optimum ramp schedule |
+| **Powerplant** | `BatesGrainAnalysis` | [`powerplant/motor_methods/bates.py`](powerplant/motor_methods/bates.py) | L0 | Internal ballistics of a BATES solid grain: chamber pressure, thrust and propellant over the burn |
+| **Powerplant** | `SolidMotorPerformanceAnalysis` | [`powerplant/motor_methods/solid_motor.py`](powerplant/motor_methods/solid_motor.py) | L0 | Impulse, thrust and propellant use of the vehicle's solid motor or of a real one from a RASP `.eng` file, and the ideal velocity it gives |
 | **Wind Tunnel** | `AVLAnalysis` | [`wind_tunnel/methods/avl/avl_runner.py`](wind_tunnel/methods/avl/avl_runner.py) | L1 | AVL vortex lattice (OptVL) of the body, fins and wings below Mach 0.6: neutral point, static margin, damping and control derivatives, and pictures of the lattice and its loading |
 | **Wind Tunnel** | `XFOILAnalysis` | [`wind_tunnel/methods/xfoil/xfoil_runner.py`](wind_tunnel/methods/xfoil/xfoil_runner.py) | L1 | XFOIL viscous section polar of a chosen wing or fin set, with a Reynolds number sweep |
 | **Wind Tunnel** | `SU2Analysis` | [`wind_tunnel/methods/su2/su2_runner.py`](wind_tunnel/methods/su2/su2_runner.py) | L2 | SU2 flow (Euler, laminar or RANS) over a Mach and angle-of-attack grid: meshes, runs SU2 and reads drag, skin friction, lift, moment and the aerodynamic center |

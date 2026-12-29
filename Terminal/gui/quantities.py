@@ -22,6 +22,7 @@ class Quantity:
 _KNOWN: dict[str, Quantity] = {
     "t": Quantity("Time", "s"),
     "t_s": Quantity("Time", "s"),
+    "time": Quantity("Time", "s"),
     "x_m": Quantity("Distance", "m"),
     "h_m": Quantity("Altitude", "m"),
     "v_ms": Quantity("Speed", "m/s"),
@@ -52,6 +53,8 @@ _KNOWN: dict[str, Quantity] = {
     "burn_area": Quantity("Burn area", "m^2"),
     "chamber_pressure": Quantity("Chamber pressure", "Pa"),
     "thrust": Quantity("Thrust", "N"),
+    "thrust_n": Quantity("Thrust", "N"),
+    "mass_kg": Quantity("Mass", "kg"),
     "propellant_mass": Quantity("Propellant mass", "kg"),
     "mdot_air": Quantity("Air mass flow", "kg/s"),
     "mdot_exit": Quantity("Exit mass flow", "kg/s"),

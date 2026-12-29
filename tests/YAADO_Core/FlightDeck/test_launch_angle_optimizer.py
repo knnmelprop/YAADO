@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 
 from tests.YAADO_Core.modules.flight_dynamics.test_point_mass_3dof import (
+    C6,
     _build_generic_solid_rocket,
+    _build_small_rocket,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -136,3 +138,15 @@ def test_flight_that_does_not_land_raises(vehicle: BaseVehicleConfig) -> None:
     """A flight cut by t_max_s before ground impact has no range, so the search stops."""
     with pytest.raises(RuntimeError, match="t_max_s"):
         optimize_launch_angle(vehicle, t_max_s=5.0)
+
+
+def test_optimum_with_a_motor_file() -> None:
+    """The search flies the motor of the file: its range matches a direct run on that motor."""
+    rocket = _build_small_rocket()
+    optimum = optimize_launch_angle(rocket, motor_file=str(C6))
+    params = resolve_booster_params_from_vehicle(
+        rocket, stop_at_burnout=False, motor_file=str(C6)
+    )
+    assert optimum.flight_range == pytest.approx(flight_range_at(params, optimum.launch_angle_deg))
+    for angle in (30.0, 60.0):
+        assert optimum.flight_range >= flight_range_at(params, angle)

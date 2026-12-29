@@ -158,6 +158,7 @@ def optimize_launch_angle(
     thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
     pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
     burnout_elevation_deg: float | None = None,
+    motor_file: str | None = None,
     fd_step_deg: float = DEFAULT_FD_STEP_DEG,
     tolerance: float = DEFAULT_TOLERANCE,
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -181,6 +182,7 @@ def optimize_launch_angle(
         thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
         pitch_over_time_s: Start of the pitch schedule [s after ignition].
         burnout_elevation_deg: Thrust elevation at burnout for the pitch schedule [deg].
+        motor_file: RASP ``.eng`` file with a motor to fly instead of the vehicle's.
         fd_step_deg: Finite-difference step of the gradient [deg].
         tolerance: SLSQP convergence tolerance (on the scaled range).
         max_iterations: Maximum number of SLSQP iterations.
@@ -221,6 +223,7 @@ def optimize_launch_angle(
         thrust_direction=thrust_direction,
         pitch_over_time_s=pitch_over_time_s,
         burnout_elevation_deg=burnout_elevation_deg,
+        motor_file=motor_file,
     )
     return optimize_launch_angle_for_params(params, search)
 
@@ -274,6 +277,7 @@ class LaunchAngleOptimizerResults(BaseAnalysisResults):
         launch_angle_deg: Launch angle that gives the maximum range.
         flight_range: Maximum ground range at that angle.
         n_simulations: Number of 3-DOF simulations run, finite-difference ones included.
+        assumptions: What the flight assumes about a motor from a file.
     """
 
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
@@ -285,6 +289,7 @@ class LaunchAngleOptimizerResults(BaseAnalysisResults):
     launch_angle_deg: Degrees
     flight_range: Meters
     n_simulations: int
+    assumptions: tuple[str, ...] = ()
 
 
 class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
@@ -325,6 +330,7 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
         thrust_direction: ThrustDirectionMode = PointMass3DOFBoostAnalysis.DEFAULT_THRUST_DIRECTION,
         pitch_over_time_s: float = PointMass3DOFBoostAnalysis.DEFAULT_PITCH_OVER_TIME_S,
         burnout_elevation_deg: float | None = None,
+        motor_file: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Resolve the booster parameters and the search settings.
@@ -347,6 +353,7 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             thrust_direction: ``"fixed"``, ``"gravity_turn"`` or ``"pitch_schedule"``.
             pitch_over_time_s: Start of the pitch schedule [s after ignition].
             burnout_elevation_deg: Thrust elevation at burnout for the pitch schedule [deg].
+            motor_file: RASP ``.eng`` file with a motor to fly instead of the vehicle's.
             **kwargs: Not used.
 
         Raises:
@@ -373,7 +380,10 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             thrust_direction=thrust_direction,
             pitch_over_time_s=pitch_over_time_s,
             burnout_elevation_deg=burnout_elevation_deg,
+            motor_file=motor_file,
         )
+        for assumption in self._params.assumptions:
+            self.logger.info(assumption)
 
     def _compute(self) -> LaunchAngleOptimizerResults:
         """Run the optimizer and return typed results."""
@@ -386,4 +396,5 @@ class LaunchAngleOptimizerAnalysis(BaseAnalysis[LaunchAngleOptimizerResults]):
             launch_angle_deg=optimum.launch_angle_deg,
             flight_range=optimum.flight_range,
             n_simulations=optimum.n_simulations,
+            assumptions=self._params.assumptions,
         )

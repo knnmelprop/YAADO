@@ -18,6 +18,7 @@ from YAADO_Core.modules.powerplant.motor_methods.bates import (
     SEPARATION_PRESSURE_RATIO,
     BatesGrainConfig,
     bates_burn_area,
+    bates_thrust_curve,
     neutral_segment_length,
     nozzle_exit_pressure_ratio,
     nozzle_thrust_coefficient,
@@ -185,7 +186,7 @@ def test_burn_time_matches_web_over_mean_rate() -> None:
     """For n = 0 the pressure scales with Ab, so r = a Pc^0 = a and t_burn = web / a."""
     config = make_config(burn_rate_exponent=0.0, burn_rate_coefficient=0.008)
     profile = solve_bates_burn(config)
-    assert profile.burn_time == pytest.approx(config.web / 0.008, rel=1e-9)
+    assert bates_thrust_curve(config, profile).burn_time == pytest.approx(config.web / 0.008, rel=1e-9)
 
 
 def test_specific_impulse_is_physical() -> None:
@@ -198,10 +199,9 @@ def test_specific_impulse_is_physical() -> None:
         config.gamma,
         config.ambient_pressure / float(profile.chamber_pressure[0]),
     )
-    assert profile.specific_impulse == pytest.approx(
-        config.characteristic_velocity * cf_mid / G0, rel=0.03
-    )
-    assert 150.0 < profile.specific_impulse < 300.0
+    specific_impulse = bates_thrust_curve(config, profile).specific_impulse
+    assert specific_impulse == pytest.approx(config.characteristic_velocity * cf_mid / G0, rel=0.03)
+    assert 150.0 < specific_impulse < 300.0
 
 
 def test_profile_is_immutable_and_arrays_are_aligned() -> None:

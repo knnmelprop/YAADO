@@ -76,6 +76,7 @@ def sample_params(
     """Draw the inputs of every flight from independent normal distributions.
 
     More propellant makes the vehicle heavier by the same amount, so that its dry mass stays.
+    A thrust curve keeps its shape and burn time, and its thrust follows the propellant and Isp.
     Flights with inputs that cannot exist, such as a negative mass, are drawn again.
 
     Args:
@@ -108,6 +109,7 @@ def sample_params(
             | (1.0 + deltas[:, 3] <= 0.0)
         )
 
+    curve = nominal.thrust_curve
     params = tuple(
         replace(
             nominal,
@@ -121,6 +123,11 @@ def sample_params(
             cd_fins=nominal.cd_fins * (1.0 + d_drag),
             launch_angle_deg=nominal.launch_angle_deg + d_angle,
             wind_speed_ms=nominal.wind_speed_ms + d_wind,
+            thrust_curve=None
+            if curve is None
+            else curve.scaled(
+                nominal.propellant_mass_kg + d_propellant, nominal.isp_sl_s + d_isp
+            ),
         )
         for d_mass, d_propellant, d_isp, d_drag, d_angle, _, d_wind in deltas.tolist()
     )
@@ -489,6 +496,7 @@ class LandingDispersionAnalysis(BaseAnalysis[LandingDispersionResults]):
         landing_speed_target_ms: float = ParachuteDescentAnalysis.DEFAULT_LANDING_SPEED_TARGET_MS,
         main_deployment_altitude_m: float = ParachuteDescentAnalysis.DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
         descent_speed_limit_ms: float | None = None,
+        motor_file: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Bind the analysis to a vehicle, a launch and the scatter around it.
@@ -508,8 +516,10 @@ class LandingDispersionAnalysis(BaseAnalysis[LandingDispersionResults]):
             latitude_deg: Latitude of the launch site [deg].
             longitude_deg: Longitude of the launch site [deg].
             recovery: ``"ballistic"``, or ``"parachute"`` for a drogue and a main parachute.
+            motor_file: RASP ``.eng`` file with the motor of the flights, instead of the vehicle's.
 
         Raises:
+            FileNotFoundError: If there is no ``motor_file``.
             ValueError: If an option is out of its range.
         """
         if not N_RUNS_MIN <= n_runs <= N_RUNS_MAX:
@@ -534,6 +544,7 @@ class LandingDispersionAnalysis(BaseAnalysis[LandingDispersionResults]):
             thrust_direction=thrust_direction,
             pitch_over_time_s=pitch_over_time_s,
             burnout_elevation_deg=burnout_elevation_deg,
+            motor_file=motor_file,
         )
 
         spread = DispersionSpread(
@@ -653,6 +664,8 @@ class LandingDispersionAnalysis(BaseAnalysis[LandingDispersionResults]):
             notes.append("Without azimuth spread all landing points lie on one line.")
         if n_failed:
             notes.append(f"{n_failed} of {self._n_runs} flights did not land and are left out.")
+        if self._nominal is not None:
+            notes.extend(self._nominal.assumptions)
         return tuple(notes)
 
     def validate_results(self, results: LandingDispersionResults) -> bool:
