@@ -17,7 +17,9 @@ from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
+    PROPELLER_COMPONENTS,
     RAMJET_COMPONENTS,
+    TURBOJET_COMPONENTS,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -56,10 +58,17 @@ from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
+    AircraftPerformanceResults,
     LandingDispersionResults,
     LaunchAngleSweepPoint,
     ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.aircraft_performance import (
+    aircraft_performance,
+)
+from YAADO_Core.modules.flight_dynamics.methods.aircraft_performance.aircraft_performance import (
+    AircraftPerformanceAnalysis,
 )
 from YAADO_Core.modules.flight_dynamics.methods.landing_dispersion import (
     N_RUNS_MAX,
@@ -120,6 +129,9 @@ from YAADO_Core.modules.powerplant.motor_methods.solid_motor import (
 from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
     format_eng,
     format_toml,
+)
+from YAADO_Core.modules.powerplant.thrust_methods.thrust_sources import (
+    propulsion_from_vehicle,
 )
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
@@ -1204,6 +1216,108 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.1,
                 placeholder="none",
             ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="aircraft_performance",
+        name="Aircraft Performance",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=AircraftPerformanceAnalysis.fidelity,
+        solver_cls=AircraftPerformanceAnalysis,
+        description=(
+            "Steady flight of an aircraft with turbojets or electric propellers: stall and "
+            "highest speed, climb, ceiling, best glide, range and endurance on the fuel tanks or "
+            "batteries. The drag comes from the subsonic drag buildup. Mach below 0.6."
+        ),
+        required_components_desc=(
+            "A wing with is_reference and root_le_from_nose, one axisymmetric body "
+            "(AxisymmetricBody), a total mass, and turbojets (TurbojetEngine) or electric "
+            "propellers (ElectricPropeller). Fuel tanks or batteries give range and endurance."
+        ),
+        headline_outputs=(
+            ("stall_speed", "m/s", "Stall Speed"),
+            ("max_speed", "m/s", "Highest Speed"),
+            ("climb_rate", "m/s", "Best Climb Rate"),
+            ("service_ceiling", "m", "Service Ceiling"),
+            ("max_lift_to_drag", "-", "Best Glide Ratio"),
+            ("cruise_speed", "m/s", "Cruise Speed"),
+            ("cruise_range", "m", "Range at the Cruise Speed"),
+            ("cruise_endurance", "s", "Endurance at the Cruise Speed"),
+            ("cruise_throttle", "-", "Share of the Largest Thrust in Cruise"),
+            ("best_endurance", "s", "Longest Endurance"),
+            ("best_endurance_speed", "m/s", "Speed of the Longest Endurance"),
+            ("climb_speed", "m/s", "Speed of the Best Climb"),
+            ("glide_speed", "m/s", "Speed of the Best Glide"),
+        ),
+        parameters=(
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the speeds, the climb and the cruise",
+                min_value=0.0,
+                max_value=aircraft_performance.MAX_ALTITUDE,
+            ),
+            SolverParam(
+                name="cruise_speed",
+                label="Cruise Speed",
+                symbol="V_c",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="True airspeed; blank takes the speed of the longest range",
+                min_value=1e-3,
+                placeholder="best range",
+            ),
+            SolverParam(
+                name="cl_max",
+                label="Largest Lift Coefficient",
+                symbol="CL_max",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Of the whole aircraft at the stall. Blank takes a typical value without flaps",
+                min_value=0.05,
+                max_value=6.0,
+                placeholder="typical",
+            ),
+            SolverParam(
+                name="speed_margin",
+                label="Speed Margin",
+                symbol="k_s",
+                unit="-",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_SPEED_MARGIN,
+                description="Lowest speed of climb, cruise and loiter, over the stall speed",
+                min_value=1.0,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="energy_reserve",
+                label="Fuel or Energy Reserve",
+                symbol="f_r",
+                unit="-",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_ENERGY_RESERVE,
+                description="Share of the fuel or battery energy that stays unused",
+                min_value=0.0,
+                max_value=0.99,
+            ),
+            SolverParam(
+                name="engines",
+                label="Engines",
+                symbol="eng",
+                unit="-",
+                param_type=str,
+                default=None,
+                description="Engines that run, separated by commas. Blank runs all of them",
+                placeholder="all",
+            ),
+            *_drag_params(),
+            _body_param("Main body, if several are at the origin"),
         ),
     ),
     SolverDescriptor(
@@ -3308,6 +3422,35 @@ def _drag_readiness(vehicle: BaseVehicleConfig) -> tuple[bool, str]:
     return True, f"Ready ({', '.join(part.name for part in model.parts)})"
 
 
+def _aircraft_engine_reason(vehicle: BaseVehicleConfig) -> str | None:
+    """Why a rocket solver does not fit a vehicle that only has aircraft engines, or None."""
+    engines = vehicle.get_components_by_type((*TURBOJET_COMPONENTS, *PROPELLER_COMPONENTS))
+    if not engines:
+        return None
+    return (
+        f"For rockets with a solid motor. The engine here is '{', '.join(engines)}': "
+        "use Aircraft Performance"
+    )
+
+
+def _performance_readiness(vehicle: BaseVehicleConfig) -> tuple[bool, str]:
+    """Whether the vehicle has the wing, the engine and the mass to fly level."""
+    try:
+        propulsion = propulsion_from_vehicle(vehicle)
+    except ValueError as exc:
+        return False, str(exc)
+    has_drag, reason = _drag_readiness(vehicle)
+    if not has_drag:
+        return False, reason
+    if vehicle.total_mass is None:
+        return False, "Needs the takeoff mass: set mass_properties.total_mass"
+    listed = f"Ready ({', '.join(propulsion.names)}, {vehicle.total_mass:g} kg)"
+    if propulsion.stored > 0.0:
+        return True, listed
+    missing = "battery" if propulsion.is_electric else "fuel tank"
+    return True, f"{listed}; no {missing}, so no range and endurance"
+
+
 def check_solver_compatibility(
     descriptor: SolverDescriptor,
     vehicle: BaseVehicleConfig | None,
@@ -3341,6 +3484,8 @@ def check_solver_compatibility(
         body_name = _first_body(vehicle)
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
+            if (aircraft := _aircraft_engine_reason(vehicle)) is not None:
+                return False, aircraft
             return True, f"Ready ({body_name}); no solid motor on the vehicle, so pick a motor file"
         booster_name = next(iter(boosters.keys()))
         return True, f"Ready ({booster_name}, {body_name}, {vehicle.total_mass:.1f} kg)"
@@ -3350,6 +3495,8 @@ def check_solver_compatibility(
             return False, "Mass properties missing total_mass"
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
+            if (aircraft := _aircraft_engine_reason(vehicle)) is not None:
+                return False, aircraft
             return True, "Ready; no solid motor on the vehicle, so pick a motor file"
         return True, f"Ready ({', '.join(boosters)}, {vehicle.total_mass:.1f} kg)"
 
@@ -3473,6 +3620,9 @@ def check_solver_compatibility(
 
     if descriptor.solver_id == "drag_buildup":
         return _drag_readiness(vehicle)
+
+    if descriptor.solver_id == "aircraft_performance":
+        return _performance_readiness(vehicle)
 
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
@@ -3709,6 +3859,14 @@ def _save_run_artifacts(
         _save_inertia_artifacts(logger, results)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, AircraftPerformanceResults):
+        speeds, envelope = (
+            aircraft_performance.plot_speeds(results), aircraft_performance.plot_envelope(results)
+        )
+        logger.save_figure(speeds, "speeds.png", show=False)
+        logger.save_figure(envelope, "flight_envelope.png", show=False)
+        logger.save_artifact("speeds.csv", aircraft_performance.format_speeds_csv(results))
+        logger.save_artifact("envelope.csv", aircraft_performance.format_envelope_csv(results))
     elif isinstance(results, DragBuildupResults):
         logger.save_figure(drag_buildup.plot_breakdown(results), "drag_breakdown.png", show=False)
         logger.save_figure(drag_buildup.plot_polar(results), "drag_polar.png", show=False)
@@ -3773,6 +3931,7 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
         (
             XfoilPolarResults,
             DragBuildupResults,
+            AircraftPerformanceResults,
             SU2ConfigResults,
             SU2Results,
             GmshSliceResults,

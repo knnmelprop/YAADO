@@ -435,7 +435,7 @@ export interface components {
             name: string;
             /** Propulsion */
             propulsion?: {
-                [key: string]: components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"];
+                [key: string]: components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["ElectricPropeller"];
             };
         };
         /**
@@ -478,7 +478,7 @@ export interface components {
             /** Description */
             description: string;
             /** Example */
-            example: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["Fins"] | components["schemas"]["Wings"] | components["schemas"]["FuelTank"] | components["schemas"]["Battery"] | components["schemas"]["Equipment"];
+            example: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["ElectricPropeller"] | components["schemas"]["Fins"] | components["schemas"]["Wings"] | components["schemas"]["FuelTank"] | components["schemas"]["Battery"] | components["schemas"]["Equipment"];
             /** Fields */
             fields: components["schemas"]["FormField"][];
             /** Group */
@@ -546,6 +546,104 @@ export interface components {
              * @example 0.1
              */
             span_fraction_start: number;
+        };
+        /**
+         * ElectricPropeller
+         * @description Propeller driven by an electric motor, fed by the batteries of the vehicle.
+         *
+         *     Without measured tables the propeller is an ideal actuator disk times ``efficiency``,
+         *     and the motor gives its full power at any speed. With ``advance_ratio``,
+         *     ``thrust_coefficient`` and ``power_coefficient`` it is a fixed-pitch propeller limited by
+         *     ``max_rpm`` too. For several equal propellers, add one component each.
+         *
+         *     Attributes:
+         *         name: Motor and propeller designation.
+         *         max_power: Largest continuous power on the shaft in watts. (> 0)
+         *         diameter: Propeller diameter in meters. (> 0)
+         *         efficiency: Thrust power over that of an ideal actuator disk. Defaults to 0.8. (0-1]
+         *         motor_efficiency: Shaft power over battery power, with the speed controller and the
+         *             wiring. Defaults to 0.85. (0-1]
+         *         max_rpm: Largest speed of the propeller in revolutions per minute. Needed with the
+         *             tables. Defaults to None. (> 0)
+         *         advance_ratio: Airspeed over revolutions per second times diameter, increasing.
+         *             Defaults to None.
+         *         thrust_coefficient: Thrust over rho n^2 D^4 at each advance ratio. Defaults to None.
+         *         power_coefficient: Shaft power over rho n^3 D^5 at each advance ratio. Defaults to
+         *             None.
+         *         mass: Mass properties of the motor, controller and propeller.
+         */
+        ElectricPropeller: {
+            /**
+             * Advance Ratio
+             * @description Airspeed over revolutions per second times diameter, increasing. Defaults to None.
+             * @example null
+             */
+            advance_ratio?: number[] | null;
+            /**
+             * Diameter
+             * @description Propeller diameter in meters. (> 0)
+             * @example 0.33
+             */
+            diameter: number;
+            /**
+             * Efficiency
+             * @description Thrust power over that of an ideal actuator disk. Defaults to 0.8. (0-1]
+             * @default 0.8
+             * @example 0.8
+             */
+            efficiency: number;
+            /**
+             * @description Mass properties of the motor, controller and propeller.
+             * @example {
+             *       "cg_from_nose": 0.05,
+             *       "cg_source": "estimate",
+             *       "total_mass": 0.25,
+             *       "type": "mass"
+             *     }
+             */
+            mass?: components["schemas"]["MassProperties"] | null;
+            /**
+             * Max Power
+             * @description Largest continuous power on the shaft in watts. (> 0)
+             * @example 500
+             */
+            max_power: number;
+            /**
+             * Max Rpm
+             * @description Largest speed of the propeller in revolutions per minute. Needed with the tables. Defaults to None. (> 0)
+             * @example null
+             */
+            max_rpm?: number | null;
+            /**
+             * Motor Efficiency
+             * @description Shaft power over battery power, with the speed controller and the wiring. Defaults to 0.85. (0-1]
+             * @default 0.85
+             * @example 0.85
+             */
+            motor_efficiency: number;
+            /**
+             * Name
+             * @description Motor and propeller designation.
+             * @example 500 W motor with a 13x8 propeller
+             */
+            name: string;
+            /**
+             * Power Coefficient
+             * @description Shaft power over rho n^3 D^5 at each advance ratio. Defaults to None.
+             * @example null
+             */
+            power_coefficient?: number[] | null;
+            /**
+             * Thrust Coefficient
+             * @description Thrust over rho n^2 D^4 at each advance ratio. Defaults to None.
+             * @example null
+             */
+            thrust_coefficient?: number[] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "electric_propeller";
         };
         /**
          * Equipment
@@ -1592,7 +1690,8 @@ export interface components {
          * TurbojetEngine
          * @description Turbojet, defined by its thrust, fuel consumption and Mach range.
          *
-         *     It describes the engine of the vehicle; no solver uses it yet.
+         *     The aircraft performance solver flies with it. For several equal engines, add one
+         *     component each.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -1659,7 +1758,7 @@ export interface components {
             mass?: components["schemas"]["MassProperties"] | null;
             /**
              * Mass Flow
-             * @description Optional air/mass flow rate in kg/s. Defaults to None. (> 0)
+             * @description Optional air/mass flow rate in kg/s. With it, solvers let the thrust fall with the airspeed. Defaults to None. (> 0)
              * @example 4.35
              */
             mass_flow?: number | null;

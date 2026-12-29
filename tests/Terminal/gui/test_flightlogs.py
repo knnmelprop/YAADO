@@ -17,9 +17,11 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 SOLVERS = {d.solver_id: d for d in REPAIRED_SOLVERS}
 
 
-def _run(workspace: Path, solver_id: str, **params: object) -> tuple[str, FlightLogDetail]:
-    """Run a real solver on the ALVRJ and read its log back."""
-    vehicle = BaseVehicleConfig.from_toml(workspace / "Hangar/examples/ALVRJ/ALVRJ.toml")
+def _run(
+    workspace: Path, solver_id: str, example: str = "ALVRJ", **params: object
+) -> tuple[str, FlightLogDetail]:
+    """Run a real solver on an example vehicle and read its log back."""
+    vehicle = BaseVehicleConfig.from_toml(workspace / f"Hangar/examples/{example}/{example}.toml")
     run = execute_solver(SOLVERS[solver_id], vehicle, params)
     assert run.output_dir is not None
     library = FlightLogLibrary(workspace / "FlightLogs")
@@ -97,6 +99,20 @@ def test_stability_run_has_a_sweep_a_table_and_assumptions(workspace: Path) -> N
     assert components.columns[0].name == "name"
     assert len(components.rows) >= 2
     assert detail.notes[0].items
+
+
+def test_aircraft_speeds_have_units_and_keep_columns_with_gaps(workspace: Path) -> None:
+    _, detail = _run(workspace, "aircraft_performance", example="VELIS_ELECTRO")
+    assert [s.name for s in detail.series] == ["speeds", "envelope"]
+    speeds, envelope = detail.series
+    assert (speeds.x, envelope.x) == ("velocity", "altitude")
+    assert {c.name: c.unit for c in speeds.columns} == {
+        "velocity": "m/s", "drag": "N", "max_thrust": "N", "climb_rate": "m/s", "battery_power": "W",
+    }
+    assert all(c.unit for c in envelope.columns)
+    power = next(c.values for c in speeds.columns if c.name == "battery_power")
+    # Level flight is not possible at the highest speeds of the sweep.
+    assert power[0] is not None and power[-1] is None
 
 
 def test_the_same_samples_are_listed_once(tmp_path: Path) -> None:

@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from .aero_surfaces import AnyAeroComponent, Fins, Wings
+from .aero_surfaces import AnyAeroComponent, AnyWingComponent, Fins, Wings
 from .body import AnyBodyComponent, AxisymmetricBody
 from .equipment import (
     AnyEquipmentComponent,
@@ -15,8 +15,11 @@ from .equipment import (
 from .mass import MassProperties
 from .propulsion import (
     AnyBoosterComponent,
+    AnyPropellerComponent,
     AnyPropulsionComponent,
     AnyRamjetComponent,
+    AnyTurbojetComponent,
+    ElectricPropeller,
     InletGeometry,
     RamjetEngine,
     SolidMotor,
@@ -37,10 +40,13 @@ AERO_COMPONENTS: tuple[type[Fins | Wings], ...] = (Fins, Wings)
 BODY_COMPONENTS = (AxisymmetricBody,)
 WING_COMPONENTS = (Wings,)
 FIN_COMPONENTS = (Fins,)
-PROPULSION_COMPONENTS = (SolidMotor, RamjetEngine, TurbojetEngine)
+PROPULSION_COMPONENTS: tuple[
+    type[SolidMotor | RamjetEngine | TurbojetEngine | ElectricPropeller], ...
+] = (SolidMotor, RamjetEngine, TurbojetEngine, ElectricPropeller)
 BOOSTER_COMPONENTS = (SolidMotor,)
 RAMJET_COMPONENTS = (RamjetEngine,)
 TURBOJET_COMPONENTS = (TurbojetEngine,)
+PROPELLER_COMPONENTS = (ElectricPropeller,)
 EQUIPMENT_COMPONENTS: tuple[type[FuelTank | Battery | Equipment], ...] = (
     FuelTank,
     Battery,
@@ -67,6 +73,7 @@ __all__ = [
     "EQUIPMENT_COMPONENTS",
     "FIN_COMPONENTS",
     "FUEL_TANK_COMPONENTS",
+    "PROPELLER_COMPONENTS",
     "PROPULSION_COMPONENTS",
     "RAMJET_COMPONENTS",
     "TURBOJET_COMPONENTS",
@@ -77,8 +84,12 @@ __all__ = [
     "AnyComponent",
     "AnyEquipmentComponent",
     "AnyFuelTankComponent",
+    "AnyPropellerComponent",
     "AnyPropulsionComponent",
     "AnyRamjetComponent",
+    "AnyTurbojetComponent",
+    "AnyWingComponent",
+    "ElectricPropeller",
     "InletGeometry",
     "MassProperties",
     "Wings",

@@ -421,7 +421,8 @@ class RamjetEngine(BaseModel):
 class TurbojetEngine(BaseModel):
     """Turbojet, defined by its thrust, fuel consumption and Mach range.
 
-    It describes the engine of the vehicle; no solver uses it yet.
+    The aircraft performance solver flies with it. For several equal engines, add one
+    component each.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
@@ -482,7 +483,7 @@ class TurbojetEngine(BaseModel):
         default=None, 
         gt=0.0,
         examples=[4.35],
-        description='''Optional air/mass flow rate in kg/s. Defaults to None. (> 0)'''
+        description='''Optional air/mass flow rate in kg/s. With it, solvers let the thrust fall with the airspeed. Defaults to None. (> 0)'''
     )
     
     compression_ratio: float | None = Field(
@@ -544,11 +545,132 @@ class TurbojetEngine(BaseModel):
             raise ValueError("mach_range must be increasing (min < max)")
         return v
 
+
+class ElectricPropeller(BaseModel):
+    """Propeller driven by an electric motor, fed by the batteries of the vehicle.
+
+    Without measured tables the propeller is an ideal actuator disk times ``efficiency``,
+    and the motor gives its full power at any speed. With ``advance_ratio``,
+    ``thrust_coefficient`` and ``power_coefficient`` it is a fixed-pitch propeller limited by
+    ``max_rpm`` too. For several equal propellers, add one component each.
+
+    Attributes:
+        name: Motor and propeller designation.
+        max_power: Largest continuous power on the shaft in watts. (> 0)
+        diameter: Propeller diameter in meters. (> 0)
+        efficiency: Thrust power over that of an ideal actuator disk. Defaults to 0.8. (0-1]
+        motor_efficiency: Shaft power over battery power, with the speed controller and the
+            wiring. Defaults to 0.85. (0-1]
+        max_rpm: Largest speed of the propeller in revolutions per minute. Needed with the
+            tables. Defaults to None. (> 0)
+        advance_ratio: Airspeed over revolutions per second times diameter, increasing.
+            Defaults to None.
+        thrust_coefficient: Thrust over rho n^2 D^4 at each advance ratio. Defaults to None.
+        power_coefficient: Shaft power over rho n^3 D^5 at each advance ratio. Defaults to
+            None.
+        mass: Mass properties of the motor, controller and propeller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    UNITS: ClassVar[dict[str, str]] = {
+        "max_power": "W",
+        "diameter": "m",
+        "efficiency": "-",
+        "motor_efficiency": "-",
+        "max_rpm": "rpm",
+        "advance_ratio": "-",
+        "thrust_coefficient": "-",
+        "power_coefficient": "-",
+    }
+    HEADLINE_FIELDS: ClassVar[tuple[str, ...]] = ("max_power", "diameter", "name")
+
+    type: Literal["electric_propeller"] = Field(default="electric_propeller", frozen=True)
+
+    name: str = Field(
+        examples=["500 W motor with a 13x8 propeller"], description="Motor and propeller designation."
+    )
+    max_power: float = Field(
+        gt=0.0,
+        examples=[500.0],
+        description="Largest continuous power on the shaft in watts. (> 0)",
+    )
+    diameter: float = Field(
+        gt=0.0, examples=[0.33], description="Propeller diameter in meters. (> 0)"
+    )
+    efficiency: float = Field(
+        default=0.8,
+        gt=0.0,
+        le=1.0,
+        examples=[0.8],
+        description="Thrust power over that of an ideal actuator disk. Defaults to 0.8. (0-1]",
+    )
+    motor_efficiency: float = Field(
+        default=0.85,
+        gt=0.0,
+        le=1.0,
+        examples=[0.85],
+        description="Shaft power over battery power, with the speed controller and the wiring. Defaults to 0.85. (0-1]",
+    )
+    max_rpm: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[None],
+        description="Largest speed of the propeller in revolutions per minute. Needed with the tables. Defaults to None. (> 0)",
+    )
+    advance_ratio: tuple[float, ...] | None = Field(
+        default=None,
+        examples=[None],
+        description="Airspeed over revolutions per second times diameter, increasing. Defaults to None.",
+    )
+    thrust_coefficient: tuple[float, ...] | None = Field(
+        default=None,
+        examples=[None],
+        description="Thrust over rho n^2 D^4 at each advance ratio. Defaults to None.",
+    )
+    power_coefficient: tuple[float, ...] | None = Field(
+        default=None,
+        examples=[None],
+        description="Shaft power over rho n^3 D^5 at each advance ratio. Defaults to None.",
+    )
+    mass: MassProperties | None = Field(
+        default=None,
+        examples=[{"type": "mass", "cg_from_nose": 0.05, "cg_source": "estimate", "total_mass": 0.25}],
+        description="Mass properties of the motor, controller and propeller.",
+    )
+
+    @model_validator(mode="after")
+    def _tables_are_complete(self) -> ElectricPropeller:
+        """Require all three tables or none, of one length, with an increasing advance ratio."""
+        tables = (self.advance_ratio, self.thrust_coefficient, self.power_coefficient)
+        if all(table is None for table in tables):
+            return self
+        if self.advance_ratio is None or self.thrust_coefficient is None or self.power_coefficient is None:
+            raise ValueError(
+                "Give advance_ratio, thrust_coefficient and power_coefficient together, or none of them"
+            )
+        if self.max_rpm is None:
+            raise ValueError("The propeller tables need max_rpm")
+        lengths = {len(self.advance_ratio), len(self.thrust_coefficient), len(self.power_coefficient)}
+        if len(lengths) != 1 or len(self.advance_ratio) < 2:
+            raise ValueError("The propeller tables need the same number of values, at least two")
+        steps = zip(self.advance_ratio, self.advance_ratio[1:], strict=False)
+        if self.advance_ratio[0] < 0.0 or any(b <= a for a, b in steps):
+            raise ValueError("advance_ratio must start at 0 or above and increase")
+        if min(self.power_coefficient) <= 0.0:
+            raise ValueError("power_coefficient must be positive: leave out the windmilling part")
+        return self
+
+
 AnyPropulsionComponent = Annotated[
-    SolidMotor | RamjetEngine | TurbojetEngine, 
+    SolidMotor | RamjetEngine | TurbojetEngine | ElectricPropeller,
     Field(discriminator="type")
 ]
 
 AnyBoosterComponent = SolidMotor
 
 AnyRamjetComponent = RamjetEngine
+
+AnyTurbojetComponent = TurbojetEngine
+
+AnyPropellerComponent = ElectricPropeller

@@ -285,8 +285,13 @@ def _record_sweep(rows: Any) -> dict[str, list[float | None]] | None:
         return None
     if any(isinstance(cell, str) for cell in rows[0].values()):
         return None
-    keys = [k for k in rows[0] if all(_is_number(row.get(k)) for row in rows)]
-    columns = {k: [_finite(row[k]) for row in rows] for k in keys}
+    keys = [
+        key
+        for key in rows[0]
+        if all(row.get(key) is None or _is_number(row[key]) for row in rows)
+        and any(row.get(key) is not None for row in rows)
+    ]
+    columns = {k: [_finite(row.get(k)) for row in rows] for k in keys}
     return columns if len(columns) > 1 and _swept_column(columns) is not None else None
 
 

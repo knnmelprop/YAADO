@@ -438,6 +438,8 @@ class Fins(BaseModel):
         return self.airfoil
 
 
+AnyWingComponent = Wings
+
 AnyAeroComponent = Annotated[
     Fins | Wings, 
     Field(discriminator="type")
