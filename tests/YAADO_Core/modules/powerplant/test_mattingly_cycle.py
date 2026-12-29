@@ -188,3 +188,38 @@ def test_mach_sweep_csv_and_figure() -> None:
     assert lines[0].startswith("mach,specific_thrust,tsfc")
     assert len(lines) == len(points) + 1
     assert len(plot_mach_sweep(points, results).axes) == 4
+
+
+def _mattingly_vehicle(fuel_type: str) -> BaseVehicleConfig:
+    """Ramjet vehicle with the given fuel for the Mattingly cycle tests."""
+    engine = RamjetEngine(
+        design_mach=2.6, fuel_type=fuel_type, combustor_temp=2150.0, nozzle_area_ratio=2.25
+    )
+    return BaseVehicleConfig(name=f"mattingly_{fuel_type}", propulsion={"ramjet": engine})
+
+
+def test_mattingly_takes_fuel_heating_value_from_table() -> None:
+    """The table value is used, and gamma is listed as assumed for a non-kerosene fuel."""
+    analysis = MattinglyCycleAnalysis()
+    analysis.setup(_mattingly_vehicle("hydrogen"), enable_logging=False)
+    results = analysis.execute()
+    assert results.inputs.fuel_lhv == pytest.approx(119.96e6)
+    assert "gamma_hot" in results.assumed
+
+
+def test_mattingly_unknown_fuel_needs_fuel_lhv() -> None:
+    """An unknown fuel fails unless its heating value is given."""
+    with pytest.raises(ValueError, match="Pass fuel_lhv"):
+        MattinglyCycleAnalysis().setup(_mattingly_vehicle("unobtainium"), enable_logging=False)
+    analysis = MattinglyCycleAnalysis()
+    analysis.setup(_mattingly_vehicle("unobtainium"), enable_logging=False, fuel_lhv=43.0e6, gamma_hot=1.28)
+    assert analysis.execute().inputs.fuel_lhv == 43.0e6
+
+
+def test_mattingly_hydrogen_needs_less_fuel_than_kerosene() -> None:
+    """A higher heating value gives a lower fuel-air ratio at the same design point."""
+    kerosene = MattinglyCycleAnalysis()
+    kerosene.setup(_mattingly_vehicle("kerosene"), enable_logging=False)
+    hydrogen = MattinglyCycleAnalysis()
+    hydrogen.setup(_mattingly_vehicle("hydrogen"), enable_logging=False)
+    assert hydrogen.execute().fuel_air_ratio < kerosene.execute().fuel_air_ratio

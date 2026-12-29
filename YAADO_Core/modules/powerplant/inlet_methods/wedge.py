@@ -279,12 +279,17 @@ class MultiShockInletAnalysis(BaseAnalysis[MultiShockInletResults]):
         *,
         engine_name: str | None = None,
         mach: float | None = None,
-        n_oblique_shocks: int = DEFAULT_N_OBLIQUE,
+        n_oblique_shocks: int | None = None,
         deflections_deg: tuple[float, ...] | None = None,
         pi_diffuser: float | None = None,
         **kwargs: Any,
     ) -> None:
         """Resolve the flight condition and the ramp schedule.
+
+        When ``deflections_deg`` is given, those ramps are used. Otherwise, a given
+        ``n_oblique_shocks`` always finds the Oswatitsch optimum for that count.
+        When both are omitted (None), the vehicle's ``inlet.ramp_angles`` are used
+        if present, else the optimum for ``DEFAULT_N_OBLIQUE`` shocks.
 
         Args:
             vehicle: Vehicle with a ramjet propulsion component.
@@ -292,8 +297,9 @@ class MultiShockInletAnalysis(BaseAnalysis[MultiShockInletResults]):
             mach: Flight Mach number (> 1). Defaults to the ramjet's ``design_mach``.
             n_oblique_shocks: Number of oblique shocks for the optimum schedule.
             deflections_deg: Given ramp deflections [deg]; replaces the optimum.
-            pi_diffuser: Subsonic-diffuser total-pressure ratio. Defaults to a
-                placeholder that the results flag.
+            pi_diffuser: Subsonic-diffuser total-pressure ratio. Defaults to
+                ``inlet.diffuser_pressure_ratio``, then to a placeholder that the
+                results flag.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
 
         Raises:
@@ -306,32 +312,55 @@ class MultiShockInletAnalysis(BaseAnalysis[MultiShockInletResults]):
         flight_mach = engine.design_mach if mach is None else mach
         if flight_mach <= 1.0:
             raise ValueError(f"External compression needs a supersonic Mach number, got {flight_mach}")
-        if not 0 <= n_oblique_shocks <= self.MAX_N_OBLIQUE:
+        if n_oblique_shocks is not None and not 0 <= n_oblique_shocks <= self.MAX_N_OBLIQUE:
             raise ValueError(
                 f"n_oblique_shocks must be in [0, {self.MAX_N_OBLIQUE}], got {n_oblique_shocks}"
             )
         if deflections_deg is not None and any(not 0.0 < d < 45.0 for d in deflections_deg):
             raise ValueError(f"Each deflection must be in (0, 45) deg, got {deflections_deg}")
 
+        inlet_ramps = engine.inlet.ramp_angles if engine.inlet is not None else None
+        if deflections_deg is not None:
+            resolved_deflections: tuple[float, ...] | None = deflections_deg
+            resolved_n = self.DEFAULT_N_OBLIQUE
+        elif n_oblique_shocks is not None:
+            resolved_deflections = None
+            resolved_n = n_oblique_shocks
+        elif inlet_ramps:
+            resolved_deflections = inlet_ramps
+            resolved_n = len(inlet_ramps)
+        else:
+            resolved_deflections = None
+            resolved_n = self.DEFAULT_N_OBLIQUE
+
+        inlet_diffuser = engine.inlet.diffuser_pressure_ratio if engine.inlet is not None else None
         assumptions: list[str] = []
-        if pi_diffuser is None:
-            pi_diffuser = self.DEFAULT_PI_DIFFUSER
+        if pi_diffuser is not None:
+            resolved_diffuser = pi_diffuser
+        elif inlet_diffuser is not None:
+            resolved_diffuser = inlet_diffuser
+        else:
+            resolved_diffuser = self.DEFAULT_PI_DIFFUSER
             assumptions.append(
-                f"Subsonic-diffuser pressure ratio is a placeholder ({pi_diffuser:g})."
+                f"Subsonic-diffuser pressure ratio is a placeholder ({resolved_diffuser:g})."
             )
-        elif not 0.0 < pi_diffuser <= 1.0:
-            raise ValueError(f"pi_diffuser must be in (0, 1], got {pi_diffuser}")
+        if not 0.0 < resolved_diffuser <= 1.0:
+            raise ValueError(f"pi_diffuser must be in (0, 1], got {resolved_diffuser}")
 
         self._mach = flight_mach
-        self._n_oblique = n_oblique_shocks
-        self._deflections = deflections_deg
-        self._pi_diffuser = pi_diffuser
+        self._n_oblique = resolved_n
+        self._deflections = resolved_deflections
+        self._pi_diffuser = resolved_diffuser
         self._assumptions = assumptions
         self.logger.info(
             "Configured multi-shock inlet for vehicle '%s' (M=%.2f, %s)",
             vehicle.name,
             flight_mach,
-            f"ramps {deflections_deg} deg" if deflections_deg else f"{n_oblique_shocks} optimum ramps",
+            (
+                f"ramps {resolved_deflections} deg"
+                if resolved_deflections is not None
+                else f"{resolved_n} optimum ramps"
+            ),
         )
 
     def _compute(self, **kwargs: Any) -> MultiShockInletResults:

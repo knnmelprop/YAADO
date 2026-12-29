@@ -280,6 +280,7 @@ class HeiserPrattResults(BaseAnalysisResults):
         specific_impulse: Net thrust per unit fuel weight flow, for the real model.
         capture_area: Freestream tube area that supplies ``mdot_air``.
         assumed_losses: Loss fields that the analysis took from placeholder defaults.
+        notes: Mismatches between the vehicle and the result, such as a small inlet.
     """
 
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
@@ -319,6 +320,7 @@ class HeiserPrattResults(BaseAnalysisResults):
     momentum_thrust: Newtons
     pressure_thrust: Newtons
     assumed_losses: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

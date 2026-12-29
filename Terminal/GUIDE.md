@@ -155,6 +155,8 @@ yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver gmsh_step_slicer \
 
 For a real motor, put its RASP `.eng` file, for example from [thrustcurve.org](https://www.thrustcurve.org), anywhere in `Hangar/`. The 3-DOF flight, the parachute descent, the landing dispersion, the launch angle optimizer and the solid motor analysis then offer it as **Motor File**. A saved BATES grain run holds a `motor.eng` too, so you can fly the motor you designed. The launch mass stays the `total_mass` of the vehicle, so it must include the motor (see the [module README](../YAADO_Core/modules/powerplant/motor_methods/README.md#real-motors-and-thrust-curves)).
 
+The ramjet's `fuel_type` sets the heating value (kerosene, JP-10, hydrogen, methane, propane or ethanol), and its `inlet` table holds the capture area, spike and ramps that the inlet and cycle solvers read (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md#fuels)).
+
 For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md)). `--set` overrides them, and the run warns about each loss that falls back to a placeholder.
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).

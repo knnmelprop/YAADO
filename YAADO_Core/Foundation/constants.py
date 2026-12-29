@@ -93,6 +93,21 @@ SUTHERLAND_MU0: float = 1.7894e-5
 LHV_KEROSENE: float = 43.0e6
 """Lower heating value of kerosene / Jet-A [J/kg] (standard range 43.0-43.2 MJ/kg)."""
 
+LHV_JP10: float = 42.1e6
+"""Lower heating value of JP-10 [J/kg] at 25 C, water as vapor."""
+
+LHV_HYDROGEN: float = 119.96e6
+"""Lower heating value of hydrogen (H2) [J/kg] at 25 C, water as vapor."""
+
+LHV_METHANE: float = 50.0e6
+"""Lower heating value of methane (CH4) [J/kg] at 25 C, water as vapor."""
+
+LHV_PROPANE: float = 46.35e6
+"""Lower heating value of propane (C3H8) [J/kg] at 25 C, water as vapor."""
+
+LHV_ETHANOL: float = 26.8e6
+"""Lower heating value of ethanol (C2H5OH) [J/kg] at 25 C, water as vapor."""
+
 # -----------------------------------------------------------------------------
 # ICAO Standard Atmosphere Altitude Limits
 # -----------------------------------------------------------------------------

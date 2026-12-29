@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from YAADO_Core.ComponentStore import AxisymmetricBody, RamjetEngine
+from YAADO_Core.ComponentStore import AxisymmetricBody, InletGeometry, RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.constants import GAMMA_AIR, LHV_KEROSENE
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
@@ -282,19 +282,78 @@ def test_multiple_ramjets_need_an_engine_name() -> None:
     assert analysis.execute().inputs.mach == 3.0
 
 
-def test_other_fuels_need_explicit_properties() -> None:
-    """Kerosene defaults must not be applied silently to another fuel."""
+def _ramjet_vehicle(fuel_type: str = "kerosene", inlet: InletGeometry | None = None) -> BaseVehicleConfig:
+    """Build a ramjet vehicle with the given fuel and optional inlet."""
     engine = RamjetEngine(
-        design_mach=2.5, fuel_type="JP-10", combustor_temp=2000.0, nozzle_area_ratio=2.0
+        design_mach=2.6,
+        fuel_type=fuel_type,
+        combustor_temp=2150.0,
+        nozzle_area_ratio=2.25,
+        nozzle_throat_diameter=0.25,
+        inlet=inlet,
     )
-    vehicle = BaseVehicleConfig(name="jp10", propulsion={"ramjet": engine})
+    return BaseVehicleConfig(name=f"{fuel_type}_ramjet", propulsion={"ramjet": engine})
 
+
+def test_table_fuel_sets_its_heating_value_and_lists_gamma() -> None:
+    """A fuel from the table takes its heating value; gamma_hot is listed as assumed."""
     analysis = HeiserPrattCycleAnalysis()
-    with pytest.raises(ValueError, match="JP-10"):
-        analysis.setup(vehicle, enable_logging=False, mdot_air=10.0)
+    analysis.setup(_ramjet_vehicle("JP-10"), enable_logging=False, mdot_air=10.0)
+    results = analysis.execute()
+    assert results.inputs.fuel_lhv == pytest.approx(42.1e6)
+    assert "gamma_hot" in results.assumed_losses
 
-    analysis.setup(vehicle, enable_logging=False, mdot_air=10.0, gamma_hot=1.27, fuel_lhv=42.1e6)
-    assert analysis.execute().inputs.fuel_lhv == 42.1e6
+
+def test_kerosene_does_not_assume_gamma() -> None:
+    """The kerosene default is not flagged as an assumption."""
+    analysis = HeiserPrattCycleAnalysis()
+    analysis.setup(_ramjet_vehicle("kerosene"), enable_logging=False, mdot_air=10.0)
+    assert "gamma_hot" not in analysis.execute().assumed_losses
+
+
+def test_unknown_fuel_needs_fuel_lhv() -> None:
+    """A fuel outside the table fails and names the known fuels."""
+    analysis = HeiserPrattCycleAnalysis()
+    with pytest.raises(ValueError, match="known fuels: kerosene.*Pass fuel_lhv"):
+        analysis.setup(_ramjet_vehicle("unobtainium"), enable_logging=False, mdot_air=10.0)
+
+    analysis.setup(
+        _ramjet_vehicle("unobtainium"), enable_logging=False, mdot_air=10.0, fuel_lhv=40.0e6, gamma_hot=1.27
+    )
+    assert analysis.execute().inputs.fuel_lhv == 40.0e6
+
+
+def test_setting_fuel_lhv_overrides_the_table() -> None:
+    """A given heating value wins over the table entry."""
+    analysis = HeiserPrattCycleAnalysis()
+    analysis.setup(_ramjet_vehicle("hydrogen"), enable_logging=False, mdot_air=10.0, fuel_lhv=40.0e6)
+    assert analysis.execute().inputs.fuel_lhv == 40.0e6
+
+
+def test_hydrogen_needs_less_fuel_than_kerosene() -> None:
+    """Same engine and air flow: the higher heating value needs less fuel."""
+    kerosene = HeiserPrattCycleAnalysis()
+    kerosene.setup(_ramjet_vehicle("kerosene"), enable_logging=False, mdot_air=10.0)
+    hydrogen = HeiserPrattCycleAnalysis()
+    hydrogen.setup(_ramjet_vehicle("hydrogen"), enable_logging=False, mdot_air=10.0)
+    assert hydrogen.execute().fuel_air_ratio < kerosene.execute().fuel_air_ratio
+
+
+def test_inlet_capture_below_engine_need_is_noted() -> None:
+    """An inlet smaller than the cycle's air capture adds a note to the run."""
+    analysis = HeiserPrattCycleAnalysis()
+    analysis.setup(_ramjet_vehicle(inlet=InletGeometry(capture_area=0.01)), enable_logging=False)
+    results = analysis.execute()
+    assert results.notes == (
+        f"The inlet captures 0.01 m^2, but the engine needs {results.capture_area:.4g} m^2.",
+    )
+
+
+def test_inlet_capture_above_engine_need_adds_no_note() -> None:
+    """A large enough inlet leaves the run without notes."""
+    analysis = HeiserPrattCycleAnalysis()
+    analysis.setup(_ramjet_vehicle(inlet=InletGeometry(capture_area=1.0)), enable_logging=False)
+    assert analysis.execute().notes == ()
 
 
 # ---------------------------------------------------------------------------

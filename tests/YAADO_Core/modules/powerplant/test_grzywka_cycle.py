@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from YAADO_Core.ComponentStore import InletGeometry
 from YAADO_Core.ComponentStore.propulsion import RamjetEngine
 from YAADO_Core.Foundation.analysis_base import FidelityLevel
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
@@ -175,3 +176,50 @@ def test_mach_sweep_csv_and_figure() -> None:
     assert lines[0].startswith("mach,thrust_real,specific_impulse")
     assert len(lines) == len(points) + 1
     assert len(plot_mach_sweep(points, results).axes) == 4
+
+
+def _grzywka_vehicle(fuel_type: str = "kerosene", inlet: InletGeometry | None = None) -> BaseVehicleConfig:
+    """Ramjet vehicle with a throat, the given fuel and an optional inlet."""
+    engine = RamjetEngine(
+        design_mach=2.6,
+        fuel_type=fuel_type,
+        combustor_temp=2150.0,
+        nozzle_area_ratio=2.25,
+        nozzle_throat_diameter=0.25,
+        inlet=inlet,
+    )
+    return BaseVehicleConfig(name=f"grzywka_{fuel_type}", propulsion={"ramjet": engine})
+
+
+def test_grzywka_takes_capture_area_from_inlet() -> None:
+    """With no setting, the air flow uses the inlet's capture area."""
+    analysis = GrzywkaNozzleAnalysis()
+    analysis.setup(_grzywka_vehicle(inlet=InletGeometry(capture_area=0.045)), enable_logging=False)
+    assert analysis.execute().capture_area == pytest.approx(0.045)
+
+
+def test_grzywka_setting_wins_over_inlet() -> None:
+    """A capture area given as a setting wins over the inlet's."""
+    analysis = GrzywkaNozzleAnalysis()
+    analysis.setup(
+        _grzywka_vehicle(inlet=InletGeometry(capture_area=0.045)), enable_logging=False, capture_area=0.03
+    )
+    assert analysis.execute().capture_area == pytest.approx(0.03)
+
+
+def test_grzywka_mdot_setting_wins_over_inlet() -> None:
+    """An air flow given as a setting wins over the inlet's capture area."""
+    analysis = GrzywkaNozzleAnalysis()
+    analysis.setup(
+        _grzywka_vehicle(inlet=InletGeometry(capture_area=0.045)), enable_logging=False, mdot_air=10.0
+    )
+    assert analysis.execute().mdot_air == pytest.approx(10.0)
+
+
+def test_grzywka_fuel_from_table_and_unknown_fuel_error() -> None:
+    """Grzywka uses the fuel table and fails for an unknown fuel without fuel_lhv."""
+    analysis = GrzywkaNozzleAnalysis()
+    analysis.setup(_grzywka_vehicle("propane"), enable_logging=False)
+    assert analysis.execute().inputs.fuel_lhv == pytest.approx(46.35e6)
+    with pytest.raises(ValueError, match="Pass fuel_lhv"):
+        GrzywkaNozzleAnalysis().setup(_grzywka_vehicle("unobtainium"), enable_logging=False)

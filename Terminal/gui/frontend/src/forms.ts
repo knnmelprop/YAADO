@@ -177,6 +177,17 @@ export function serverErrors(problems: FieldProblem[], prefix: (string | number)
   return errors;
 }
 
+/** Move the message of a whole nested model to its first input. One that fits no input gets the name "". */
+export function placeErrors(fields: FormField[], errors: FormErrors): FormErrors {
+  return Object.fromEntries(
+    Object.entries(errors).map(([name, message]) => {
+      if (fields.some((field) => name === field.name || name.startsWith(`${field.name}.`))) return [name, message];
+      const first = fields.find((field) => name !== "" && field.name.startsWith(`${name}.`));
+      return [first?.name ?? "", message];
+    }),
+  );
+}
+
 /** Name for a new entry that is not taken: `fins`, then `fins_2`, `fins_3`, ... */
 export function freeName(base: string, taken: Iterable<string>): string {
   const names = new Set(taken);
