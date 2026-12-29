@@ -125,6 +125,7 @@ class CompGeom:
     Attributes:
         names: Geom name of each surface; a mirrored wing has two.
         volumes: Volume of each surface before the surfaces are joined.
+        areas: Area of each surface before the surfaces are joined.
         wetted_areas: Exposed area of each surface after they are joined.
         total_volume: Sum of ``volumes``.
         total_wetted_area: Exposed area of the joined model.
@@ -132,6 +133,7 @@ class CompGeom:
 
     names: tuple[str, ...]
     volumes: tuple[float, ...]
+    areas: tuple[float, ...]
     wetted_areas: tuple[float, ...]
     total_volume: float
     total_wetted_area: float
@@ -192,6 +194,16 @@ def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
         stations.append((body.tail_start, body.radius))
     stations.append((body.length, body.base_radius))
     return tuple(stations)
+
+
+def body_area(body: BodyShape) -> float:
+    """Surface of the cones between a body's sections, with its flat base [m^2]."""
+    stations = body_stations(body)
+    sides = sum(
+        math.pi * (r0 + r1) * math.hypot(x1 - x0, r1 - r0)
+        for (x0, r0), (x1, r1) in itertools.pairwise(stations)
+    )
+    return sides + math.pi * stations[-1][1] ** 2
 
 
 def vsp_bodies(shape: OuterShape) -> tuple[tuple[str, BodyShape], ...]:
@@ -360,10 +372,13 @@ string AddBody( const string &in name, double x, double y, double z, double leng
     SetParmVal( body, "X_Rel_Location", "XForm", x );
     SetParmVal( body, "Y_Rel_Location", "XForm", y );
     SetParmVal( body, "Z_Rel_Location", "XForm", z );
-    SetParmVal( body, "Length", "Design", length );
     SetParmVal( body, "Tess_W", "Shape", TESSELLATION );
     string body_surf = GetXSecSurf( body, 0 );
     while ( GetNumXSec( body_surf ) < int( station.length() ) ) { InsertXSec( body, 1, XS_CIRCLE ); }
+    // The length comes after the sections, with an update: set before them, a length of
+    // exactly 1 leaves one section where the default length of 30 puts it.
+    SetParmVal( body, "Length", "Design", length );
+    Update();
     ChangeXSecShape( body_surf, 0, XS_POINT );
     for ( uint i = 1; i < station.length(); i++ ) { ChangeXSecShape( body_surf, i, XS_CIRCLE ); }
     // Twice, because OpenVSP keeps each section between its neighbors.
@@ -476,6 +491,7 @@ def parse_compgeom(text: str) -> CompGeom:
         return CompGeom(
             names=tuple(rows["Comp_Name"]),
             volumes=tuple(float(v) for v in rows["Theo_Vol"]),
+            areas=tuple(float(v) for v in rows["Theo_Area"]),
             wetted_areas=tuple(float(v) for v in rows["Wet_Area"]),
             total_volume=float(rows["Total_Theo_Vol"][0]),
             total_wetted_area=float(rows["Total_Wet_Area"][0]),
@@ -506,6 +522,8 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
     TIMEOUT_S: ClassVar[float] = 120.0
     #: Largest difference between OpenVSP's volume and YAADO's that counts as the same shape.
     VOLUME_TOLERANCE: ClassVar[float] = 0.02
+    #: Largest difference between the surface of an OpenVSP body and YAADO's.
+    AREA_TOLERANCE: ClassVar[float] = 0.05
 
     def __init__(self, name: str = "openvsp_model") -> None:
         super().__init__(name)
@@ -593,6 +611,7 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
         measured: CompGeom | None = None
         if self._executable is not None:
             measured = self._run(folder, script, stem)
+            self._check_areas(bodies, measured)
         assumptions = list(self._assumptions)
 
         components: list[OpenVSPComponent] = []
@@ -633,6 +652,21 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
             wetted_area=None if measured is None else measured.total_wetted_area,
             assumptions=tuple(assumptions),
         )
+
+    def _check_areas(self, bodies: tuple[tuple[str, BodyShape], ...], measured: CompGeom) -> None:
+        """Check that no body's surface folds back on itself, which leaves its volume right.
+
+        Raises:
+            OpenVSPError: If a body has another surface area than YAADO's shape.
+        """
+        areas = dict(zip(measured.names, measured.areas))
+        for name, body in bodies:
+            error = areas[name] / body_area(body) - 1.0
+            if abs(error) > self.AREA_TOLERANCE:
+                raise OpenVSPError(
+                    f"OpenVSP's body '{name}' has {error:+.0%} of the surface of YAADO's shape: "
+                    "its sections are in the wrong places."
+                )
 
     def _run(self, folder: Path, script: str, stem: str) -> CompGeom:
         """Run the script with OpenVSP and read its CompGeom results.

@@ -129,6 +129,7 @@ def test_the_script_builds_saves_measures_and_exports_the_model() -> None:
 COMPGEOM = """Results_Name,Comp_Geom
 Comp_Name,tube,tail_1,main,main
 Theo_Vol,0.06,0.001,0.0025,0.0025
+Theo_Area,1.25,0.17,0.28,0.28
 Wet_Area,1.2,0.16,0.27,0.27
 Total_Theo_Vol,0.066
 Total_Wet_Area,1.9
@@ -205,6 +206,43 @@ def test_openvsp_builds_the_examples_with_yaados_volumes(
     for name in (results.script_file, results.model_file, results.stl_file):
         assert name is not None and (artifacts / name).is_file()
     assert (artifacts / "openvsp.log").is_file()
+
+
+@needs_openvsp
+@pytest.mark.parametrize("length", [0.5, 1.0, 30.0])
+def test_openvsp_builds_a_body_of_any_length(
+    length: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    vehicle = BaseVehicleConfig.model_validate(
+        {"name": "Tube", "bodies": {"tube": {**BODY, "length": length}}}
+    )
+    results, artifacts = _built(vehicle)
+    assert results.stl_file is not None
+    points = read_stl((artifacts / results.stl_file).read_text()).reshape(-1, 3)
+    assert points[:, 0].min() == pytest.approx(0.0, abs=1e-6)
+    assert points[:, 0].max() == pytest.approx(length)
+
+
+@needs_openvsp
+def test_a_body_that_folds_back_on_itself_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def folded(*args: Any) -> str:
+        length = 'SetParmVal( body, "Length", "Design", length );'
+        first = 'SetGeomName( body, name );'
+        script = build_vspscript(*args)
+        assert script.count(length) == script.count(first) == 1
+        return script.replace(length, "").replace(first, f"{first}\n    {length}")
+
+    monkeypatch.setattr(openvsp, "build_vspscript", folded)
+    vehicle = BaseVehicleConfig.model_validate(
+        {"name": "Tube", "bodies": {"tube": {**BODY, "length": 1.0}}}
+    )
+    with pytest.raises(OpenVSPError, match="'tube' has .* of the surface"):
+        _built(vehicle)
 
 
 @needs_openvsp

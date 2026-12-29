@@ -47,7 +47,7 @@ vsp <vehicle>.vsp3
 
 To build it yourself, run `vspscript -script <vehicle>.vspscript` in the `artifacts/` folder, or choose File > Run Script in OpenVSP.
 
-**Checks:** OpenVSP's volume of each component is compared with YAADO's. For the body, that is the volume of its profile. For fins and wings, it is the section area times the chord squared, over the span from the root inside the body. A component more than 2% off gives a warning. A whole model more than 2% off stops the run. OpenVSP errors in the script also stop the run, with OpenVSP's message.
+**Checks:** OpenVSP's volume of each component is compared with YAADO's. For the body, that is the volume of its profile. For fins and wings, it is the section area times the chord squared, over the span from the root inside the body. A component more than 2% off gives a warning. A whole model more than 2% off stops the run. So does a body whose surface area is more than 5% off: a body that folds back on itself keeps its volume. OpenVSP errors in the script also stop the run, with OpenVSP's message.
 
 ## Verification
 
