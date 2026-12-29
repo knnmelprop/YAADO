@@ -12,6 +12,7 @@ import matplotlib
 import numpy as np
 import pytest
 
+from YAADO_Core.ComponentStore import SolidMotor
 from YAADO_Core.Foundation.constants import WGS84_A
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.flight_dynamics.containers import (
@@ -38,6 +39,10 @@ from YAADO_Core.modules.flight_dynamics.methods.parachute_descent import (
 from YAADO_Core.modules.flight_dynamics.methods.point_mass_3dof import (
     PointMass3DOFBoostAnalysis,
     resolve_booster_params_from_vehicle,
+)
+from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
+    curve_from_motor,
+    format_eng,
 )
 
 matplotlib.use("Agg")
@@ -135,6 +140,31 @@ def test_sampled_inputs_follow_their_distributions(generic_rocket: BaseVehicleCo
     assert abs(np.corrcoef(drag, propellant)[0, 1]) < 0.03
     assert [p.burnout_mass_kg for p in params[:9]] == pytest.approx([nominal.burnout_mass_kg] * 9)
     assert {p.isp_sl_s for p in params} == {nominal.isp_sl_s}
+
+
+@pytest.mark.parametrize("scatter", ["isp_sigma_percent", "propellant_mass_sigma_percent"])
+def test_motor_file_scatters_like_the_same_constant_motor(
+    generic_rocket: BaseVehicleConfig, tmp_path: Path, scatter: str
+) -> None:
+    """Every flight on a flat curve is the flight on the constant thrust of that motor."""
+    vehicle = generic_rocket.model_copy(deep=True)
+    motor = next(iter(vehicle.propulsion.values()))
+    assert isinstance(motor, SolidMotor)
+    motor.isp_vacuum = motor.isp_sl
+    path = tmp_path / "flat.eng"
+    path.write_text(format_eng(curve_from_motor(motor, "flat")), encoding="utf-8")
+
+    def fly(motor_file: str | None) -> LandingDispersionResults:
+        analysis = LandingDispersionAnalysis()
+        options: dict[str, Any] = {**NO_SCATTER, scatter: 5.0}
+        analysis.setup(vehicle, enable_logging=False, n_runs=12, motor_file=motor_file, **options)
+        return analysis.execute()
+
+    constant, flat = fly(None), fly(str(path))
+    assert constant.apogee_std > 0.01 * constant.apogee_mean
+    np.testing.assert_allclose(flat.samples.apogee_m, constant.samples.apogee_m, rtol=2e-3)
+    np.testing.assert_allclose(flat.samples.downrange_m, constant.samples.downrange_m, rtol=5e-3)
+    assert any("flat" in note for note in flat.assumptions)
 
 
 def test_impossible_inputs_are_drawn_again(generic_rocket: BaseVehicleConfig) -> None:

@@ -14,11 +14,12 @@ from scipy.spatial import cKDTree
 from Terminal.gui.errors import GuiError
 from Terminal.gui.models import SurfaceField, SurfaceMesh
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import FARFIELD, SYMMETRY
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_files import read_vtu
 
 Axis = Literal["x", "y", "z"]
 
-#: SU2 element type of a triangle (VTK numbering).
-_TRIANGLE = 5
+#: SU2 element types (VTK numbering). Only a symmetry plane next to boundary layers has quads.
+_TRIANGLE, _QUADRILATERAL = 5, 9
 #: Largest distance between a mesh node and its point in an SU2 surface file [m].
 _POSITION_TOLERANCE = 1e-4
 _AXES: tuple[Axis, ...] = ("x", "y", "z")
@@ -28,6 +29,7 @@ _SU2_FIELDS = {
     "Mach": "Mach",
     "Pressure": "Pressure, Pa",
     "Temperature": "Temperature, K",
+    "Y_Plus": "y+ of the first cell",
 }
 
 
@@ -73,7 +75,10 @@ def _read_su2(path: Path, _modified: int) -> SurfaceMesh:
 
 
 def _parse_su2(path: Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
-    """Nodes (n, 3) and the boundary triangles of each marker, in file numbering."""
+    """Nodes (n, 3) and the boundary triangles of each marker, in file numbering.
+
+    The quadrilaterals of a symmetry plane are left out: it is not drawn.
+    """
     nodes = np.empty((0, 3))
     markers: dict[str, np.ndarray] = {}
     with open(path, encoding="utf-8") as lines:
@@ -86,10 +91,13 @@ def _parse_su2(path: Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
                 nodes = _rows(lines, int(value.split()[0]))[:, :3]
             elif key == "MARKER_TAG":
                 count = int(next(lines).partition("=")[2])
-                rows = _rows(lines, count).astype(np.int64)
-                if (rows[:, 0] != _TRIANGLE).any():
-                    raise ValueError(f"marker {value.strip()} is not made of triangles")
-                markers[value.strip()] = rows[:, 1:4]
+                name = value.strip()
+                cells = [[int(number) for number in next(lines).split()] for _ in range(count)]
+                allowed = {_TRIANGLE, _QUADRILATERAL} if name == SYMMETRY else {_TRIANGLE}
+                if not {cell[0] for cell in cells} <= allowed:
+                    raise ValueError(f"marker {name} is not made of triangles")
+                triangles = [cell[1:4] for cell in cells if cell[0] == _TRIANGLE]
+                markers[name] = np.array(triangles, dtype=np.int64).reshape(-1, 3)
     return nodes, markers
 
 
@@ -107,7 +115,7 @@ def _rows(lines: Iterator[str], count: int) -> np.ndarray:
 
 def _with_solution(mesh: SurfaceMesh, solution: Path) -> SurfaceMesh:
     """Attach SU2's surface values, matched by position."""
-    points, values = _read_vtu(solution)
+    points, values = read_vtu(solution)
     nodes = np.array(mesh.vertices).reshape(-1, 3)
     distance, nearest = cKDTree(points).query(nodes)
     if distance.max() > _POSITION_TOLERANCE:
@@ -120,30 +128,6 @@ def _with_solution(mesh: SurfaceMesh, solution: Path) -> SurfaceMesh:
     if not fields:
         raise ValueError(f"{solution.name} holds no pressure, Mach number or temperature")
     return mesh.model_copy(update={"fields": fields})
-
-
-def _read_vtu(path: Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
-    """Points (n, 3) and the scalar point values of a VTU file as SU2 writes it.
-
-    SU2 puts the numbers behind the XML part, each array after its size in bytes.
-    """
-    head, mark, data = path.read_bytes().partition(b'<AppendedData encoding="raw">\n_')
-    if not mark or b'byte_order="LittleEndian" header_type="UInt64"' not in head:
-        raise ValueError(f"{path.name} is not a surface file of SU2")
-    root = ElementTree.fromstring(head + b"</VTKFile>")
-
-    def numbers(array: ElementTree.Element) -> np.ndarray:
-        offset = int(array.attrib["offset"])
-        size = int.from_bytes(data[offset : offset + 8], "little")
-        return np.frombuffer(data[offset + 8 : offset + 8 + size], "<f4").astype(float)
-
-    points = [numbers(array).reshape(-1, 3) for array in root.iterfind(".//Points/DataArray")]
-    values = {
-        array.attrib["Name"]: numbers(array)
-        for array in root.iterfind(".//PointData/DataArray")
-        if array.attrib["NumberOfComponents"] == "1" and array.attrib["type"] == "Float32"
-    }
-    return points[0], values
 
 
 # --------------------------------------------------------------------------------- STL

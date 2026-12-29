@@ -33,6 +33,8 @@ class TrajectorySamples:
     v_ms: np.ndarray
     mach: np.ndarray
     q_pa: np.ndarray
+    thrust_n: np.ndarray
+    mass_kg: np.ndarray
     q_max_idx: int
     apogee_idx: int
     burn_time_s: float
@@ -103,6 +105,8 @@ class PointMassBoostResults(BaseAnalysisResults):
     rail_departure_time: Seconds = 0.0
     rail_departure_velocity: MetersPerSecond = 0.0
     left_rail: bool = True
+    motor: str = ""
+    assumptions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -178,6 +182,7 @@ class ParachuteDescentResults(BaseAnalysisResults):
         landing_speed_within_limit: Whether the touchdown speed is within the user's
             limit; None if no limit was given.
         samples: Dense time history of the descent.
+        assumptions: What the flight assumes about a motor from a file.
     """
 
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
@@ -198,6 +203,7 @@ class ParachuteDescentResults(BaseAnalysisResults):
     peak_deceleration: MetersPerSecond2
     landing_speed_within_limit: bool | None = None
     samples: DescentSamples | None = None
+    assumptions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

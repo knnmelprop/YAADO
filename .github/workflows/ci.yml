@@ -85,7 +85,7 @@ jobs:
           uv run python -c "
           from YAADO_Core.modules.airframe.generator_methods.openvsp import openvsp_status
           from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
-          from YAADO_Core.modules.wind_tunnel.methods.su2.su2_euler import su2_problem
+          from YAADO_Core.modules.wind_tunnel.methods.su2.su2_runner import su2_problem
           from YAADO_Core.modules.wind_tunnel.methods.xfoil.xfoil_runner import xfoil_problem
           problems = [p for p in (gmsh_problem(), su2_problem(), xfoil_problem(), openvsp_status()[1]) if p]
           assert not problems, problems

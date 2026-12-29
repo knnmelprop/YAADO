@@ -1,4 +1,4 @@
-"""Tests for the Gmsh Euler mesher."""
+"""Tests for the Gmsh mesher."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
 )
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.su2.su2_files import read_mesh_summary
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HARPOON = REPO_ROOT / "Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml"
@@ -243,3 +244,59 @@ def test_bad_settings_are_refused(settings: dict, message: str) -> None:
 def test_unknown_settings_are_refused() -> None:
     with pytest.raises(TypeError, match="pitch"):
         GmshMeshAnalysis().setup(_vehicle(), enable_logging=False, pitch=0.1)
+
+
+@needs_gmsh
+@pytest.mark.parametrize("domain", ["half", "full"])
+def test_boundary_layers_cover_the_walls_of_a_finned_vehicle(domain: str, tmp_path: Path) -> None:
+    """Fins with sharp edges, where Gmsh's own extrusion turns prisms inside out."""
+    analysis = GmshMeshAnalysis()
+    analysis.setup(
+        _vehicle(fins=FINS), enable_logging=False, cells_per_diameter=8, farfield_lengths=4.0,
+        domain=domain, boundary_layers=True, layer_growth=1.5,
+    )
+    results = analysis.mesh_into(tmp_path)
+
+    assert analysis.validate_results(results)
+    assert results.n_prisms == results.n_layers * results.n_wall_triangles > 0
+    # y+ = 1 at Mach 2 at sea level over 1 m: Re = 4.66e7
+    friction = 0.026 / 4.66e7 ** (1.0 / 7.0)
+    assert results.first_layer_height == pytest.approx(1.4607e-5 / (680.59 * math.sqrt(friction / 2.0)), rel=1e-2)
+    # The layers cover the boundary layer, 0.37 L / Re^0.2
+    assert results.layer_height is not None
+    assert results.layer_height >= 0.37 / 4.66e7**0.2
+    assert results.min_quality > 0.0
+    summary = read_mesh_summary(tmp_path / results.mesh_file)
+    assert summary.has_layers
+    assert set(summary.markers) == {"airframe", "base", "farfield"} | ({"symmetry"} if domain == "half" else set())
+    # The fins and the body keep their areas under the layers
+    areas = {marker.name: marker.area for marker in results.markers}
+    share = 0.5 if domain == "half" else 1.0
+    assert areas["airframe"] == pytest.approx(share * results.wetted_area, rel=0.05)
+
+
+@needs_gmsh
+def test_an_inviscid_mesh_has_no_layers(tmp_path: Path) -> None:
+    analysis = GmshMeshAnalysis()
+    analysis.setup(_vehicle(), enable_logging=False, cells_per_diameter=6, farfield_lengths=3.0)
+    results = analysis.mesh_into(tmp_path)
+    assert (results.n_prisms, results.n_layers, results.first_layer_height) == (0, 0, None)
+    assert not read_mesh_summary(tmp_path / results.mesh_file).has_layers
+
+
+@needs_gmsh
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"y_plus": 0.0}, "y_plus must be within"),
+        ({"layer_growth": 2.0}, "layer_growth must be within"),
+        ({"n_layers": 1}, "n_layers must be within"),
+        ({"mach": 0.0}, "mach must be positive"),
+        ({"layer_growth": 1.05, "y_plus": 0.05}, "more than 120"),
+    ],
+)
+def test_bad_layer_settings_are_refused(settings: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        GmshMeshAnalysis().setup(_vehicle(), enable_logging=False, boundary_layers=True, **settings)
+    # Without boundary layers the values do not matter.
+    GmshMeshAnalysis().setup(_vehicle(), enable_logging=False, **settings)

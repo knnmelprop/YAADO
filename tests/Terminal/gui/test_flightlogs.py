@@ -83,7 +83,7 @@ def test_two_tables_in_one_csv_are_two_plots(workspace: Path) -> None:
 
 
 def test_a_list_of_files_is_a_table(workspace: Path) -> None:
-    _, detail = _run(workspace, "su2_euler_decks")
+    _, detail = _run(workspace, "su2_decks", flow_model="euler")
     assert detail.series == []
     cases = next(r for r in detail.records if r.name == "cases")
     assert "filename" in [c.name for c in cases.columns]
@@ -126,6 +126,18 @@ def test_a_run_without_results_still_opens(client: TestClient, workspace: Path) 
     assert [f["path"] for f in detail["summary"]["files"]] == ["execution.log"]
     (folder / "results.json").write_text("{", encoding="utf-8")
     assert "not readable" in client.get("/api/flightlog", params={"id": "Test/old_run"}).json()["problem"]
+
+
+def test_padded_su2_histories_have_clean_names(tmp_path: Path) -> None:
+    folder = tmp_path / "FlightLogs" / "Test" / "su2_2026-01-02_030405"
+    (folder / "artifacts").mkdir(parents=True)
+    payload = {"fidelity": "LEVEL_2", "data": {}, "units": {}, "details": {}}
+    (folder / "results.json").write_text(json.dumps(payload), encoding="utf-8")
+    rows = "".join(f"          {i},      -{i}.5\n" for i in range(20))
+    text = f'"Inner_Iter",    "rms[Rho]"    \n{rows}'
+    (folder / "artifacts" / "history.csv").write_text(text, encoding="utf-8")
+    (series,) = FlightLogLibrary(tmp_path / "FlightLogs").detail("Test/su2_2026-01-02_030405").series
+    assert [c.name for c in series.columns] == ["Inner_Iter", "rms[Rho]"]
 
 
 def test_files_tables_and_delete(client: TestClient, workspace: Path) -> None:

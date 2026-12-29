@@ -313,6 +313,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         landing_speed_target_ms: float = DEFAULT_LANDING_SPEED_TARGET_MS,
         main_deployment_altitude_m: float = DEFAULT_MAIN_DEPLOYMENT_ALTITUDE_M,
         descent_speed_limit_ms: float | None = None,
+        motor_file: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Bind the analysis to a vehicle, a full 3-DOF flight and the parachute inputs.
@@ -340,6 +341,8 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             landing_speed_target_ms: Landing speed the main is sized for [m/s].
             main_deployment_altitude_m: Altitude above ground where the main opens [m].
             descent_speed_limit_ms: Optional limit of the landing speed [m/s].
+            motor_file: RASP ``.eng`` file with the motor of the flight, instead of the
+                vehicle's.
 
         Raises:
             ValueError: If only one of ``flight`` and ``parachutes`` is given, or ``flight``
@@ -347,6 +350,13 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         """
         if (flight is None) != (parachutes is None):
             raise ValueError("Give both 'flight' and 'parachutes', or neither.")
+        burnout_mass_kg = resolve_booster_params_from_vehicle(
+            vehicle,
+            motor_name=motor_name,
+            body_name=body_name,
+            fins_name=fins_name,
+            motor_file=motor_file,
+        ).burnout_mass_kg
         if flight is None or parachutes is None:
             flight = self._fly(
                 vehicle,
@@ -356,10 +366,8 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
                 motor_name=motor_name,
                 body_name=body_name,
                 fins_name=fins_name,
+                motor_file=motor_file,
             )
-            burnout_mass_kg = resolve_booster_params_from_vehicle(
-                vehicle, motor_name=motor_name, body_name=body_name, fins_name=fins_name
-            ).burnout_mass_kg
             parachutes = resolve_parachutes(
                 burnout_mass_kg,
                 flight.samples.ground_altitude_m if flight.samples is not None else 0.0,
@@ -379,12 +387,9 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             raise ValueError(
                 "flight ends at its highest point: run the 3-DOF analysis with stop_at_burnout=False."
             )
-        params = resolve_booster_params_from_vehicle(
-            vehicle, motor_name=motor_name, body_name=body_name, fins_name=fins_name
-        )
         self._flight = flight
         self._parachutes = parachutes
-        self._mass_kg = params.burnout_mass_kg
+        self._mass_kg = burnout_mass_kg
         self.logger.info(
             "Configured parachute descent for '%s': m=%.2f kg, apogee=%.0f m, main at %.0f m AGL",
             vehicle.name,
@@ -403,6 +408,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
         motor_name: str | None,
         body_name: str | None,
         fins_name: str | None,
+        motor_file: str | None,
     ) -> PointMassBoostResults:
         """Fly the vehicle through apogee with the 3-DOF analysis, for the descent to start from."""
         boost = PointMass3DOFBoostAnalysis("parachute_descent_flight")
@@ -416,6 +422,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             motor_name=motor_name,
             body_name=body_name,
             fins_name=fins_name,
+            motor_file=motor_file,
         )
         return boost.execute()
 
@@ -471,6 +478,7 @@ class ParachuteDescentAnalysis(BaseAnalysis[ParachuteDescentResults]):
             if limit is None
             else landing_speed <= limit,
             samples=samples,
+            assumptions=flight.assumptions,
         )
         self.logger.info(
             "Descent: drogue %.1f m/s, landing %.1f m/s, %.0f s, landing x=%.0f m, peak decel %.1f m/s^2",
