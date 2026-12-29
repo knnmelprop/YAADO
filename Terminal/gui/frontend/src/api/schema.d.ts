@@ -1702,6 +1702,7 @@ export interface components {
          *         sfc: Thrust-specific fuel consumption in kg/(N*s). (> 0)
          *         mach_range: Operational (min, max) Mach numbers, increasing.
          *         mass_flow: Optional air/mass flow rate in kg/s. Defaults to None. (> 0)
+         *         idle_fuel_flow: Optional fuel flow at idle in kg/s. Defaults to None. (> 0)
          *         compression_ratio: Optional compressor pressure ratio. Defaults to None. (> 1.0)
          *         egt: Optional exhaust gas temperature in kelvin. Defaults to None. (> 0)
          *         diameter: Optional engine diameter in meters. Defaults to None. (> 0)
@@ -1728,6 +1729,12 @@ export interface components {
              * @example 950
              */
             egt?: number | null;
+            /**
+             * Idle Fuel Flow
+             * @description Optional fuel flow at idle in kg/s. With it, solvers let the fuel flow rise in a straight line from idle to full thrust, instead of a constant sfc. Defaults to None. (> 0)
+             * @example null
+             */
+            idle_fuel_flow?: number | null;
             /**
              * Length
              * @description Optional engine length in meters. Defaults to None. (> 0)

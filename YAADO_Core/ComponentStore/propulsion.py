@@ -433,6 +433,7 @@ class TurbojetEngine(BaseModel):
         sfc: Thrust-specific fuel consumption in kg/(N*s). (> 0)
         mach_range: Operational (min, max) Mach numbers, increasing.
         mass_flow: Optional air/mass flow rate in kg/s. Defaults to None. (> 0)
+        idle_fuel_flow: Optional fuel flow at idle in kg/s. Defaults to None. (> 0)
         compression_ratio: Optional compressor pressure ratio. Defaults to None. (> 1.0)
         egt: Optional exhaust gas temperature in kelvin. Defaults to None. (> 0)
         diameter: Optional engine diameter in meters. Defaults to None. (> 0)
@@ -447,6 +448,7 @@ class TurbojetEngine(BaseModel):
         "thrust": "N",
         "sfc": "kg/(N*s)",
         "mass_flow": "kg/s",
+        "idle_fuel_flow": "kg/s",
         "compression_ratio": "-",
         "egt": "K",
         "diameter": "m",
@@ -484,6 +486,13 @@ class TurbojetEngine(BaseModel):
         gt=0.0,
         examples=[4.35],
         description='''Optional air/mass flow rate in kg/s. With it, solvers let the thrust fall with the airspeed. Defaults to None. (> 0)'''
+    )
+    
+    idle_fuel_flow: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[None],
+        description='''Optional fuel flow at idle in kg/s. With it, solvers let the fuel flow rise in a straight line from idle to full thrust, instead of a constant sfc. Defaults to None. (> 0)'''
     )
     
     compression_ratio: float | None = Field(
@@ -544,6 +553,16 @@ class TurbojetEngine(BaseModel):
         if hi <= lo:
             raise ValueError("mach_range must be increasing (min < max)")
         return v
+
+    @model_validator(mode="after")
+    def _idle_burns_less_than_full_thrust(self) -> TurbojetEngine:
+        """Require an idle fuel flow below that at full thrust."""
+        full = self.sfc * self.thrust
+        if self.idle_fuel_flow is not None and self.idle_fuel_flow >= full:
+            raise ValueError(
+                f"idle_fuel_flow {self.idle_fuel_flow:g} kg/s must be less than sfc times thrust, {full:.3g} kg/s"
+            )
+        return self
 
 
 class ElectricPropeller(BaseModel):

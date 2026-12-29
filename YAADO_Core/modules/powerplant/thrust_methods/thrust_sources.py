@@ -60,7 +60,8 @@ def _largest(allowed: Callable[[FloatArray], npt.NDArray[np.bool_]], upper: Floa
 class TurbojetThrust:
     """Turbojet whose thrust falls with the air density and, with an air mass flow, with speed.
 
-    The exhaust speed and the specific consumption stay those of the static engine.
+    The exhaust speed stays that of the static engine. The fuel flow rises in a straight line
+    from idle to full thrust, or with a constant specific consumption if the idle is unknown.
 
     Attributes:
         engine: Turbojet component.
@@ -81,7 +82,13 @@ class TurbojetThrust:
         self, thrust: FloatArray, velocity: FloatArray, air: AtmosphereState
     ) -> FloatArray:
         """Fuel flow [kg/s]."""
-        return self.engine.sfc * thrust
+        idle = self.engine.idle_fuel_flow
+        if idle is None:
+            return self.engine.sfc * thrust
+        limit = self.max_thrust(velocity, air)
+        throttle = np.divide(thrust, limit, out=np.zeros_like(thrust), where=limit > 0.0)
+        full = self.engine.sfc * self.engine.thrust
+        return air.density / RHO0_ISA * (idle + (full - idle) * throttle)
 
 
 @dataclass(frozen=True)
@@ -188,11 +195,13 @@ class Propulsion:
 
 def _turbojet_notes(engines: dict[str, AnyTurbojetComponent]) -> list[str]:
     """What the turbojet model leaves out."""
-    note = (
-        "The fuel consumption per thrust is the static one at any throttle. Small turbojets need "
-        "more at part throttle, so the range and endurance are optimistic."
-    )
-    notes = [note]
+    notes = [
+        f"'{name}' has no idle_fuel_flow, so it burns fuel in proportion to its thrust. Small "
+        "turbojets burn about a fifth of the full flow at idle: at low throttle the range and "
+        "endurance are far too long."
+        for name, engine in engines.items()
+        if engine.idle_fuel_flow is None
+    ]
     notes += [
         f"'{name}' has no mass_flow, so its thrust does not fall with speed."
         for name, engine in engines.items()

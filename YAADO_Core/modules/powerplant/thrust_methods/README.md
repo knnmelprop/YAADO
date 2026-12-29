@@ -10,15 +10,15 @@ Several engines of one kind add up and run at the same share of their thrust. Th
 
 ## Turbojet
 
-`TurbojetEngine`, with the static thrust $`T_0`$, `sfc` and, if known, the air mass flow $`\dot m`$:
+`TurbojetEngine`, with the static thrust $`T_0`$, `sfc` and, if known, the air mass flow $`\dot m`$ and the fuel flow at idle $`\dot m_{idle}`$. The largest thrust, and the fuel flow for a smaller thrust $`T`$:
 
 ```math
-T = \frac{\rho}{\rho_0} \, (T_0 - \dot m V) \qquad \dot m_{fuel} = sfc \; T
+T_{max} = \frac{\rho}{\rho_0} \, (T_0 - \dot m V) \qquad \dot m_{fuel} = \frac{\rho}{\rho_0} \left[ \dot m_{idle} + (sfc \; T_0 - \dot m_{idle}) \frac{T}{T_{max}} \right]
 ```
 
 * Without `mass_flow` the thrust does not fall with speed, and the run says so.
 * Outside `mach_range` there is no thrust.
-* `sfc` is the same at any throttle. Small turbojets need more at part throttle, so the range and endurance are optimistic.
+* Without `idle_fuel_flow` the fuel flow is $`sfc \; T`$, and the run says so. That is good near full thrust only. Small turbojets burn about a fifth of their full flow at idle: JetCat gives 120 of 585 ml/min for its [P180-NX](https://www.jetcat.de/en/productdetails/produkte/jetcat/produkte/RC%20ENGINES/Engines/p180_nx). An aircraft that cruises at low throttle then gets a range several times too long, so take the value from the engine's data sheet.
 
 ## Electric propeller
 

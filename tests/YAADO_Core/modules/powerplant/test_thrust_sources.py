@@ -47,6 +47,18 @@ def test_turbojet_thrust_falls_with_speed_density_and_mach_range() -> None:
     assert (jet.is_electric, jet.stored) == (False, 2.0)
 
 
+def test_the_fuel_flow_rises_in_a_line_from_idle_to_full_thrust() -> None:
+    jet = _propulsion({"jet": {**JET, "idle_fuel_flow": 8.0e-4}})
+    speed = np.full(3, 100.0)
+    # Full thrust is 75 N at 100 m/s, and burns as much as the static 100 N.
+    assert jet.consumption(np.array([0.0, 37.5, 75.0]), speed, SEA) == pytest.approx(
+        [8.0e-4, 2.4e-3, 4.0e-3]
+    )
+    assert not any("idle_fuel_flow" in note for note in jet.assumptions)
+    with pytest.raises(ValidationError, match="must be less than sfc times thrust"):
+        _propulsion({"jet": {**JET, "idle_fuel_flow": 5.0e-3}})
+
+
 def test_an_ideal_propeller_follows_the_actuator_disk() -> None:
     propeller = _propulsion({"motor": {**PROPELLER, "efficiency": 1.0}}, battery=BATTERY)
     area = math.pi * 0.09 / 4.0
