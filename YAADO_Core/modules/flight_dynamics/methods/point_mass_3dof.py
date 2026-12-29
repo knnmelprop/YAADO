@@ -28,7 +28,6 @@ from scipy.optimize import OptimizeResult
 import YAADO_Core.Foundation.constants as const
 from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
-    BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
 )
 from YAADO_Core.Foundation.analysis_base import (
@@ -522,7 +521,7 @@ def resolve_booster_params_from_vehicle(
         TypeError: If a specified component name refers to an unregistered component type.
     """
     curve = read_eng(motor_file) if motor_file else None
-    body = vehicle.find_single_component(BODY_COMPONENTS, name=body_name)
+    _, body = vehicle.main_body(body_name)
 
     fins: BaseModel | None
     if fins_name is not None:

@@ -25,6 +25,9 @@ const DRAWINGS: Record<string, Drawing> = {
   },
   fins: { line: "M2 18H22M5 18L13.5 5.5H18L19 18" },
   wing: { line: "M12 5L22 14.5V18L12 13.5L2 18V14.5Z" },
+  fuel_tank: { line: "M5 7H19C21 7 22 9 22 12S21 17 19 17H5C3 17 2 15 2 12S3 7 5 7ZM10 7V4.5H14V7M2.2 12.5C6 10.8 9 14 12.5 12.6S19 11.5 21.8 12.6" },
+  battery: { line: "M2.5 7.5H19V16.5H2.5ZM19 10.5H21.5V13.5H19M6 10V14M9.5 10V14M13 10V14" },
+  equipment: { line: "M3.5 8L12 3.5L20.5 8V16.5L12 21L3.5 16.5ZM3.5 8L12 12.5L20.5 8M12 12.5V21" },
   mass: { line: circle(12, 12, 8.5), solid: "M12 3.5A8.5 8.5 0 0 1 20.5 12H12ZM12 20.5A8.5 8.5 0 0 1 3.5 12H12Z" },
 
   // Solvers, by id

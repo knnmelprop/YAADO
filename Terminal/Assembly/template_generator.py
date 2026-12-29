@@ -79,6 +79,8 @@ class VehicleTemplateGenerator:
                 template_vehicle.bodies[f"body_{idx}"] = comp
             elif isinstance(comp, ComponentStore.PROPULSION_COMPONENTS):
                 template_vehicle.propulsion[f"engine_{idx}"] = comp
+            elif isinstance(comp, ComponentStore.EQUIPMENT_COMPONENTS):
+                template_vehicle.equipment[f"equipment_{idx}"] = comp
             elif isinstance(comp, ComponentStore.MassProperties):
                 template_vehicle.mass_properties = comp
             else:

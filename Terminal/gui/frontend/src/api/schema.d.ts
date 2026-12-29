@@ -271,10 +271,11 @@ export interface components {
     schemas: {
         /**
          * AxisymmetricBody
-         * @description Body of revolution with a nose, a cylinder and a flat base.
+         * @description Body of revolution with a nose, a cylinder, an optional tail cone and a flat base.
          *
-         *     Its frontal area and diameter are the reference of most solvers, so start a vehicle
-         *     with it.
+         *     Start a vehicle with the main body: its nose tip is the origin of every position. Its
+         *     frontal area and diameter are the reference of most solvers. Pods, booms and nacelles
+         *     are further bodies with a position of their own.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
@@ -287,6 +288,14 @@ export interface components {
          *         nose_diameter: Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
          *         total_length: Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
          *         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
+         *         tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
+         *         tail_diameter: Diameter of the base behind the tail cone in meters. (> 0)
+         *         x_from_nose: Axial position of this body's own nose tip, measured from the vehicle's
+         *             nose tip in meters. Defaults to 0, as for the main body. (>= 0)
+         *         y: Lateral position of the body axis in meters, positive to starboard. Defaults to 0.
+         *         z: Height of the body axis above the main one in meters. Defaults to 0.
+         *         mirrored: Whether a second, equal body is on the port side, such as twin booms. Its
+         *             mass covers both. Defaults to False.
          *         mass: Mass Properties
          */
         AxisymmetricBody: {
@@ -319,6 +328,13 @@ export interface components {
              */
             max_diameter?: number | null;
             /**
+             * Mirrored
+             * @description Whether a second, equal body is on the port side, such as twin booms. Its mass covers both. Defaults to False.
+             * @default false
+             * @example false
+             */
+            mirrored: boolean;
+            /**
              * Nose Diameter
              * @description Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
              * @example 0.343
@@ -339,6 +355,18 @@ export interface components {
              */
             nose_type: "ogive" | "conical" | "hemispherical";
             /**
+             * Tail Diameter
+             * @description Diameter of the base behind the tail cone in meters. (> 0)
+             * @example null
+             */
+            tail_diameter?: number | null;
+            /**
+             * Tail Length
+             * @description Length of the tail cone in meters, part of the length. Defaults to None: no tail cone. (> 0)
+             * @example null
+             */
+            tail_length?: number | null;
+            /**
              * Total Length
              * @description Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
              * @example 3.84
@@ -349,6 +377,27 @@ export interface components {
              * @enum {string}
              */
             type: "axisymmetric_body";
+            /**
+             * X From Nose
+             * @description Axial position of this body's own nose tip, measured from the vehicle's nose tip in meters. Defaults to 0, as for the main body. (>= 0)
+             * @default 0
+             * @example 0
+             */
+            x_from_nose: number;
+            /**
+             * Y
+             * @description Lateral position of the body axis in meters, positive to starboard. Defaults to 0.
+             * @default 0
+             * @example 0
+             */
+            y: number;
+            /**
+             * Z
+             * @description Height of the body axis above the main one in meters. Defaults to 0.
+             * @default 0
+             * @example 0
+             */
+            z: number;
         };
         /**
          * BaseVehicleConfig
@@ -360,6 +409,7 @@ export interface components {
          *         propulsion: Dictionary of engines, motors, and propulsive networks.
          *         aero_surfaces: Dictionary of wings, fins, and control surfaces.
          *         bodies: Dictionary of airframes and fuselages.
+         *         equipment: Dictionary of fuel tanks, batteries, payload and other loads.
          *         mass_properties: Optional global mass properties (overrides distributed component masses).
          */
         BaseVehicleConfig: {
@@ -376,6 +426,10 @@ export interface components {
              * @default not provided
              */
             description: string;
+            /** Equipment */
+            equipment?: {
+                [key: string]: components["schemas"]["FuelTank"] | components["schemas"]["Battery"] | components["schemas"]["Equipment"];
+            };
             mass_properties?: components["schemas"]["MassProperties"] | null;
             /** Name */
             name: string;
@@ -385,6 +439,38 @@ export interface components {
             };
         };
         /**
+         * Battery
+         * @description Battery that feeds an electric propeller.
+         *
+         *     Attributes:
+         *         energy: Energy of the full battery in joules: capacity in ampere-hours times the
+         *             nominal voltage times 3600. (> 0)
+         *         mass: Mass properties.
+         */
+        Battery: {
+            /**
+             * Energy
+             * @description Energy of the full battery in joules: capacity in ampere-hours times the nominal voltage times 3600. (> 0)
+             * @example 266400
+             */
+            energy: number;
+            /**
+             * @description Mass properties.
+             * @example {
+             *       "cg_from_nose": 0.3,
+             *       "cg_source": "estimate",
+             *       "total_mass": 0.5,
+             *       "type": "mass"
+             *     }
+             */
+            mass?: components["schemas"]["MassProperties"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "battery";
+        };
+        /**
          * ComponentInfo
          * @description A component type in the store, with its form and a ready-made example.
          */
@@ -392,7 +478,7 @@ export interface components {
             /** Description */
             description: string;
             /** Example */
-            example: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["Fins"] | components["schemas"]["Wings"];
+            example: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["Fins"] | components["schemas"]["Wings"] | components["schemas"]["FuelTank"] | components["schemas"]["Battery"] | components["schemas"]["Equipment"];
             /** Fields */
             fields: components["schemas"]["FormField"][];
             /** Group */
@@ -403,7 +489,7 @@ export interface components {
              * Store
              * @enum {string}
              */
-            store: "bodies" | "aero_surfaces" | "propulsion" | "mass_properties";
+            store: "bodies" | "aero_surfaces" | "propulsion" | "equipment" | "mass_properties";
             /** Type */
             type: string;
         };
@@ -460,6 +546,47 @@ export interface components {
              * @example 0.1
              */
             span_fraction_start: number;
+        };
+        /**
+         * Equipment
+         * @description Anything else on board, as a point mass: payload, avionics, landing gear.
+         *
+         *     Attributes:
+         *         is_payload: Whether the vehicle can fly without it. Defaults to False.
+         *         drag_area: Drag coefficient times area in square meters, for parts in the airflow
+         *             such as a landing gear or an antenna. Defaults to 0. (>= 0)
+         *         mass: Mass properties.
+         */
+        Equipment: {
+            /**
+             * Drag Area
+             * @description Drag coefficient times area in square meters, for parts in the airflow such as a landing gear or an antenna. Defaults to 0. (>= 0)
+             * @default 0
+             * @example 0
+             */
+            drag_area: number;
+            /**
+             * Is Payload
+             * @description Whether the vehicle can fly without it. Defaults to False.
+             * @default false
+             * @example true
+             */
+            is_payload: boolean;
+            /**
+             * @description Mass properties.
+             * @example {
+             *       "cg_from_nose": 0.5,
+             *       "cg_source": "estimate",
+             *       "total_mass": 1,
+             *       "type": "mass"
+             *     }
+             */
+            mass?: components["schemas"]["MassProperties"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "equipment";
         };
         /**
          * FieldOption
@@ -682,6 +809,78 @@ export interface components {
              * @default
              */
             unit: string;
+        };
+        /**
+         * FuelTank
+         * @description Fuel tank of an aircraft engine, described by its fuel when full.
+         *
+         *     The fuel is not part of the tank's own ``mass``, so that solvers can empty it.
+         *
+         *     Attributes:
+         *         fuel_mass: Mass of the fuel in a full tank in kilograms. (> 0)
+         *         cg_from_nose: Center of gravity of the fuel, measured from the nose tip of the
+         *             vehicle in meters. (> 0)
+         *         cg_y: Lateral center of gravity of the fuel in meters, positive to starboard.
+         *             Defaults to 0.
+         *         cg_z: Height of the center of gravity of the fuel in meters. Defaults to 0.
+         *         length: Length of the tank along the vehicle in meters. Defaults to None. (> 0)
+         *         diameter: Diameter of the tank in meters. Defaults to None. (> 0)
+         *         mass: Mass properties of the empty tank.
+         */
+        FuelTank: {
+            /**
+             * Cg From Nose
+             * @description Center of gravity of the fuel, measured from the nose tip of the vehicle in meters. (> 0)
+             * @example 0.8
+             */
+            cg_from_nose: number;
+            /**
+             * Cg Y
+             * @description Lateral center of gravity of the fuel in meters, positive to starboard. Defaults to 0.
+             * @default 0
+             * @example 0
+             */
+            cg_y: number;
+            /**
+             * Cg Z
+             * @description Height of the center of gravity of the fuel in meters. Defaults to 0.
+             * @default 0
+             * @example 0
+             */
+            cg_z: number;
+            /**
+             * Diameter
+             * @description Diameter of the tank in meters. Defaults to None. (> 0)
+             * @example 0.15
+             */
+            diameter?: number | null;
+            /**
+             * Fuel Mass
+             * @description Mass of the fuel in a full tank in kilograms. (> 0)
+             * @example 4
+             */
+            fuel_mass: number;
+            /**
+             * Length
+             * @description Length of the tank along the vehicle in meters. Defaults to None. (> 0)
+             * @example 0.3
+             */
+            length?: number | null;
+            /**
+             * @description Mass properties of the empty tank.
+             * @example {
+             *       "cg_from_nose": 0.8,
+             *       "cg_source": "estimate",
+             *       "total_mass": 0.3,
+             *       "type": "mass"
+             *     }
+             */
+            mass?: components["schemas"]["MassProperties"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "fuel_tank";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1180,7 +1379,8 @@ export interface components {
          * ShapePart
          * @description Triangles of one component. Vertices are flat x, y, z triples; x runs aft.
          *
-         *     ``position`` is the root leading edge of a wing or fin set, measured from the nose [m].
+         *     ``position`` is the root leading edge of a wing or fin set, or the nose tip of a body
+         *     beside the main one, measured from the nose [m].
          */
         ShapePart: {
             /** Name */
@@ -1572,23 +1772,39 @@ export interface components {
         };
         /**
          * Wings
-         * @description Wing with two equal halves, defined by its span, aspect ratio, sweep and taper.
+         * @description Lifting surface of an aircraft: a wing, a tailplane, a V-tail or a vertical fin.
          *
-         *     Give it a position on the body: solvers leave out a wing without one.
+         *     A mirrored surface has two equal halves and an unmirrored one a single panel, such as
+         *     a central vertical fin (dihedral 90). Give it a position on the vehicle: solvers leave
+         *     out a wing without one.
          *
          *     Note:
          *         Example values are taken from the AGM-84 Harpoon.
          *
          *     Attributes:
-         *         aspect_ratio: Wing aspect ratio b^2/S. (> 0)
+         *         aspect_ratio: Aspect ratio b^2/S. (> 0)
          *         sweep: Quarter-chord sweep in degrees. (Range: -10 to 70)
          *         taper_ratio: Tip/root chord ratio. (Range: 0 to 1)
-         *         span: Wing span in meters. (> 0)
-         *         dihedral: Dihedral angle in degrees. (Range: -20 to 20)
+         *         span: Span in meters, measured along the surface from root to tip, of both halves
+         *             together if it is mirrored: twice the height of one fin of a pair. (> 0)
+         *         mirrored: Whether a second, equal half is on the other side of the symmetry plane.
+         *             Defaults to True.
+         *         dihedral: Dihedral angle in degrees. 90 points a surface straight up, -90 straight
+         *             down. (Range: -90 to 90)
          *         airfoil_root: Root airfoil designation (e.g. "NACA2412").
          *         airfoil_tip: Tip airfoil designation. Defaults to root airfoil if omitted.
-         *         root_le_from_nose: Axial position of the root leading edge at the centerline, measured
-         *             from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
+         *         root_le_from_nose: Axial position of the root leading edge, measured from the nose
+         *             tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
+         *         root_y: Lateral position of the root in meters, positive to starboard. Defaults to
+         *             0, the centerline.
+         *         root_z: Height of the root above the body axis in meters. Defaults to 0.
+         *         incidence: Angle of the root chord to the body axis in degrees, positive with the
+         *             leading edge up. Defaults to 0. (Range: -15 to 15)
+         *         twist: Angle of the tip chord to the root chord in degrees; washout is negative.
+         *             Defaults to 0. (Range: -15 to 15)
+         *         is_reference: Whether the area, mean chord and span of this wing are the reference
+         *             of the vehicle's coefficients, as for an aircraft. Defaults to False: the
+         *             body's frontal area and diameter, as for a rocket.
          *         control_surfaces: List of control surfaces attached to the wing.
          *         mass: Mass Properties
          */
@@ -1607,7 +1823,7 @@ export interface components {
             airfoil_tip?: string | null;
             /**
              * Aspect Ratio
-             * @description Wing aspect ratio b^2/S. (> 0)
+             * @description Aspect ratio b^2/S. (> 0)
              * @example 2.3
              */
             aspect_ratio: number;
@@ -1619,11 +1835,25 @@ export interface components {
             control_surfaces?: components["schemas"]["ControlSurface"][];
             /**
              * Dihedral
-             * @description Dihedral angle in degrees. (Range: -20 to 20)
+             * @description Dihedral angle in degrees. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)
              * @default 0
              * @example 0
              */
             dihedral: number;
+            /**
+             * Incidence
+             * @description Angle of the root chord to the body axis in degrees, positive with the leading edge up. Defaults to 0. (Range: -15 to 15)
+             * @default 0
+             * @example 0
+             */
+            incidence: number;
+            /**
+             * Is Reference
+             * @description Whether the area, mean chord and span of this wing are the reference of the vehicle's coefficients, as for an aircraft. Defaults to False: the body's frontal area and diameter, as for a rocket.
+             * @default false
+             * @example false
+             */
+            is_reference: boolean;
             /**
              * @description Mass Properties
              * @example {
@@ -1635,14 +1865,35 @@ export interface components {
              */
             mass?: components["schemas"]["MassProperties"] | null;
             /**
+             * Mirrored
+             * @description Whether a second, equal half is on the other side of the symmetry plane. Defaults to True.
+             * @default true
+             * @example true
+             */
+            mirrored: boolean;
+            /**
              * Root Le From Nose
-             * @description Axial position of the root leading edge at the centerline, measured from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
+             * @description Axial position of the root leading edge, measured from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
              * @example 1.55
              */
             root_le_from_nose?: number | null;
             /**
+             * Root Y
+             * @description Lateral position of the root in meters, positive to starboard. Defaults to 0, the centerline.
+             * @default 0
+             * @example 0
+             */
+            root_y: number;
+            /**
+             * Root Z
+             * @description Height of the root above the body axis in meters. Defaults to 0.
+             * @default 0
+             * @example 0
+             */
+            root_z: number;
+            /**
              * Span
-             * @description Wing span in meters. (> 0)
+             * @description Span in meters, measured along the surface from root to tip, of both halves together if it is mirrored: twice the height of one fin of a pair. (> 0)
              * @example 0.914
              */
             span: number;
@@ -1658,6 +1909,13 @@ export interface components {
              * @example 0.2
              */
             taper_ratio: number;
+            /**
+             * Twist
+             * @description Angle of the tip chord to the root chord in degrees; washout is negative. Defaults to 0. (Range: -15 to 15)
+             * @default 0
+             * @example 0
+             */
+            twist: number;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

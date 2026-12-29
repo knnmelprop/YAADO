@@ -316,7 +316,7 @@ def resolve_references(
     bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
     flow_length = max((body.length for body in bodies.values()), default=None)
     if ref_area is None or ref_length is None:
-        body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
+        _, body = vehicle.main_body(body_name)
         flow_length = body.length
         ref_area = math.pi / 4.0 * body.diameter**2 if ref_area is None else ref_area
         ref_length = body.diameter if ref_length is None else ref_length

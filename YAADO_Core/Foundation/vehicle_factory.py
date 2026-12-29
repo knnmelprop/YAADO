@@ -191,6 +191,10 @@ class VehicleFactory:
         wing.taper = component.taper_ratio
         wing.spans.projected = component.span
         wing.dihedral = math.radians(component.dihedral)
+        wing.symmetric = component.mirrored
+        wing.vertical = abs(component.dihedral) == 90.0
+        wing.twists.root = math.radians(component.incidence)
+        wing.twists.tip = math.radians(component.incidence + component.twist)
         if component.mass is not None and component.mass.total_mass is not None:
             wing.mass_properties.mass = component.mass.total_mass
         return wing

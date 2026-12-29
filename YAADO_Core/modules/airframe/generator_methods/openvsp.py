@@ -99,6 +99,8 @@ class VspPanel:
         root_section: Section at the root.
         tip_section: Section at the tip.
         mirrored: Whether OpenVSP mirrors it about y = 0.
+        root_twist: Angle of the root chord to x, positive with the leading edge up [deg].
+        tip_twist: Angle of the tip chord to x [deg].
     """
 
     name: str
@@ -112,6 +114,8 @@ class VspPanel:
     root_section: Section
     tip_section: Section
     mirrored: bool
+    root_twist: float = 0.0
+    tip_twist: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -184,8 +188,18 @@ def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
     stations[-1] = (body.nose_length, body.nose_radius)
     if body.radius > body.nose_radius:
         stations.append((body.nose_length + _STEP * body.length, body.radius))
-    stations.append((body.length, body.radius))
+    if body.tail_length:
+        stations.append((body.tail_start, body.radius))
+    stations.append((body.length, body.base_radius))
     return tuple(stations)
+
+
+def vsp_bodies(shape: OuterShape) -> tuple[tuple[str, BodyShape], ...]:
+    """Name and shape of the OpenVSP geom of every body."""
+    return tuple(
+        (file_stem(f"{body.name}_port" if body.nose_tip[1] < 0.0 else body.name), body)
+        for body in shape.bodies
+    )
 
 
 def _wrap(angle: float) -> float:
@@ -198,34 +212,48 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
     """OpenVSP wing geoms of the fins and of the starboard halves of the wings.
 
     A fin's root goes just below the body surface, as in the Gmsh mesher, so OpenVSP joins
-    it to the body without slivers.
+    it to the body without slivers. A wing root that stands on a body goes into it along the
+    lines of its edges.
     """
     panels: list[VspPanel] = []
     numbers: dict[str, int] = {}
     for panel in shape.panels:
-        if panel.is_wing and panel.angle < 0.0:
+        if panel.is_port:
             continue
         root = root_section(panel, shape.body)
+        root_le, root_chord, root_offset = root.le, root.chord, root.offset
+        root_twist = panel.root_incidence
         _, sin_angle, cos_angle = panel.span_direction
-        span = panel.tip_offset - root.offset
         if panel.is_wing:
             name = panel.surface
+            inward = panel.root_extension / (panel.tip_offset - panel.root_offset)
+            root_offset -= panel.root_extension
+            root_le -= inward * (panel.tip_le - panel.root_le)
+            root_chord -= inward * (panel.tip_chord - panel.root_chord)
+            root_twist -= inward * (panel.tip_incidence - panel.root_incidence)
         else:
             numbers[panel.surface] = numbers.get(panel.surface, 0) + 1
             name = f"{panel.surface}_{numbers[panel.surface]}"
+        span = panel.tip_offset - root_offset
         panels.append(
             VspPanel(
                 name=file_stem(name),
                 component=panel.surface,
-                root_le=(root.le, root.offset * sin_angle, root.offset * cos_angle),
+                root_le=(
+                    root_le,
+                    panel.origin_y + root_offset * sin_angle,
+                    panel.origin_z + root_offset * cos_angle,
+                ),
                 rotation=_wrap(90.0 - panel.angle),
                 span=span,
-                root_chord=root.chord,
+                root_chord=root_chord,
                 tip_chord=panel.tip_chord,
-                sweep=math.degrees(math.atan2(panel.tip_le - root.le, span)),
+                sweep=math.degrees(math.atan2(panel.tip_le - root_le, span)),
                 root_section=panel.root_section,
                 tip_section=panel.tip_section,
-                mirrored=panel.is_wing,
+                mirrored=any(p.is_port and p.surface == panel.surface for p in shape.panels),
+                root_twist=root_twist,
+                tip_twist=panel.tip_incidence,
             )
         )
     return tuple(panels)
@@ -290,7 +318,8 @@ def _points(points: list[Point]) -> str:
 _ADD_PANEL = """\
 // One wing geom: a fin, or a wing mirrored about y = 0.
 string AddPanel( const string &in name, double x, double y, double z, double rotation,
-                 double span, double root_chord, double tip_chord, double sweep, bool mirrored,
+                 double span, double root_chord, double tip_chord, double sweep,
+                 double root_twist, double tip_twist, bool mirrored,
                  array<vec3d> &in root_upper, array<vec3d> &in root_lower,
                  array<vec3d> &in tip_upper, array<vec3d> &in tip_lower )
 {
@@ -303,6 +332,10 @@ string AddPanel( const string &in name, double x, double y, double z, double rot
     SetParmVal( wing, "Tip_Chord", "XSec_1", tip_chord );
     SetParmVal( wing, "Sweep", "XSec_1", sweep );
     SetParmVal( wing, "Sweep_Location", "XSec_1", 0.0 );
+    SetParmVal( wing, "Twist_Location", "XSec_0", 0.0 );
+    SetParmVal( wing, "Twist", "XSec_0", root_twist );
+    SetParmVal( wing, "Twist_Location", "XSec_1", 0.0 );
+    SetParmVal( wing, "Twist", "XSec_1", tip_twist );
     SetParmVal( wing, "X_Rel_Location", "XForm", x );
     SetParmVal( wing, "Y_Rel_Location", "XForm", y );
     SetParmVal( wing, "Z_Rel_Location", "XForm", z );
@@ -317,19 +350,55 @@ string AddPanel( const string &in name, double x, double y, double z, double rot
 """
 
 
+_ADD_BODY = """\
+// One body: circular sections along its profile, x over its length from its own nose tip.
+string AddBody( const string &in name, double x, double y, double z, double length,
+                array<double> &in station, array<double> &in diameter )
+{
+    string body = AddGeom( "FUSELAGE", "" );
+    SetGeomName( body, name );
+    SetParmVal( body, "X_Rel_Location", "XForm", x );
+    SetParmVal( body, "Y_Rel_Location", "XForm", y );
+    SetParmVal( body, "Z_Rel_Location", "XForm", z );
+    SetParmVal( body, "Length", "Design", length );
+    SetParmVal( body, "Tess_W", "Shape", TESSELLATION );
+    string body_surf = GetXSecSurf( body, 0 );
+    while ( GetNumXSec( body_surf ) < int( station.length() ) ) { InsertXSec( body, 1, XS_CIRCLE ); }
+    ChangeXSecShape( body_surf, 0, XS_POINT );
+    for ( uint i = 1; i < station.length(); i++ ) { ChangeXSecShape( body_surf, i, XS_CIRCLE ); }
+    // Twice, because OpenVSP keeps each section between its neighbors.
+    for ( int pass = 0; pass < 2; pass++ )
+    {
+        for ( uint i = 0; i < station.length(); i++ )
+        { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "XLocPercent" ), station[i] ); }
+    }
+    for ( uint i = 1; i < station.length(); i++ )
+    { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "Circle_Diameter" ), diameter[i] ); }
+    // Straight lines between sections: a smooth fit overshoots along a long cylinder.
+    for ( uint i = 0; i < station.length(); i++ )
+    {
+        string section = GetXSec( body_surf, i );
+        SetParmVal( GetXSecParm( section, "AllSym" ), 1 );
+        SetParmVal( GetXSecParm( section, "TopLStrength" ), 0 );
+        SetParmVal( GetXSecParm( section, "TopRStrength" ), 0 );
+    }
+    SetParmVal( body, "CapUMaxOption", "EndCap", FLAT_END_CAP );
+    return body;
+}
+""".replace("TESSELLATION", str(BODY_TESSELLATION))
+
+
 def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
     """AngelScript that builds the vehicle in OpenVSP, saves it, measures it and exports it.
 
     Args:
-        shape: Body and panels of the vehicle.
+        shape: Bodies and panels of the vehicle.
         panels: Wing geoms from :func:`vsp_panels`.
 
     Returns:
         The script text.
     """
     stem = file_stem(shape.vehicle)
-    body = shape.body
-    stations = body_stations(body)
     sections = {s.name: s for p in panels for s in (p.root_section, p.tip_section)}
     lines = [
         f"// {shape.vehicle}: OpenVSP model written by YAADO.",
@@ -337,39 +406,24 @@ def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
         f"// Build it with 'vspscript -script {stem}.vspscript', or in OpenVSP with File > Run Script.",
         f"// It saves {stem}.vsp3, measures the model into {stem}_compgeom.csv and exports {stem}.stl.",
         "",
+        _ADD_BODY,
         _ADD_PANEL,
         "void main()",
         "{",
-        "    //==== Body: circular sections along its profile ====//",
-        '    string body = AddGeom( "FUSELAGE", "" );',
-        f'    SetGeomName( body, "{file_stem(body.name)}" );',
-        f'    SetParmVal( body, "Length", "Design", {body.length:.8g} );',
-        f'    SetParmVal( body, "Tess_W", "Shape", {BODY_TESSELLATION} );',
-        "    string body_surf = GetXSecSurf( body, 0 );",
-        f"    while ( GetNumXSec( body_surf ) < {len(stations)} ) {{ InsertXSec( body, 1, XS_CIRCLE ); }}",
-        f"    array<double> x = {_numbers([x / body.length for x, _ in stations])};",
-        f"    array<double> diameter = {_numbers([2.0 * r for _, r in stations])};",
-        "    ChangeXSecShape( body_surf, 0, XS_POINT );",
-        "    for ( uint i = 1; i < x.length(); i++ ) { ChangeXSecShape( body_surf, i, XS_CIRCLE ); }",
-        "    // Twice, because OpenVSP keeps each section between its neighbors.",
-        "    for ( int pass = 0; pass < 2; pass++ )",
-        "    {",
-        "        for ( uint i = 0; i < x.length(); i++ )",
-        '        { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "XLocPercent" ), x[i] ); }',
-        "    }",
-        "    for ( uint i = 1; i < x.length(); i++ )",
-        '    { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "Circle_Diameter" ), diameter[i] ); }',
-        "    // Straight lines between sections: a smooth fit overshoots along a long cylinder.",
-        "    for ( uint i = 0; i < x.length(); i++ )",
-        "    {",
-        "        string section = GetXSec( body_surf, i );",
-        '        SetParmVal( GetXSecParm( section, "AllSym" ), 1 );',
-        '        SetParmVal( GetXSecParm( section, "TopLStrength" ), 0 );',
-        '        SetParmVal( GetXSecParm( section, "TopRStrength" ), 0 );',
-        "    }",
-        '    SetParmVal( body, "CapUMaxOption", "EndCap", FLAT_END_CAP );',
-        "",
+        "    //==== Bodies ====//",
     ]
+    for index, (name, body) in enumerate(vsp_bodies(shape)):
+        stations = body_stations(body)
+        x, y, z = body.nose_tip
+        lines += [
+            f"    array<double> station_{index} = {_numbers([s / body.length for s, _ in stations])};",
+            f"    array<double> diameter_{index} = {_numbers([2.0 * r for _, r in stations])};",
+            (
+                f'    AddBody( "{name}", {x:.8g}, {y:.8g}, {z:.8g}, {body.length:.8g}, '
+                f"station_{index}, diameter_{index} );"
+            ),
+        ]
+    lines.append("")
     if sections:
         lines.append("    //==== Sections: upper and lower points from the leading edge, unit chord ====//")
     variables: dict[str, str] = {}
@@ -390,6 +444,7 @@ def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
         lines.append(
             f'    AddPanel( "{panel.name}", {x:.8g}, {y:.8g}, {z:.8g}, {panel.rotation:.8g}, '
             f"{panel.span:.8g}, {panel.root_chord:.8g}, {panel.tip_chord:.8g}, {panel.sweep:.8g}, "
+            f"{panel.root_twist:.8g}, {panel.tip_twist:.8g}, "
             f"{'true' if panel.mirrored else 'false'}, {root}_upper, {root}_lower, {tip}_upper, "
             f"{tip}_lower );"
         )
@@ -474,13 +529,13 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
         """Resolve the vehicle shape and find OpenVSP.
 
         Args:
-            vehicle: Vehicle with one axisymmetric body.
+            vehicle: Vehicle with an axisymmetric body at the origin.
             surfaces: Comma-separated lifting surfaces to include, or ``none`` for the body
                 alone. Defaults to every surface that is placed.
             fin_roll_deg: Angle of the first fin from up [deg]. Defaults to a cross for an
                 even set and one fin up for an odd set.
             fin_thickness_ratio: Thickness over chord of fins that give none.
-            body_name: Body to use if the vehicle has more than one.
+            body_name: Main body, if several are at the origin.
             build_model: Whether OpenVSP builds the model, if it is installed. Otherwise
                 only the script is written.
             **kwargs: Not accepted; present for the ``BaseAnalysis`` signature.
@@ -510,8 +565,9 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
         self._panels = vsp_panels(shape)
         self._assumptions = tuple(assumptions)
         self.logger.info(
-            "OpenVSP model of '%s': body and %d geoms, %s",
+            "OpenVSP model of '%s': %d bodies and %d other geoms, %s",
             vehicle.name,
+            len(shape.bodies),
             len(self._panels),
             f"OpenVSP {self._version}" if self._executable else "script only",
         )
@@ -530,8 +586,8 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
         stem = file_stem(shape.vehicle)
         script = f"{stem}.vspscript"
         (folder / script).write_text(build_vspscript(shape, self._panels), encoding="utf-8")
-        body_name = file_stem(shape.body.name)
-        expected = {body_name: shape.body.volume}
+        bodies = vsp_bodies(shape)
+        expected = {name: body.volume for name, body in bodies}
         expected.update({panel.name: panel_volume(panel) for panel in self._panels})
 
         measured: CompGeom | None = None
@@ -540,7 +596,9 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
         assumptions = list(self._assumptions)
 
         components: list[OpenVSPComponent] = []
-        geoms_of = {shape.body.name: (body_name,)}
+        geoms_of: dict[str, tuple[str, ...]] = {}
+        for name, body in bodies:
+            geoms_of[body.name] = (*geoms_of.get(body.name, ()), name)
         for panel in self._panels:
             geoms_of[panel.component] = (*geoms_of.get(panel.component, ()), panel.name)
         for component, geoms in geoms_of.items():
@@ -567,7 +625,7 @@ class OpenVSPExporter(BaseAnalysis[OpenVSPExportResults]):
             openvsp_version=self._version if measured is not None else None,
             surfaces=tuple(sorted({panel.surface for panel in shape.panels})),
             left_out=shape.left_out,
-            n_geoms=1 + len(self._panels),
+            n_geoms=len(bodies) + len(self._panels),
             components=tuple(components),
             expected_volume=expected_volume,
             volume=volume,

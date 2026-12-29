@@ -112,7 +112,8 @@ def test_wing_halves_mirror_each_other_and_keep_the_upper_side_up() -> None:
     # S = b^2/AR = 0.72 m^2; root chord 2 S / (b (1 + taper)) = 0.4 m
     assert (starboard.root_chord, starboard.tip_chord) == pytest.approx((0.4, 0.2))
     assert starboard.tip_le + 0.25 * 0.2 == pytest.approx(0.6 + 0.25 * 0.4)
-    assert starboard.tip_offset * starboard.span_direction[1] == pytest.approx(1.2)
+    # The span is measured along the wing.
+    assert starboard.tip_offset == pytest.approx(1.2)
 
 
 def test_fin_thickness_comes_from_the_component_before_the_setting() -> None:

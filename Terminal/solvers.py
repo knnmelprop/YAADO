@@ -394,13 +394,16 @@ def motor_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
 
 
 def body_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
-    """The vehicle's bodies, with their diameters."""
-    bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
-    return tuple(Choice(name, f"{name}: {body.diameter:g} m") for name, body in bodies.items())
+    """The bodies that can be the main one, with their diameters."""
+    return tuple(
+        Choice(name, f"{name}: {body.diameter:g} m")
+        for name, body in vehicle.get_components_by_type(BODY_COMPONENTS).items()
+        if body.is_at_origin
+    )
 
 
 def _body_param(description: str) -> SolverParam:
-    """The body to use when a vehicle has several."""
+    """The main body, when several start at the origin."""
     return SolverParam(
         name="body_name",
         label="Body",
@@ -450,7 +453,7 @@ _FLIGHT_SOLVER_IDS: tuple[str, ...] = (
 
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
     """Name of the body the form preselects, or None without one."""
-    return next(iter(vehicle.get_components_by_type(BODY_COMPONENTS)), None)
+    return next((choice.value for choice in body_choices(vehicle)), None)
 
 
 def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -3205,7 +3208,7 @@ def check_solver_compatibility(
         if vehicle.total_mass is None or vehicle.total_mass <= 0:
             return False, "Mass properties missing positive total_mass"
 
-        body_name = next(iter(bodies.keys()))
+        body_name = _first_body(vehicle)
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
             return True, f"Ready ({body_name}); no solid motor on the vehicle, so pick a motor file"
@@ -3268,9 +3271,10 @@ def check_solver_compatibility(
         bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
         if not bodies:
             return True, "Ready; no body, so set the reference area and length"
-        if len(bodies) > 1:
+        candidates = [choice.value for choice in body_choices(vehicle)]
+        if len(candidates) != 1:
             return True, f"Ready; pick the body of the references among {', '.join(bodies)}"
-        body_name, body = next(iter(bodies.items()))
+        body_name, body = vehicle.main_body()
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 
     if descriptor.solver_id == "su2":
@@ -3357,7 +3361,7 @@ def check_solver_compatibility(
         )
         if not has_mass:
             return False, "No part has a mass: set mass_properties or give the parts a mass"
-        body_name = next(iter(bodies))
+        body_name = _first_body(vehicle)
         return True, f"Ready ({body_name}, {len(vehicle.all_components())} components)"
 
     if descriptor.solver_id in (

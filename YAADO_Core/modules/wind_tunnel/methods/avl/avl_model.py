@@ -1,8 +1,8 @@
 """AVL input of a vehicle, built from its outer shape.
 
 Each fin becomes an AVL surface of its own, so any fin count and roll angle works. A wing
-becomes the surface of its starboard half, mirrored with ``YDUPLICATE``. The body becomes
-an AVL body: a slender-body source line whose radius follows the body's profile.
+becomes the surface of its starboard half, mirrored with ``YDUPLICATE`` if it has two. Every
+body becomes an AVL body: a slender-body source line whose radius follows its profile.
 Coordinates are body axes from the nose tip, as in AVL: x aft, y to starboard, z up.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from YAADO_Core.ComponentStore import AERO_COMPONENTS
-from YAADO_Core.Foundation.units import Dimensionless, Meters, SquareMeters
+from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import Section
 from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
@@ -67,6 +67,8 @@ class AvlSection:
         airfoil_file: Coordinate file of the camber line, or None for a flat plate.
         controls: Control surfaces from this section to the next one that has them.
         n_span: Spanwise vortices from this section to the next; 0 on the last section.
+        incidence: Angle of the chord to x, positive with the leading edge up. AVL turns the
+            flow condition by it, not the lattice.
     """
 
     leading_edge: tuple[Meters, Meters, Meters]
@@ -74,6 +76,7 @@ class AvlSection:
     airfoil_file: str | None
     controls: tuple[AvlControl, ...]
     n_span: int
+    incidence: Degrees = 0.0
 
 
 @dataclass(frozen=True)
@@ -112,17 +115,19 @@ class AvlSurface:
 
 @dataclass(frozen=True)
 class AvlBody:
-    """The body of the AVL model.
+    """A body of the AVL model.
 
     Attributes:
-        name: Component name.
+        name: AVL body name.
         file: Profile file name.
-        profile: (x, radius) stations from the nose tip to the base.
+        profile: (x, radius) stations from its own nose tip to the base.
+        nose_tip: Position of its nose tip.
     """
 
     name: str
     file: str
     profile: tuple[tuple[Meters, Meters], ...]
+    nose_tip: tuple[Meters, Meters, Meters]
 
 
 @dataclass(frozen=True)
@@ -149,7 +154,7 @@ class AvlModel:
         ref_length: Reference chord and span of the moment coefficients.
         moment_origin_x: Moment reference point from the nose tip.
         surfaces: Lifting surfaces.
-        body: Body, or None to leave it out.
+        bodies: Bodies, the main one first; empty to leave them out.
         airfoils: Coordinate files of the cambered sections.
         control_names: (AVL name, component's name) of every control variable.
         assumptions: Choices made where the vehicle leaves the model open.
@@ -161,7 +166,7 @@ class AvlModel:
     ref_length: Meters
     moment_origin_x: Meters
     surfaces: tuple[AvlSurface, ...]
-    body: AvlBody | None
+    bodies: tuple[AvlBody, ...]
     airfoils: tuple[AvlAirfoil, ...]
     control_names: tuple[tuple[str, str], ...]
     assumptions: tuple[str, ...]
@@ -200,12 +205,15 @@ def _control_gain(function: str, panel: Panel) -> float:
 
     A positive deflection turns the trailing edge of a panel about the line from its root
     to its tip by the right-hand rule. A wing panel and an aileron or custom control
-    deflect fully. On a fin set, an elevator or a flap pitches the vehicle: each fin
-    deflects by the sine of its angle from up. A rudder yaws it: the cosine.
+    deflect fully, but a rudder on a panel that points down turns the other way, so that it
+    yaws like one that points up. On a fin set, an elevator or a flap pitches the vehicle:
+    each fin deflects by the sine of its angle from up. A rudder yaws it: the cosine.
     """
+    angle = math.radians(panel.angle)
+    if panel.is_wing and function == "rudder" and math.cos(angle) < -_ZERO_GAIN:
+        return -1.0
     if panel.is_wing or function in ("aileron", "custom"):
         return 1.0
-    angle = math.radians(panel.angle)
     return math.cos(angle) if function == "rudder" else math.sin(angle)
 
 
@@ -237,7 +245,7 @@ def _point(panel: Panel, fraction: float) -> tuple[float, float, float]:
     _, sin_angle, cos_angle = panel.span_direction
     x = panel.root_le + fraction * (panel.tip_le - panel.root_le)
     offset = panel.root_offset + fraction * (panel.tip_offset - panel.root_offset)
-    return (x, offset * sin_angle, offset * cos_angle)
+    return (x, panel.origin_y + offset * sin_angle, panel.origin_z + offset * cos_angle)
 
 
 def _sections(
@@ -284,7 +292,9 @@ def _sections(
                 name=control_names[control.name],
                 gain=round(_control_gain(control.function, panel), 9),
                 hinge=1.0 - control.chord_fraction,
-                mirror_sign=-1.0 if control.function == "aileron" else 1.0,
+                # The mirrored half of an elevator moves up with the other, but that of an
+                # aileron moves down and that of a rudder to the same side.
+                mirror_sign=-1.0 if control.function in ("aileron", "rudder") else 1.0,
             )
             for control in controls
             if control.span_fraction_start <= fraction <= control.span_fraction_end
@@ -299,6 +309,8 @@ def _sections(
                 airfoil_file=_airfoil_file(section),
                 controls=on_section,
                 n_span=0,
+                incidence=panel.root_incidence
+                + fraction * (panel.tip_incidence - panel.root_incidence),
             )
         )
     return _share_vortices(tuple(sections), n_span)
@@ -342,7 +354,7 @@ def avl_model_from_shape(
         vehicle: The vehicle, for the control surfaces of its components.
         references: Reference area, length and moment point.
         mach: Mach number of the Prandtl-Glauert correction.
-        include_body: Whether AVL models the body.
+        include_body: Whether AVL models the bodies.
         carry_through: Whether fins continue inside the body to the axis, so that the
             body carries lift between opposite fins as it does in flight.
         chordwise_vortices: Chordwise vortices of every surface.
@@ -361,9 +373,10 @@ def avl_model_from_shape(
             "drag is induced drag only."
         ),
     ]
-    wings = [panel for panel in shape.panels if panel.is_wing]
-    starboard = [panel for panel in wings if panel.angle > 0.0]
-    panels = [panel for panel in shape.panels if not panel.is_wing] + starboard
+    wings = [panel for panel in shape.panels if panel.is_wing and not panel.is_port]
+    fins = [panel for panel in shape.panels if not panel.is_wing]
+    panels = fins + wings
+    mirrored = {panel.surface for panel in shape.panels if panel.is_port}
 
     def span_of(panel: Panel) -> float:
         """Length of the AVL surface of a panel along its span."""
@@ -395,23 +408,31 @@ def avl_model_from_shape(
                 name=name,
                 component=panel.surface,
                 n_chord=chordwise_vortices,
-                mirrored=panel.is_wing,
+                mirrored=panel.surface in mirrored,
                 sections=_sections(
                     panel, vehicle, control_names, carry_through, n_span, assumptions
                 ),
             )
         )
-    if starboard:
+    if mirrored:
         assumptions.append("Wings are mirrored about y = 0 (YDUPLICATE) with AVL's flat wake.")
-    if carry_through and len(panels) > len(starboard):
+    if carry_through and fins:
         assumptions.append(
             "Fins continue inside the body to the axis with their root chord, for the lift "
             "the body carries between them."
         )
 
-    body: AvlBody | None = None
+    bodies: tuple[AvlBody, ...] = ()
     if include_body:
-        body = AvlBody(shape.body.name, f"{_file_stem(shape.body.name)}_body.dat", _body_profile(shape.body))
+        bodies = tuple(
+            AvlBody(
+                name=f"{body.name}_port" if body.nose_tip[1] < 0.0 else body.name,
+                file=f"{_file_stem(body.name)}_body.dat",
+                profile=_body_profile(body),
+                nose_tip=body.nose_tip,
+            )
+            for body in shape.bodies
+        )
         assumptions.append(
             "The body is a slender-body source line: it gives the nose lift, the body's "
             "pitching moment and its upwash on the fins, but no flow separation."
@@ -444,7 +465,7 @@ def avl_model_from_shape(
         ref_length=references.length,
         moment_origin_x=references.moment_origin_x,
         surfaces=tuple(surfaces),
-        body=body,
+        bodies=bodies,
         airfoils=tuple(AvlAirfoil(file, section) for file, section in airfoils.items()),
         control_names=tuple((avl, name) for name, avl in control_names.items()),
         assumptions=tuple(assumptions),
@@ -491,7 +512,7 @@ def format_avl_deck(model: AvlModel) -> str:
             lines += [
                 "SECTION",
                 "#Xle Yle Zle Chord Ainc Nspan Sspace",
-                f"{x:.6f} {y:.6f} {z:.6f} {section.chord:.6f} 0.0{spacing}",
+                f"{x:.6f} {y:.6f} {z:.6f} {section.chord:.6f} {section.incidence:g}{spacing}",
             ]
             if section.airfoil_file is not None:
                 lines += ["AFILE", section.airfoil_file]
@@ -504,16 +525,11 @@ def format_avl_deck(model: AvlModel) -> str:
                         f"{control.mirror_sign:.0f}"
                     ),
                 ]
-    if model.body is not None:
-        lines += [
-            "#",
-            "BODY",
-            model.body.name,
-            "#Nbody Bspace",
-            f"{BODY_NODES} {_COSINE}",
-            "BFILE",
-            model.body.file,
-        ]
+    for body in model.bodies:
+        lines += ["#", "BODY", body.name, "#Nbody Bspace", f"{BODY_NODES} {_COSINE}"]
+        if any(body.nose_tip):
+            lines += ["TRANSLATE", " ".join(f"{value:.6f}" for value in body.nose_tip)]
+        lines += ["BFILE", body.file]
     return "\n".join(lines) + "\n"
 
 
@@ -547,8 +563,8 @@ def write_avl_files(model: AvlModel, folder: Path) -> Path:
     """
     for airfoil in model.airfoils:
         (folder / airfoil.file).write_text(format_airfoil_file(airfoil.section), encoding="utf-8")
-    if model.body is not None:
-        (folder / model.body.file).write_text(format_body_file(model.body), encoding="utf-8")
+    for body in model.bodies:
+        (folder / body.file).write_text(format_body_file(body), encoding="utf-8")
     deck = folder / model.deck_file
     deck.write_text(format_avl_deck(model), encoding="utf-8")
     return deck

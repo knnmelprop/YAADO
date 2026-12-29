@@ -11,7 +11,7 @@ export interface Installed {
 
 /** Components of a vehicle in the order the Hangar lists them. */
 export function installedComponents(config: VehicleConfig): Installed[] {
-  const groups = (["bodies", "aero_surfaces", "propulsion"] as const).flatMap((store) =>
+  const groups = (["bodies", "aero_surfaces", "propulsion", "equipment"] as const).flatMap((store) =>
     Object.entries(config[store] ?? {}).map(([name, component]) => ({ store, name, component: { ...component } })),
   );
   const mass = config.mass_properties;
@@ -44,7 +44,7 @@ export function withRenamed(config: VehicleConfig, store: Store, from: string, t
 
 /** Field that places a component along the body, if its type has one. */
 export function positionField(info: ComponentInfo | undefined): string | undefined {
-  return info?.fields.map((field) => field.name).find((name) => name === "root_le_from_nose" || name === "cg_from_nose");
+  return info?.fields.map((field) => field.name).find((name) => name === "root_le_from_nose" || name === "x_from_nose" || name === "cg_from_nose");
 }
 
 /** Where on the body the components can be dragged to. */
@@ -64,7 +64,8 @@ export function travels(vehicle: VehicleDetail, catalog: ComponentInfo[]): Recor
 /** One line of facts below the vehicle's name. */
 export function vehicleFacts(vehicle: VehicleDetail): string {
   const { shape, config } = vehicle;
-  const body = Object.values(config.bodies ?? {})[0];
+  const bodies = Object.values(config.bodies ?? {});
+  const body = bodies.find((item) => !item.x_from_nose && !item.y && !item.z) ?? bodies[0];
   const mass = config.mass_properties?.total_mass;
   const facts = [];
   if (body) facts.push(`${formatNumber(shape.length || body.length)} m long`, `${formatNumber(body.diameter)} m in diameter`);

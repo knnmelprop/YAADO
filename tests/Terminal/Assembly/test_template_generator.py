@@ -106,6 +106,7 @@ def test_generate_template_prefilled(tmp_path: Path, monkeypatch: pytest.MonkeyP
         len(loaded.bodies)
         + len(loaded.aero_surfaces)
         + len(loaded.propulsion)
+        + len(loaded.equipment)
         + (1 if loaded.mass_properties else 0)
     )
     assert total_loaded == len(classes)

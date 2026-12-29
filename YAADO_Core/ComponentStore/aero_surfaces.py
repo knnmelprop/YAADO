@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .mass import MassProperties
 
+#: Steepest dihedral of a wing whose area and span can be the vehicle's reference [deg].
+MAX_REFERENCE_DIHEDRAL = 45.0
+
 
 class ControlSurface(BaseModel):
     """A control surface attached to the trailing edge of a lifting surface (e.g. aileron, flap, rudder).
@@ -65,23 +68,39 @@ class ControlSurface(BaseModel):
     )
 
 class Wings(BaseModel):
-    """Wing with two equal halves, defined by its span, aspect ratio, sweep and taper.
+    """Lifting surface of an aircraft: a wing, a tailplane, a V-tail or a vertical fin.
 
-    Give it a position on the body: solvers leave out a wing without one.
+    A mirrored surface has two equal halves and an unmirrored one a single panel, such as
+    a central vertical fin (dihedral 90). Give it a position on the vehicle: solvers leave
+    out a wing without one.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
 
     Attributes:
-        aspect_ratio: Wing aspect ratio b^2/S. (> 0)
+        aspect_ratio: Aspect ratio b^2/S. (> 0)
         sweep: Quarter-chord sweep in degrees. (Range: -10 to 70)
         taper_ratio: Tip/root chord ratio. (Range: 0 to 1)
-        span: Wing span in meters. (> 0)
-        dihedral: Dihedral angle in degrees. (Range: -20 to 20)
+        span: Span in meters, measured along the surface from root to tip, of both halves
+            together if it is mirrored: twice the height of one fin of a pair. (> 0)
+        mirrored: Whether a second, equal half is on the other side of the symmetry plane.
+            Defaults to True.
+        dihedral: Dihedral angle in degrees. 90 points a surface straight up, -90 straight
+            down. (Range: -90 to 90)
         airfoil_root: Root airfoil designation (e.g. "NACA2412").
         airfoil_tip: Tip airfoil designation. Defaults to root airfoil if omitted.
-        root_le_from_nose: Axial position of the root leading edge at the centerline, measured
-            from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
+        root_le_from_nose: Axial position of the root leading edge, measured from the nose
+            tip in meters. Defaults to None: not placed on the vehicle. (>= 0)
+        root_y: Lateral position of the root in meters, positive to starboard. Defaults to
+            0, the centerline.
+        root_z: Height of the root above the body axis in meters. Defaults to 0.
+        incidence: Angle of the root chord to the body axis in degrees, positive with the
+            leading edge up. Defaults to 0. (Range: -15 to 15)
+        twist: Angle of the tip chord to the root chord in degrees; washout is negative.
+            Defaults to 0. (Range: -15 to 15)
+        is_reference: Whether the area, mean chord and span of this wing are the reference
+            of the vehicle's coefficients, as for an aircraft. Defaults to False: the
+            body's frontal area and diameter, as for a rocket.
         control_surfaces: List of control surfaces attached to the wing.
         mass: Mass Properties
     """
@@ -93,6 +112,10 @@ class Wings(BaseModel):
         "sweep": "deg",
         "dihedral": "deg",
         "root_le_from_nose": "m",
+        "root_y": "m",
+        "root_z": "m",
+        "incidence": "deg",
+        "twist": "deg",
     }
     HEADLINE_FIELDS: ClassVar[tuple[str, ...]] = ("span", "aspect_ratio", "sweep")
 
@@ -102,7 +125,7 @@ class Wings(BaseModel):
         gt=0.0, 
         le=50.0,
         examples=[2.30],
-        description='''Wing aspect ratio b^2/S. (> 0)'''
+        description='''Aspect ratio b^2/S. (> 0)'''
     )
     
     sweep: float = Field(
@@ -122,15 +145,21 @@ class Wings(BaseModel):
     span: float = Field(
         gt=0.0,
         examples=[0.914],
-        description='''Wing span in meters. (> 0)'''
+        description='''Span in meters, measured along the surface from root to tip, of both halves together if it is mirrored: twice the height of one fin of a pair. (> 0)'''
+    )
+
+    mirrored: bool = Field(
+        default=True,
+        examples=[True],
+        description='''Whether a second, equal half is on the other side of the symmetry plane. Defaults to True.'''
     )
     
     dihedral: float = Field(
         default=0.0,
-        ge=-20.0, 
-        le=20.0,
+        ge=-90.0,
+        le=90.0,
         examples=[0.0],
-        description='''Dihedral angle in degrees. (Range: -20 to 20)'''
+        description='''Dihedral angle in degrees. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)'''
     )
     
     airfoil_root: str = Field(
@@ -148,7 +177,41 @@ class Wings(BaseModel):
         default=None,
         ge=0.0,
         examples=[1.55],
-        description='''Axial position of the root leading edge at the centerline, measured from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)'''
+        description='''Axial position of the root leading edge, measured from the nose tip in meters. Defaults to None: not placed on the vehicle. (>= 0)'''
+    )
+
+    root_y: float = Field(
+        default=0.0,
+        examples=[0.0],
+        description='''Lateral position of the root in meters, positive to starboard. Defaults to 0, the centerline.'''
+    )
+
+    root_z: float = Field(
+        default=0.0,
+        examples=[0.0],
+        description='''Height of the root above the body axis in meters. Defaults to 0.'''
+    )
+
+    incidence: float = Field(
+        default=0.0,
+        ge=-15.0,
+        le=15.0,
+        examples=[0.0],
+        description='''Angle of the root chord to the body axis in degrees, positive with the leading edge up. Defaults to 0. (Range: -15 to 15)'''
+    )
+
+    twist: float = Field(
+        default=0.0,
+        ge=-15.0,
+        le=15.0,
+        examples=[0.0],
+        description='''Angle of the tip chord to the root chord in degrees; washout is negative. Defaults to 0. (Range: -15 to 15)'''
+    )
+
+    is_reference: bool = Field(
+        default=False,
+        examples=[False],
+        description='''Whether the area, mean chord and span of this wing are the reference of the vehicle's coefficients, as for an aircraft. Defaults to False: the body's frontal area and diameter, as for a rocket.'''
     )
     
     control_surfaces: list[ControlSurface] = Field(
@@ -171,12 +234,25 @@ class Wings(BaseModel):
     )
 
     @property
+    def area(self) -> float:
+        """Planform area of the whole surface [m^2]."""
+        return self.span**2 / self.aspect_ratio
+
+    @property
+    def chord_root(self) -> float:
+        """Root chord of the trapezoidal planform [m]."""
+        return 2.0 * self.area / (self.span * (1.0 + self.taper_ratio))
+
+    @property
+    def panel_span(self) -> float:
+        """Length from root to tip along the surface [m]."""
+        return self.span / 2.0 if self.mirrored else self.span
+
+    @property
     def mean_aerodynamic_chord(self) -> float:
         """Mean aerodynamic chord of the trapezoidal planform [m]."""
         taper = self.taper_ratio
-        area = self.span**2 / self.aspect_ratio
-        chord_root = 2.0 * area / (self.span * (1.0 + taper))
-        return 2.0 / 3.0 * chord_root * (1.0 + taper + taper**2) / (1.0 + taper)
+        return 2.0 / 3.0 * self.chord_root * (1.0 + taper + taper**2) / (1.0 + taper)
 
     @property
     def section_airfoil(self) -> str:
@@ -189,6 +265,29 @@ class Wings(BaseModel):
         if self.airfoil_tip is None:
             self.airfoil_tip = self.airfoil_root
         return self
+
+    @model_validator(mode="after")
+    def _halves_do_not_overlap(self) -> Wings:
+        """Require mirrored halves that lie on their own sides of the symmetry plane."""
+        if self.mirrored and self.root_y < 0.0:
+            raise ValueError("root_y of a mirrored surface is the starboard root: give it >= 0")
+        if self.mirrored and self.root_y == 0.0 and abs(self.dihedral) == 90.0:
+            raise ValueError(
+                "both halves are the same panel in the symmetry plane: set mirrored = false for "
+                "one central fin, or root_y for a pair"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _reference_is_a_wing(self) -> Wings:
+        """Require a reference wing with two halves and a real horizontal span."""
+        if self.is_reference and (not self.mirrored or abs(self.dihedral) > MAX_REFERENCE_DIHEDRAL):
+            raise ValueError(
+                "is_reference needs a mirrored wing with a dihedral within "
+                f"+-{MAX_REFERENCE_DIHEDRAL:g} deg"
+            )
+        return self
+
 
 class Fins(BaseModel):
     """Set of equal fins, evenly spaced around the body.

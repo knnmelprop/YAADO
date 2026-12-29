@@ -454,6 +454,21 @@ class AvlLatticeSurface:
 
 
 @dataclass(frozen=True)
+class AvlBodyOutline:
+    """A body of the AVL model.
+
+    Attributes:
+        name: AVL body name.
+        nose_tip: Position of its nose tip.
+        profile: (x, radius) from its own nose tip to the base.
+    """
+
+    name: str
+    nose_tip: tuple[Meters, Meters, Meters]
+    profile: tuple[tuple[Meters, Meters], ...]
+
+
+@dataclass(frozen=True)
 class AvlResults(BaseAnalysisResults):
     """AVL vortex-lattice aerodynamics of a vehicle at one Mach number.
 
@@ -484,11 +499,10 @@ class AvlResults(BaseAnalysisResults):
             or None if it does not.
         n_vortices: Horseshoe vortices of the lattice.
         n_surfaces: AVL surfaces, mirrored halves included.
-        body: Body component in the model, or None if it was left out.
+        bodies: Bodies in the model, the main one first; empty if they were left out.
         sweep: Coefficients at every angle of attack.
         controls: Derivatives of every control variable.
         lattice: Lattice of every surface.
-        body_profile: (x, radius) of the AVL body from the nose tip to the base.
         deck_file: Name of the AVL geometry deck.
         assumptions: Conditions that limit how far the results can be trusted.
     """
@@ -516,10 +530,9 @@ class AvlResults(BaseAnalysisResults):
     alpha_trim: Degrees | None
     n_vortices: int
     n_surfaces: int
-    body: str | None
+    bodies: tuple[AvlBodyOutline, ...]
     sweep: tuple[AvlSweepPoint, ...]
     controls: tuple[AvlControlDerivatives, ...]
     lattice: tuple[AvlLatticeSurface, ...]
-    body_profile: tuple[tuple[Meters, Meters], ...]
     deck_file: str
     assumptions: tuple[str, ...]

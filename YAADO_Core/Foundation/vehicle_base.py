@@ -15,9 +15,12 @@ import toml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from YAADO_Core.ComponentStore import (
+    BODY_COMPONENTS,
+    WING_COMPONENTS,
     AnyAeroComponent,
     AnyBodyComponent,
     AnyComponent,
+    AnyEquipmentComponent,
     AnyPropulsionComponent,
     MassProperties,
 )
@@ -38,6 +41,7 @@ class BaseVehicleConfig(BaseModel):
         propulsion: Dictionary of engines, motors, and propulsive networks.
         aero_surfaces: Dictionary of wings, fins, and control surfaces.
         bodies: Dictionary of airframes and fuselages.
+        equipment: Dictionary of fuel tanks, batteries, payload and other loads.
         mass_properties: Optional global mass properties (overrides distributed component masses).
     """
 
@@ -49,25 +53,31 @@ class BaseVehicleConfig(BaseModel):
     propulsion: dict[str, AnyPropulsionComponent] = Field(default_factory=dict)
     aero_surfaces: dict[str, AnyAeroComponent] = Field(default_factory=dict)
     bodies: dict[str, AnyBodyComponent] = Field(default_factory=dict)
+    equipment: dict[str, AnyEquipmentComponent] = Field(default_factory=dict)
     mass_properties: MassProperties | None = Field(default=None)
 
     @model_validator(mode="after")
     def _validate_unique_component_names(self) -> BaseVehicleConfig:
         """Ensure component names are globally unique across all stores."""
-        prop_names = set(self.propulsion.keys())
-        aero_names = set(self.aero_surfaces.keys())
-        body_names = set(self.bodies.keys())
-
-        overlap_prop_aero = prop_names & aero_names
-        overlap_prop_body = prop_names & body_names
-        overlap_aero_body = aero_names & body_names
-
-        overlaps = overlap_prop_aero | overlap_prop_body | overlap_aero_body
+        names = [*self.propulsion, *self.aero_surfaces, *self.bodies, *self.equipment]
+        overlaps = {name for name in names if names.count(name) > 1}
         if overlaps:
             raise ValueError(
                 f"Duplicate component names found across categories: {sorted(overlaps)}. "
                 "Component names must be globally unique within the vehicle."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_one_reference_wing(self) -> BaseVehicleConfig:
+        """Allow at most one wing to be the reference of the coefficients."""
+        names = [
+            name
+            for name, wing in self.get_components_by_type(WING_COMPONENTS).items()
+            if wing.is_reference
+        ]
+        if len(names) > 1:
+            raise ValueError(f"Only one wing can have is_reference = true, not {', '.join(names)}.")
         return self
 
     @property
@@ -78,7 +88,7 @@ class BaseVehicleConfig(BaseModel):
         return None
 
     def all_components(self) -> dict[str, AnyComponent]:
-        """Return a unified dictionary of all named components across bodies, aero_surfaces, and propulsion.
+        """Return a unified dictionary of the named components of every store.
 
         Returns:
             Dictionary mapping component names to their validated component instances.
@@ -87,6 +97,7 @@ class BaseVehicleConfig(BaseModel):
         merged.update(self.bodies)
         merged.update(self.aero_surfaces)
         merged.update(self.propulsion)
+        merged.update(self.equipment)
         return merged
 
     def get_components_by_type(
@@ -191,6 +202,35 @@ class BaseVehicleConfig(BaseModel):
                 "Please specify an explicit component name."
             )
         return next(iter(candidates.values()))
+
+    def main_body(self, name: str | None = None) -> tuple[str, AnyBodyComponent]:
+        """Find the body whose nose tip is the origin of the vehicle.
+
+        Args:
+            name: Body to use if several start at the origin.
+
+        Returns:
+            Its name and the body.
+
+        Raises:
+            KeyError: If ``name`` is not on the vehicle.
+            TypeError: If ``name`` is not a body.
+            ValueError: If there is no such body, or several and no ``name``.
+        """
+        at_origin = {
+            key: body
+            for key, body in self.get_components_by_type(BODY_COMPONENTS).items()
+            if body.is_at_origin and name in (None, key)
+        }
+        if len(at_origin) == 1:
+            return next(iter(at_origin.items()))
+        if at_origin or not self.bodies or name is not None:
+            # Raises for an ambiguous, a missing or a wrong body.
+            self.find_single_component(BODY_COMPONENTS, name)
+        raise ValueError(
+            f"Vehicle '{self.name}' has no main body{f' {name!r}' if name else ''}: the nose tip of "
+            "the main body is the origin, so its x_from_nose, y and z are 0."
+        )
 
     @classmethod
     def from_toml(cls, path: str | Path) -> BaseVehicleConfig:

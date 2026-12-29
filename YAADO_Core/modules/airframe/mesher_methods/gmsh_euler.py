@@ -19,7 +19,9 @@ from __future__ import annotations
 import itertools
 import math
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -79,6 +81,10 @@ _VOLUME_GROWTH, _MAX_VOLUME_GROWTH = 0.2, 0.3
 #: Accepted relative difference of the meshed from the CAD surface area.
 _AREA_TOLERANCE = 0.05
 _LENGTH_TOLERANCE = 1e-5
+#: Cells across a pod or boom, over those across the main body.
+_ATTACHED_CELLS = 0.5
+#: Wing halves whose span is steeper than this lateral share keep a square root section.
+_STEEPEST_JOINT = 0.1
 
 Triangles = npt.NDArray[np.float64]
 
@@ -147,14 +153,16 @@ class MeshedVehicle:
 
 
 def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
-    """Revolve the body profile to both sides of y = 0.
+    """Revolve the body profile to both sides of the vertical plane through its axis.
 
     A full revolution would have a seam, along which Gmsh repeats triangles at the nose tip.
     """
     occ = gmsh.model.occ
 
+    x0, y0, z0 = body.nose_tip
+
     def point(x: float, r: float) -> int:
-        return int(occ.addPoint(x, 0.0, r))
+        return int(occ.addPoint(x0 + x, y0, z0 + r))
 
     tip, nose_base = point(0.0, 0.0), point(body.nose_length, body.nose_radius)
     if body.nose_type == "conical":
@@ -173,7 +181,11 @@ def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
     if body.radius > body.nose_radius * (1.0 + 1e-9):
         previous = point(body.nose_length, body.radius)
         profile.append(occ.addLine(nose_base, previous))
-    rim, base_center = point(body.length, body.radius), point(body.length, 0.0)
+    if body.tail_length:
+        shoulder = point(body.tail_start, body.radius)
+        profile.append(occ.addLine(previous, shoulder))
+        previous = shoulder
+    rim, base_center = point(body.length, body.base_radius), point(body.length, 0.0)
     profile += [
         occ.addLine(previous, rim),
         occ.addLine(rim, base_center),
@@ -182,31 +194,23 @@ def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
     face = occ.addPlaneSurface([occ.addCurveLoop(profile)])
     halves = []
     for source, angle in (([(2, face)], math.pi), (occ.copy([(2, face)]), -math.pi)):
-        revolved = occ.revolve(source, 0, 0, 0, 1, 0, 0, angle)
+        revolved = occ.revolve(source, x0, y0, z0, 1, 0, 0, angle)
         halves += [entity for entity in revolved if entity[0] == 3]
     return halves
 
 
 def _section_wire(
-    gmsh: ModuleType, panel: Panel, section: Section, le: float, offset: float, chord: float
+    gmsh: ModuleType, section: Section, place: Callable[[npt.ArrayLike], Triangles]
 ) -> int:
-    """Closed wire of a section at a distance from the axis."""
+    """Closed wire of a section, with its points put on the vehicle by ``place``."""
     occ = gmsh.model.occ
-    span, normal = panel.span_direction, panel.normal
-
-    def point(x: float, z: float) -> int:
-        return int(
-            occ.addPoint(
-                le + x * chord,
-                offset * span[1] + z * chord * normal[1],
-                offset * span[2] + z * chord * normal[2],
-            )
-        )
-
-    leading_edge, trailing_edge = point(*section.upper[0]), point(*section.upper[-1])
+    leading_edge, trailing_edge = (
+        occ.addPoint(*p) for p in place([section.upper[0], section.upper[-1]])
+    )
     curves: list[int] = []
     for side in (section.upper, section.lower):
-        points = [leading_edge, *(point(*p) for p in side[1:-1]), trailing_edge]
+        inner = place(side[1:-1]) if len(side) > 2 else np.empty((0, 3))
+        points = [leading_edge, *(occ.addPoint(*p) for p in inner), trailing_edge]
         if section.straight:
             lines = [occ.addLine(a, b) for a, b in itertools.pairwise(points)]
         else:
@@ -220,8 +224,8 @@ class _RootSection:
     """Section of a panel where it leaves the body.
 
     Attributes:
-        offset: Distance from the axis [m].
-        inner_offset: Distance from the axis where the panel ends inside the body [m].
+        offset: Distance from the panel's origin [m].
+        inner_offset: Distance from the origin where the panel ends inside the body [m].
         le: Axial position of the leading edge [m].
         chord: Chord [m].
     """
@@ -240,7 +244,8 @@ def root_section(panel: Panel, body: BodyShape) -> _RootSection:
     inward, except for a trailing edge that would come out of the base.
     """
     if panel.is_wing:
-        return _RootSection(panel.root_offset, panel.root_offset, panel.root_le, panel.root_chord)
+        inner_offset = panel.root_offset - panel.root_extension
+        return _RootSection(panel.root_offset, inner_offset, panel.root_le, panel.root_chord)
     half_thickness = panel.root_thickness / 2.0
     offset = math.sqrt(max(body.radius**2 - half_thickness**2, 0.0)) - _ROOT_DEPTH * body.radius
     root_te, tip_te = panel.root_le + panel.root_chord, panel.tip_le + panel.tip_chord
@@ -254,20 +259,33 @@ def root_section(panel: Panel, body: BodyShape) -> _RootSection:
     return _RootSection(offset, inner, le, te - le)
 
 
+def root_points(
+    panel: Panel, root: _RootSection, offset: float, outline: npt.ArrayLike
+) -> Triangles:
+    """Points of a root section; the two halves of a wing get the same ones on y = 0."""
+    points = panel.place(
+        outline,
+        leading_edge=root.le,
+        offset=offset,
+        chord=root.chord,
+        incidence=panel.root_incidence,
+    )
+    span = np.asarray(panel.span_direction)
+    if panel.starts_on_centerline and abs(span[1]) > _STEEPEST_JOINT:
+        points = points - np.outer(points[:, 1] / span[1], span)
+        points[:, 1] = 0.0
+    return points
+
+
 def _panel_solid(gmsh: ModuleType, panel: Panel, body: BodyShape) -> int:
     """Solid of a fin or wing half."""
     occ = gmsh.model.occ
     root = root_section(panel, body)
-    offsets = (root.offset,) if panel.is_wing else (root.inner_offset, root.offset)
     wires = [
-        _section_wire(gmsh, panel, panel.root_section, root.le, offset, root.chord)
-        for offset in offsets
+        _section_wire(gmsh, panel.root_section, partial(root_points, panel, root, offset))
+        for offset in sorted({root.inner_offset, root.offset})
     ]
-    wires.append(
-        _section_wire(
-            gmsh, panel, panel.tip_section, panel.tip_le, panel.tip_offset, panel.tip_chord
-        )
-    )
+    wires.append(_section_wire(gmsh, panel.tip_section, panel.tip_points))
     lofted = occ.addThruSections(wires, makeSolid=True, makeRuled=True)
     return next(tag for dim, tag in lofted if dim == 3)
 
@@ -288,14 +306,15 @@ def build_vehicle(gmsh: ModuleType, shape: OuterShape) -> int:
     occ = gmsh.model.occ
     # Joining the two halves of the body into one face would bring the seam back.
     gmsh.option.setNumber("Geometry.OCCUnionUnify", 0)
-    first, *rest = _body_halves(gmsh, shape.body)
+    first, *rest = [half for body in shape.bodies for half in _body_halves(gmsh, body)]
     rest += [(3, _panel_solid(gmsh, panel, shape.body)) for panel in shape.panels]
     solids, _ = occ.fuse([first], rest)
     solids = [entity for entity in solids if entity[0] == 3]
     if len(solids) != 1:
         raise GmshError(
-            f"The fins and wings of '{shape.vehicle}' do not all touch the body: "
-            f"the vehicle falls into {len(solids)} parts"
+            f"The parts of '{shape.vehicle}' do not all touch each other: the vehicle falls into "
+            f"{len(solids)}. Move the wings and bodies until they meet, or add the boom or pylon "
+            "between them"
         )
     return int(solids[0][1])
 
@@ -341,13 +360,22 @@ def _classify_boundary(
     """Sort the surfaces around the flow domain by their bounding boxes."""
     tolerance = _LENGTH_TOLERANCE * shape.body.length
     boundary = _Boundary([], [], [], [])
+    bases = [
+        (body.nose_tip[0] + body.length, *body.nose_tip[1:], body.base_radius)
+        for body in shape.bodies
+    ]
     for dim, tag in gmsh.model.getBoundary(domain, oriented=False):
         x0, y0, z0, x1, y1, z1 = gmsh.model.getBoundingBox(dim, tag)
         if max(abs(y0), abs(y1)) < tolerance:
             boundary.symmetry.append(tag)
         elif max(abs(y0), abs(y1), abs(z0), abs(z1)) > 0.5 * farfield_radius:
             boundary.farfield.append(tag)
-        elif min(x0, x1) > shape.body.length - tolerance and x1 < shape.body.length + tolerance:
+        elif any(
+            min(x0, x1) > base - tolerance
+            and x1 < base + tolerance
+            and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < radius + tolerance
+            for base, y, z, radius in bases
+        ):
             boundary.base.append(tag)
         else:
             boundary.airframe.append(tag)
@@ -355,7 +383,7 @@ def _classify_boundary(
 
 
 def chord_range(panel: Panel, offset: float) -> tuple[float, float]:
-    """Axial positions of a panel's leading and trailing edges at a distance from the axis [m]."""
+    """Axial positions of a panel's edges at a distance along the span from its origin [m]."""
     span = panel.tip_offset - panel.root_offset
     fraction = min(max((offset - panel.root_offset) / span, 0.0), 1.0) if span > 0.0 else 0.0
     root_te, tip_te = panel.root_le + panel.root_chord, panel.tip_le + panel.tip_chord
@@ -371,17 +399,25 @@ def panel_of_point(shape: OuterShape, point: npt.NDArray[np.float64]) -> Panel |
     The point must lie off the body, in the panel's plane, and between its leading and
     trailing edge, so that fin sets at the same roll angle keep their own faces.
     """
+    on_body = any(
+        body.distance_from_axis(point) <= body.radius_at(float(point[0]) - body.nose_tip[0]) * 1.001
+        for body in shape.bodies
+    )
     for panel in shape.panels:
-        offset = float(np.dot(point, panel.span_direction))
-        height = abs(float(np.dot(point, panel.normal)))
+        from_origin = point - np.array([0.0, panel.origin_y, panel.origin_z])
+        offset = float(np.dot(from_origin, panel.span_direction))
+        height = abs(float(np.dot(from_origin, panel.normal)))
+        # Incidence moves the chord out of the panel's plane.
+        steepest = max(abs(panel.root_incidence), abs(panel.tip_incidence))
+        thickness = 0.75 * panel.root_thickness
+        thickness += math.sin(math.radians(steepest)) * panel.root_chord
         lowest = shape.body.radius if not panel.is_wing else 0.0
-        on_body = math.hypot(point[1], point[2]) <= shape.body.radius_at(point[0]) * 1.001
         le, te = chord_range(panel, offset)
         margin = 0.05 * panel.root_chord
         if (
             not on_body
             and lowest * 0.999 < offset < panel.tip_offset * 1.001
-            and height < 0.75 * panel.root_thickness
+            and height < thickness
             and le - margin <= point[0] <= te + margin
         ):
             return panel
@@ -392,18 +428,11 @@ def _edge_segments(
     panel: Panel, body: BodyShape, surface_size: float
 ) -> list[tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], float]]:
     """Leading and trailing edge of a panel, each with its cell size."""
-    span = np.asarray(panel.span_direction)
     root = root_section(panel, body)
-    axis = np.array([1.0, 0.0, 0.0])
-
-    def place(section: Section, index: int, le: float, offset: float, chord: float) -> Triangles:
-        x, z = section.upper[index]
-        return (le + x * chord) * axis + offset * span + z * chord * np.asarray(panel.normal)
-
     ends = [
         (
-            place(panel.root_section, index, root.le, root.offset, root.chord),
-            place(panel.tip_section, index, panel.tip_le, panel.tip_offset, panel.tip_chord),
+            root_points(panel, root, root.offset, [panel.root_section.upper[index]])[0],
+            panel.tip_points([panel.tip_section.upper[index]])[0],
         )
         for index in (0, -1)
     ]
@@ -424,12 +453,13 @@ def tip_curves(panel: Panel, curve_points: dict[int, npt.NDArray[np.float64]]) -
         Tags of the curves that lie in the tip plane, within the tip chord.
     """
     span = np.asarray(panel.span_direction)
+    origin = np.array([0.0, panel.origin_y, panel.origin_z])
     tolerance = 1e-3 * panel.tip_chord
     low, high = panel.tip_le - tolerance, panel.tip_le + panel.tip_chord + tolerance
     return [
         tag
         for tag, points in curve_points.items()
-        if np.all(np.abs(points @ span - panel.tip_offset) < tolerance)
+        if np.all(np.abs((points - origin) @ span - panel.tip_offset) < tolerance)
         and np.all((points[:, 0] >= low) & (points[:, 0] <= high))
     ]
 
@@ -439,6 +469,18 @@ def _distance_to_segment(point: Triangles, start: Triangles, end: Triangles) -> 
     along = end - start
     t = float(np.clip(np.dot(point - start, along) / np.dot(along, along), 0.0, 1.0))
     return float(np.linalg.norm(point - start - t * along))
+
+
+def _on_body(gmsh: ModuleType, body: BodyShape, surface: int) -> bool:
+    """Whether a surface lies within the box around a body."""
+    tolerance = _LENGTH_TOLERANCE * body.length
+    x0, y0, z0, x1, y1, z1 = gmsh.model.getBoundingBox(2, surface)
+    x, y, z = body.nose_tip
+    return bool(
+        x0 > x - tolerance
+        and x1 < x + body.length + tolerance
+        and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < body.radius + tolerance
+    )
 
 
 class _SizeFields:
@@ -512,6 +554,37 @@ def _largest_cell(job: MeshJob, farfield_radius: float) -> float:
     return min(growth, _MAX_VOLUME_GROWTH) * farfield_radius
 
 
+def _refine_body(
+    gmsh: ModuleType,
+    fields: _SizeFields,
+    body: BodyShape,
+    size: float,
+    curve_points: dict[int, npt.NDArray[np.float64]],
+    tolerance: float,
+) -> None:
+    """Refine the sharp corners and the nose tip of a body with cells of a given size."""
+    corners = [body.length]
+    if body.nose_type == "conical" or body.nose_radius < body.radius:
+        corners.append(body.nose_length)
+    nose_x = body.nose_tip[0]
+    rims = [
+        tag
+        for tag, points in curve_points.items()
+        if any(np.all(np.abs(points[:, 0] - nose_x - x) < tolerance) for x in corners)
+        and all(body.distance_from_axis(p) < body.radius + tolerance for p in points)
+    ]
+    corner_size = _CORNER_SIZE * size
+    sampling = int(np.clip(4.0 * math.pi * body.radius / corner_size, 40, 2000))
+    if rims:
+        reach = corner_size + (size - corner_size) / _EDGE_GROWTH
+        fields.near("CurvesList", rims, corner_size, size, reach, sampling)
+    low, high = (np.asarray(body.nose_tip) + side * tolerance for side in (-1.0, 1.0))
+    tips = [tag for _, tag in gmsh.model.getEntitiesInBoundingBox(*low, *high, 0)]
+    if tips:
+        tip_size = (_CORNER_SIZE if body.nose_type == "hemispherical" else _TIP_SIZE) * size
+        fields.near("PointsList", tips, tip_size, size, 0.7 * body.nose_length, 0)
+
+
 def _set_cell_sizes(
     gmsh: ModuleType, shape: OuterShape, boundary: _Boundary, job: MeshJob, farfield_radius: float
 ) -> None:
@@ -521,6 +594,13 @@ def _set_cell_sizes(
     body_size = 2.0 * body.radius / job.cells_per_diameter
     fields = _SizeFields(gmsh, walls, _largest_cell(job, farfield_radius))
     fields.on_surfaces(walls, body_size)
+    body_sizes = [body_size]
+    for attached in shape.attached:
+        cells = _ATTACHED_CELLS * job.cells_per_diameter
+        body_sizes.append(min(body_size, 2.0 * attached.radius / cells))
+        faces = [tag for tag in walls if _on_body(gmsh, attached, tag)]
+        if faces:
+            fields.on_surfaces(faces, body_sizes[-1])
 
     panel_sizes = {
         panel: min(body_size, panel.mean_chord / (_CHORD_CELLS * job.cells_per_diameter))
@@ -567,24 +647,8 @@ def _set_cell_sizes(
             reach = tip_size + (size - tip_size) / _EDGE_GROWTH
             fields.near("CurvesList", tip, tip_size, size, reach, sampling)
 
-    corners = [body.length]
-    if body.nose_type == "conical" or body.nose_radius < body.radius:
-        corners.append(body.nose_length)
-    rims = [
-        tag
-        for tag, points in middles.items()
-        if any(np.all(np.abs(points[:, 0] - x) < tolerance) for x in corners)
-    ]
-    corner_size = _CORNER_SIZE * body_size
-    sampling = int(np.clip(4.0 * math.pi * body.radius / corner_size, 40, 2000))
-    fields.near(
-        "CurvesList", rims, corner_size, body_size,
-        corner_size + (body_size - corner_size) / _EDGE_GROWTH, sampling,
-    )
-    tips = [tag for _, tag in gmsh.model.getEntitiesInBoundingBox(*[-tolerance] * 3, *[tolerance] * 3, 0)]
-    if tips:
-        tip_size = (_CORNER_SIZE if body.nose_type == "hemispherical" else _TIP_SIZE) * body_size
-        fields.near("PointsList", tips, tip_size, body_size, 0.7 * body.nose_length, 0)
+    for part, size in zip(shape.bodies, body_sizes, strict=True):
+        _refine_body(gmsh, fields, part, size, middles, tolerance)
     fields.away_from_walls(farfield_radius)
     fields.apply()
 
@@ -885,7 +949,7 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
         """Resolve the vehicle shape and the mesh settings.
 
         Args:
-            vehicle: Vehicle with one axisymmetric body.
+            vehicle: Vehicle with an axisymmetric body at the origin.
             surfaces: Comma-separated lifting surfaces to mesh, or ``none`` for the body
                 alone. Defaults to every surface that is placed.
             cells_per_diameter: Cells across the body diameter; sets the whole mesh.
@@ -894,7 +958,7 @@ class GmshMeshAnalysis(BaseAnalysis[GmshMeshResults]):
             fin_roll_deg: Angle of the first fin from up [deg]. Defaults to a cross for an
                 even set and one fin up for an odd set.
             fin_thickness_ratio: Thickness over chord of fins that give none.
-            body_name: Body to use if the vehicle has more than one.
+            body_name: Main body, if several are at the origin.
             boundary_layers: Whether prisms cover the walls, as viscous flow needs. The
                 settings below apply only then.
             mach: Mach number that sizes the first cell.

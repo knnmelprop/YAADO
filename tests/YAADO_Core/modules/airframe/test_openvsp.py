@@ -90,7 +90,7 @@ def test_a_wing_is_one_mirrored_geom_with_its_dihedral() -> None:
     assert wing.name == "main" and wing.mirrored
     assert wing.rotation == pytest.approx(4.0)
     assert wing.root_le == (0.6, 0.0, 0.0)
-    assert wing.span == pytest.approx(0.8 / math.cos(math.radians(4.0)))
+    assert wing.span == pytest.approx(0.8)  # half the span, along the wing
     assert wing.root_section.name != wing.tip_section.name
 
 
@@ -116,7 +116,7 @@ def test_the_script_builds_saves_measures_and_exports_the_model() -> None:
     script = build_vspscript(shape, vsp_panels(shape))
     assert script.startswith("// Test Rocket: OpenVSP model written by YAADO.")
     assert 'AddGeom( "FUSELAGE", "" )' in script
-    assert 'SetGeomName( body, "tube" )' in script
+    assert 'AddBody( "tube", 0, 0, 0,' in script
     assert script.count('    AddPanel( "') == 4
     assert 'AddPanel( "main", 0.6, 0, 0, 4,' in script
     assert script.count("array<vec3d> section_") == 6  # NACA 0010, 2412 and 2410, upper and lower

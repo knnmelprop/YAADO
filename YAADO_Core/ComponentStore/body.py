@@ -6,16 +6,17 @@ from __future__ import annotations
 
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .mass import MassProperties
 
 
 class AxisymmetricBody(BaseModel):
-    """Body of revolution with a nose, a cylinder and a flat base.
+    """Body of revolution with a nose, a cylinder, an optional tail cone and a flat base.
 
-    Its frontal area and diameter are the reference of most solvers, so start a vehicle
-    with it.
+    Start a vehicle with the main body: its nose tip is the origin of every position. Its
+    frontal area and diameter are the reference of most solvers. Pods, booms and nacelles
+    are further bodies with a position of their own.
 
     Note:
         Example values are taken from the AGM-84 Harpoon.
@@ -28,6 +29,14 @@ class AxisymmetricBody(BaseModel):
         nose_diameter: Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
         total_length: Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
+        tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
+        tail_diameter: Diameter of the base behind the tail cone in meters. (> 0)
+        x_from_nose: Axial position of this body's own nose tip, measured from the vehicle's
+            nose tip in meters. Defaults to 0, as for the main body. (>= 0)
+        y: Lateral position of the body axis in meters, positive to starboard. Defaults to 0.
+        z: Height of the body axis above the main one in meters. Defaults to 0.
+        mirrored: Whether a second, equal body is on the port side, such as twin booms. Its
+            mass covers both. Defaults to False.
         mass: Mass Properties
     """
 
@@ -40,6 +49,11 @@ class AxisymmetricBody(BaseModel):
         "nose_diameter": "m",
         "total_length": "m",
         "max_diameter": "m",
+        "tail_length": "m",
+        "tail_diameter": "m",
+        "x_from_nose": "m",
+        "y": "m",
+        "z": "m",
     }
     HEADLINE_FIELDS: ClassVar[tuple[str, ...]] = ("length", "diameter")
 
@@ -91,6 +105,45 @@ class AxisymmetricBody(BaseModel):
         description='''Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)'''
     )
 
+    tail_length: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[None],
+        description='''Length of the tail cone in meters, part of the length. Defaults to None: no tail cone. (> 0)'''
+    )
+
+    tail_diameter: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[None],
+        description='''Diameter of the base behind the tail cone in meters. (> 0)'''
+    )
+
+    x_from_nose: float = Field(
+        default=0.0,
+        ge=0.0,
+        examples=[0.0],
+        description='''Axial position of this body's own nose tip, measured from the vehicle's nose tip in meters. Defaults to 0, as for the main body. (>= 0)'''
+    )
+
+    y: float = Field(
+        default=0.0,
+        examples=[0.0],
+        description='''Lateral position of the body axis in meters, positive to starboard. Defaults to 0.'''
+    )
+
+    z: float = Field(
+        default=0.0,
+        examples=[0.0],
+        description='''Height of the body axis above the main one in meters. Defaults to 0.'''
+    )
+
+    mirrored: bool = Field(
+        default=False,
+        examples=[False],
+        description='''Whether a second, equal body is on the port side, such as twin booms. Its mass covers both. Defaults to False.'''
+    )
+
     mass: MassProperties | None = Field(
         default=None,
         examples=[
@@ -103,6 +156,31 @@ class AxisymmetricBody(BaseModel):
         ],
         description='''Mass properties.'''
     )
+
+    @property
+    def is_at_origin(self) -> bool:
+        """Whether its nose tip is the origin, as for the main body."""
+        return self.x_from_nose == self.y == self.z == 0.0
+
+    @model_validator(mode="after")
+    def _tail_cone_fits(self) -> AxisymmetricBody:
+        """Require a complete tail cone that narrows and leaves room for the nose."""
+        if (self.tail_length is None) != (self.tail_diameter is None):
+            raise ValueError("a tail cone needs both tail_length and tail_diameter")
+        if self.tail_length is not None and self.tail_diameter is not None:
+            if self.tail_diameter >= self.diameter:
+                raise ValueError("tail_diameter must be smaller than diameter")
+            if self.tail_length + (self.nose_length or 0.0) > self.length:
+                raise ValueError("the nose and the tail cone are longer than the body")
+        return self
+
+    @model_validator(mode="after")
+    def _pair_is_apart(self) -> AxisymmetricBody:
+        """Require a mirrored pair of bodies to be beside the symmetry plane."""
+        if self.mirrored and self.y <= 0.0:
+            raise ValueError("a mirrored body needs y > 0, the position of the starboard one")
+        return self
+
 
 AnyBodyComponent = Annotated[
     AxisymmetricBody, 
