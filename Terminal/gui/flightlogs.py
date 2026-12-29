@@ -43,6 +43,7 @@ _KINDS: dict[str, FileKind] = {
     ".csv": "table",
     ".su2": "surface", ".stl": "surface",
     ".json": "text", ".log": "text", ".txt": "text", ".cfg": "text", ".vspscript": "text", ".kml": "text",
+    ".eng": "text", ".toml": "text",
 }
 #: Events that sampled data marks by the index of a row or by a time.
 _INDEX_MARKERS = {

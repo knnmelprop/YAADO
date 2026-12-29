@@ -215,6 +215,7 @@ main.drop.over .stage { outline: 2px solid var(--accent); outline-offset: -2px; 
 .field input { width: 92px; padding: 0 4px; text-align: right; }
 .field input.long { width: min(190px, 40vw); }
 .field .select { max-width: 230px; min-height: 40px; }
+.field .select span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .field input:focus-visible, .field .select:focus-visible { outline-offset: -2px; }
 .field :disabled { opacity: 1; color: var(--text); cursor: default; }
 .field ::placeholder { color: var(--muted); opacity: 0.75; font-size: 13px; }

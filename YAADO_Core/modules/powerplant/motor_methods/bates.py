@@ -31,7 +31,7 @@ from YAADO_Core.Foundation.analysis_base import (
     BaseAnalysisResults,
     FidelityLevel,
 )
-from YAADO_Core.Foundation.constants import G0, P0_ISA
+from YAADO_Core.Foundation.constants import P0_ISA
 from YAADO_Core.Foundation.units import (
     Dimensionless,
     Kilograms,
@@ -44,6 +44,7 @@ from YAADO_Core.Foundation.units import (
     Seconds,
     SquareMeters,
 )
+from YAADO_Core.modules.powerplant.containers import ThrustCurve
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -170,31 +171,6 @@ class SolidMotorBurnProfile:
     thrust: np.ndarray
     propellant_mass: np.ndarray
 
-    @property
-    def burn_time(self) -> Seconds:
-        """Time from ignition to burnout."""
-        return float(self.t[-1])
-
-    @property
-    def total_impulse(self) -> float:
-        """Total impulse ``integral F dt`` [N*s] (trapezoidal rule)."""
-        return float(np.trapezoid(self.thrust, self.t))
-
-    @property
-    def average_thrust(self) -> Newtons:
-        """Total impulse divided by burn time."""
-        return self.total_impulse / self.burn_time
-
-    @property
-    def peak_thrust(self) -> Newtons:
-        """Largest thrust over the burn."""
-        return float(np.max(self.thrust))
-
-    @property
-    def specific_impulse(self) -> Seconds:
-        """Delivered specific impulse ``I_tot / (m_prop g0)``."""
-        return self.total_impulse / (float(self.propellant_mass[0]) * G0)
-
 
 def nozzle_exit_pressure_ratio(area_ratio: float, gamma: float) -> float:
     """Exit-to-chamber pressure ratio ``pe / Pc`` of an ideal nozzle flowing full.
@@ -315,6 +291,19 @@ def neutral_segment_length(outer_diameter: Meters, core_diameter: Meters) -> Met
     return 0.5 * (3.0 * outer_diameter + core_diameter)
 
 
+def bates_thrust_curve(config: BatesGrainConfig, profile: SolidMotorBurnProfile) -> ThrustCurve:
+    """Thrust curve of a solved burn, for the flight and motor analyses."""
+    return ThrustCurve(
+        time=profile.t,
+        thrust=profile.thrust,
+        propellant_mass=config.propellant_mass,
+        designation=f"BATES-{config.n_segments}x{config.outer_diameter * 1e3:.0f}mm",
+        manufacturer="YAADO",
+        diameter=config.outer_diameter,
+        length=config.n_segments * config.segment_length,
+    )
+
+
 def solve_bates_burn(
     config: BatesGrainConfig, n_steps: int = DEFAULT_WEB_STEPS
 ) -> SolidMotorBurnProfile:
@@ -416,6 +405,7 @@ class BatesGrainResults(BaseAnalysisResults):
         peak_chamber_pressure: Largest chamber pressure.
         propellant_mass: Propellant mass at ignition.
         profile: Time history of the burn.
+        grain: Grain, propellant and nozzle of the run.
     """
 
     HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
@@ -435,14 +425,16 @@ class BatesGrainResults(BaseAnalysisResults):
     specific_impulse: Seconds
     peak_chamber_pressure: Pascals
     propellant_mass: Kilograms
-    profile: SolidMotorBurnProfile | None = None
+    profile: SolidMotorBurnProfile
+    grain: BatesGrainConfig
 
 
 class BatesGrainAnalysis(BaseAnalysis[BatesGrainResults]):
     """Internal ballistics of a BATES grain, from scalar options.
 
     The vehicle is only passed through: the grain, propellant and nozzle come from the
-    options, because ``SolidMotor`` does not carry them yet (#37, #39).
+    options, because ``SolidMotor`` describes a motor by its thrust and burn time. Fly the
+    computed thrust curve with the 3-DOF analysis: it reads the ``motor.eng`` of a saved run.
 
     Example:
         analysis = BatesGrainAnalysis()
@@ -541,17 +533,19 @@ class BatesGrainAnalysis(BaseAnalysis[BatesGrainResults]):
         if self._config is None:
             raise RuntimeError(f"Analysis '{self.name}' must be setup before computation.")
         profile = solve_bates_burn(self._config)
+        curve = bates_thrust_curve(self._config, profile)
         return BatesGrainResults(
             name=self.name,
             fidelity=self.fidelity,
-            burn_time=profile.burn_time,
-            peak_thrust=profile.peak_thrust,
-            average_thrust=profile.average_thrust,
-            total_impulse=profile.total_impulse,
-            specific_impulse=profile.specific_impulse,
+            burn_time=curve.burn_time,
+            peak_thrust=curve.peak_thrust,
+            average_thrust=curve.average_thrust,
+            total_impulse=curve.total_impulse,
+            specific_impulse=curve.specific_impulse,
             peak_chamber_pressure=float(np.max(profile.chamber_pressure)),
-            propellant_mass=float(profile.propellant_mass[0]),
+            propellant_mass=self._config.propellant_mass,
             profile=profile,
+            grain=self._config,
         )
 
 
