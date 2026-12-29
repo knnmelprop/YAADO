@@ -13,7 +13,7 @@ Cuts a STEP model of the vehicle with planes along its axis, using Gmsh's OpenCA
 
 The stations are the centers of equal slices, so the sum of their areas integrates the volume. The run compares that with the CAD kernel's own volume and says so if they differ by more than 2%.
 
-The model's length, largest radius and body diameter are compared with the vehicle's body, fins and wings. A difference above `tolerance` is reported; nothing is changed. The body diameter is the median equivalent diameter behind the nose, so fins on less than half of the body do not affect it.
+The model's length, largest radius and body diameter are compared with the vehicle's body, fins and wings. A difference above `tolerance` is reported; nothing is changed. The body diameter is the median equivalent diameter between the nose and the tail cone, away from the wings, so fins on less than half of the body do not affect it. It is not compared if the vehicle has pods or booms.
 
 | Input | Setting | Default |
 | :--- | :--- | :--- |
