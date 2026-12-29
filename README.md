@@ -7,6 +7,7 @@ The project aims to be a user-friendly preliminary design and Multidisciplinary 
 * **Declarative Design:** Build rockets and UAVs using simple TOML configurations — no Python programming required.
 * **Variable-Fidelity Aerodynamics:** Seamlessly swap between empirical handbook formulas (DATCOM), Vortex Lattice Methods (AVL), 2D panel methods (XFOIL), and High-Fidelity CFD (SU2).
 * **Propulsion Analysis:** Built-in 1-D thermodynamic engine cycle analysis and custom turbojet performance maps.
+* **Aircraft Performance:** Speeds, climb, ceiling, range and endurance with turbojets or electric propellers.
 
 ## Getting Started
 

@@ -32,6 +32,8 @@ Only fins and wings can give a position (`root_le_from_nose`); full component pl
 - the motor casing is flush with the aft end of the body;
 - missing `nose_length` is 3 body diameters (0.5 for a hemisphere), missing `chord_root` is the fin span and missing `chord_tip` is 0.4 of the root chord.
 
+The page does not draw what aircraft add: a height or side position of a wing, single vertical fins, tail cones, pods and booms. The 3D view of the [browser GUI](../GUIDE.md#browser-gui) draws them.
+
 The page lists the assumptions it used. Out of scope: editing the vehicle, running solvers, any server.
 
 ## Tests
