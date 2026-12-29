@@ -44,7 +44,7 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 
 [`VELIS_ELECTRO.toml`](../../Hangar/examples/VELIS_ELECTRO/VELIS_ELECTRO.toml) is a complete example:
 
-![The Velis Electro example in the Hangar](images/aircraft.png)
+![The Velis Electro example in the Hangar](../../Terminal/gui/images/hangar-aircraft.png)
 
 All positions are from the nose tip of the main body: `x` aft, `y` to starboard, `z` up.
 
