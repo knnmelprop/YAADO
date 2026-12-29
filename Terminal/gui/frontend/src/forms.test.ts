@@ -48,6 +48,7 @@ describe("checkField", () => {
     expect(checkField(field("a"), "fast")).toBe("Enter a number");
     expect(checkField(field("a", { kind: "integer" }), "2.5")).toBe("Enter a whole number");
     expect(checkField(BODY[0]!, " ")).toBe("Enter a value");
+    expect(checkField(BODY[1]!, "")).toBe("Choose one");
     expect(checkField(field("a"), "")).toBeNull();
   });
 

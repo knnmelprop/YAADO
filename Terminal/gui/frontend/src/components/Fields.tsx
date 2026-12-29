@@ -72,7 +72,7 @@ function Field(props: {
         {field.label}
       </label>
       {choices ? (
-        <Select {...common} align="right" value={value} onChange={onChange} choices={[...unlisted, ...choices]} />
+        <Select {...common} align="right" placeholder={field.required ? "Choose" : undefined} value={value} onChange={onChange} choices={[...unlisted, ...choices]} />
       ) : (
         <input
           {...common}
