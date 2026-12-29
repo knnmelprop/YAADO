@@ -116,6 +116,11 @@ yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver b
 # Mass, center of gravity and inertia of the parts, at launch and at burnout; writes a mass_properties.toml
 yaado -b --vehicle Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml --solver inertia_buildup
 
+# Aircraft: drag of every part, then speeds, climb, range and endurance with 30 % of the energy left
+yaado -b --vehicle Hangar/examples/VELIS_ELECTRO/VELIS_ELECTRO.toml --solver drag_buildup --set velocity=46.3
+yaado -b --vehicle Hangar/examples/VELIS_ELECTRO/VELIS_ELECTRO.toml --solver aircraft_performance \
+         --set cl_max=1.47 --set cruise_speed=46.3 --set energy_reserve=0.3
+
 # Supersonic static margin (DATCOM-class build-up) at Mach 2.5
 yaado -b --vehicle Hangar/examples/ALVRJ/ALVRJ.toml --solver datcom_class_stability --set mach=2.5
 
@@ -166,6 +171,8 @@ For a real motor, put its RASP `.eng` file, for example from [thrustcurve.org](h
 The ramjet's `fuel_type` sets the heating value (kerosene, JP-10, hydrogen, methane, propane or ethanol), and its `inlet` table holds the capture area, spike and ramps that the inlet and cycle solvers read (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md#fuels)).
 
 For the ramjet cycle, set real losses on the engine in the vehicle TOML (see the [module README](../YAADO_Core/modules/powerplant/cycle_methods/README.md)). `--set` overrides them, and the run warns about each loss that falls back to a placeholder.
+
+For an aircraft, mark the main wing with `is_reference = true` and give every wing, fin and body its position (see [Describing an Aircraft](../YAADO_Core/ComponentStore/README.md#describing-an-aircraft)). AVL, the drag buildup and the performance then use its area, mean chord and span. The trajectory solvers are for rockets with a solid motor; an aircraft flies in **Aircraft Performance** (see the [module README](../YAADO_Core/modules/flight_dynamics/methods/aircraft_performance/README.md)).
 
 For the XFOIL polar, pick the wing or fin set with `--set surface=NAME`, unless the vehicle has only one. The `xfoil` executable must be on `PATH`; on Ubuntu and Debian the packaged build needs a wrapper (see the [module README](../YAADO_Core/modules/wind_tunnel/methods/xfoil/README.md#installing-xfoil)).
 

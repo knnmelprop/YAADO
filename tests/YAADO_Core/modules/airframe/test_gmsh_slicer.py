@@ -6,12 +6,15 @@ import csv
 import io
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from tests.YAADO_Core.modules.aircraft_layouts import aircraft
+from YAADO_Core.ComponentStore import Wings
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import GmshSliceResults, StationSection
 from YAADO_Core.modules.airframe.gmsh_process import GmshError, gmsh_problem
@@ -269,3 +272,28 @@ def test_bad_settings_are_refused(tmp_path: Path, settings: dict, message: str) 
 def test_unknown_settings_are_refused() -> None:
     with pytest.raises(TypeError, match="pitch"):
         GmshSliceAnalysis().setup(_vehicle(), enable_logging=False, pitch=0.1)
+
+
+def test_the_size_of_an_aircraft_counts_offset_wings_and_booms() -> None:
+    twin = aircraft("twin_boom")
+    assert expected_max_radius(twin) == pytest.approx(math.hypot(1.2, 0.02))
+    booms_only = aircraft("twin_boom", aero_surfaces={})
+    assert expected_max_radius(booms_only) == pytest.approx(math.hypot(0.35, 0.02) + 0.02)
+    checks = {check.metric: check for check in check_envelope(_model(1.8, 0.05), twin, 0.05)}
+    assert set(checks) == {"length", "max radius"}
+    assert checks["length"].expected == pytest.approx(1.8)
+
+
+def test_sections_through_a_wing_do_not_count_as_body() -> None:
+    plane = aircraft("t_tail")
+    body = plane.bodies["fuselage"]
+    model = _model(body.length, body.diameter / 2.0)
+    wing = plane.aero_surfaces["wing"]
+    assert isinstance(wing, Wings) and wing.root_le_from_nose is not None
+    inside = (wing.root_le_from_nose, wing.root_le_from_nose + wing.chord_root)
+    thick = [
+        replace(s, equivalent_diameter=2.0 * s.equivalent_diameter) if inside[0] <= s.x <= inside[1] else s
+        for s in model.stations
+    ]
+    checks = {c.metric: c for c in check_envelope(replace(model, stations=tuple(thick)), plane, 0.05)}
+    assert checks["body diameter"].matches

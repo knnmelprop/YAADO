@@ -34,6 +34,7 @@ from YAADO_Core.Foundation.solver_registry import DEFAULT_REGISTRY, SolverInfo
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.wind_tunnel.containers import (
+    AvlBodyOutline,
     AvlControlDerivatives,
     AvlLatticeSurface,
     AvlResults,
@@ -308,6 +309,13 @@ def trim_angle(sweep: tuple[AvlSweepPoint, ...]) -> float | None:
     return None
 
 
+def span_efficiency(point: AvlSweepPoint, area: float, span: float) -> float | None:
+    """Span efficiency of the lift, or None if it has no induced drag to speak of."""
+    if point.cd_induced <= 1e-9:
+        return None
+    return point.cl**2 / (math.pi * span**2 / area * point.cd_induced)
+
+
 class AVLAnalysis(BaseAnalysis[AvlResults]):
     """AVL vortex-lattice aerodynamics of a vehicle's body and lifting surfaces.
 
@@ -342,6 +350,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         self._alphas: tuple[float, ...] = ()
         self._alpha_design = self.DEFAULT_ALPHA_DESIGN_DEG
         self._assumptions: tuple[str, ...] = ()
+        self._reference_wing: str | None = None
 
     def _setup(
         self,
@@ -356,6 +365,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         fin_roll_deg: float | None = None,
         ref_area: float | None = None,
         ref_length: float | None = None,
+        ref_span: float | None = None,
         cg_from_nose: float | None = None,
         chordwise_vortices: int = DEFAULT_CHORDWISE_VORTICES,
         spanwise_vortices: int = DEFAULT_SPANWISE_VORTICES,
@@ -364,17 +374,22 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
         """Build the AVL model of the vehicle and check the flight condition.
 
         Args:
-            vehicle: Vehicle with one axisymmetric body; fins and placed wings join it.
+            vehicle: Vehicle with an axisymmetric body at the origin; other bodies, fins and
+                placed wings join it.
             mach: Freestream Mach number, below :attr:`MAX_MACH`.
             alpha_list_deg: Angles of attack of the sweep [deg].
             alpha_design_deg: Angle of attack of the derivatives and the loading [deg].
-            include_body: Whether AVL models the body as a slender source line.
+            include_body: Whether AVL models the bodies as slender source lines.
             carry_through: Whether fins continue inside the body to the axis.
-            body_name: Body to use if the vehicle has more than one.
+            body_name: Main body, if several are at the origin.
             fin_roll_deg: Angle of the first fin of every set from up [deg]. Defaults to a
                 cross for an even set, as in the Gmsh mesher.
-            ref_area: Force reference area [m^2]. Defaults to the body's frontal area.
-            ref_length: Reference chord and span [m]. Defaults to the body diameter.
+            ref_area: Force reference area [m^2]. Defaults to the reference wing's area, or
+                the body's frontal area without one.
+            ref_length: Reference chord [m]. Defaults to the reference wing's mean chord, or
+                the body diameter.
+            ref_span: Reference span [m]. Defaults to the reference wing's span, or
+                ``ref_length``.
             cg_from_nose: Moment reference point [m]. Defaults to the vehicle CG.
             chordwise_vortices: Chordwise vortices of every surface.
             spanwise_vortices: Spanwise vortices of the longest panel.
@@ -418,9 +433,11 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             vehicle,
             ref_area=ref_area,
             ref_length=ref_length,
+            ref_span=ref_span,
             cg_from_nose=cg_from_nose,
             body_name=shape.body.name,
         )
+        self._reference_wing = references.wing
         self._model = avl_model_from_shape(
             shape,
             vehicle,
@@ -467,7 +484,7 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
                 for surface in model.surfaces
                 for _ in range(2 if surface.mirrored else 1)
             ),
-            body_names=() if model.body is None else (model.body.name,),
+            body_names=tuple(body.name for body in model.bodies),
         )
         try:
             outcome = run_in_child(
@@ -508,7 +525,10 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             alpha_design=self._alpha_design,
             ref_area=model.ref_area,
             ref_length=model.ref_length,
+            ref_span=model.ref_span,
+            reference_wing=self._reference_wing,
             moment_origin_x=model.moment_origin_x,
+            moment_origin_z=model.moment_origin_z,
             cl_alpha=stability.cl_alpha,
             cm_alpha=stability.cm_alpha,
             neutral_point=stability.neutral_point,
@@ -522,14 +542,20 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             cl_design=solution.design.cl,
             cd_induced_design=solution.design.cd_induced,
             cm_design=solution.design.cm,
+            span_efficiency=(
+                span_efficiency(solution.design, model.ref_area, model.ref_span)
+                if self._reference_wing
+                else None
+            ),
             alpha_trim=trim_angle(solution.sweep),
             n_vortices=solution.n_vortices,
             n_surfaces=len(model.surface_names),
-            body=None if model.body is None else model.body.name,
+            bodies=tuple(
+                AvlBodyOutline(body.name, body.nose_tip, body.profile) for body in model.bodies
+            ),
             sweep=solution.sweep,
             controls=controls,
             lattice=solution.lattice,
-            body_profile=() if model.body is None else model.body.profile,
             deck_file=model.deck_file,
             assumptions=self._assumptions,
         )
@@ -575,11 +601,9 @@ def _corners(surface: AvlLatticeSurface) -> np.ndarray:
     return np.stack([np.array(surface.x), np.array(surface.y), np.array(surface.z)], axis=-1)
 
 
-def _body_rings(results: AvlResults, n_rings: int = 9, n_points: int = 48) -> list[np.ndarray]:
-    """Circles of the body at stations along it, and four lines along it, in 3-D."""
-    if not results.body_profile:
-        return []
-    x, radius = np.array(results.body_profile).T
+def _body_rings(body: AvlBodyOutline, n_rings: int = 9, n_points: int = 48) -> list[np.ndarray]:
+    """Circles of a body at stations along it, and four lines along it, in 3-D."""
+    x, radius = np.array(body.profile).T
     turn = np.linspace(0.0, 2.0 * np.pi, n_points)
     stations = np.linspace(0, len(x) - 1, n_rings).astype(int)
     rings = [
@@ -591,7 +615,7 @@ def _body_rings(results: AvlResults, n_rings: int = 9, n_points: int = 48) -> li
         np.column_stack([x, radius * np.sin(angle), radius * np.cos(angle)])
         for angle in (0.0, 0.5 * np.pi, np.pi, 1.5 * np.pi)
     ]
-    return rings + lines
+    return [curve + np.array(body.nose_tip) for curve in rings + lines]
 
 
 def _equal_3d(ax: Any, points: np.ndarray) -> None:
@@ -612,7 +636,7 @@ def _equal_3d(ax: Any, points: np.ndarray) -> None:
 def _all_points(results: AvlResults) -> np.ndarray:
     """Every lattice corner and body point, for axis limits."""
     parts = [_corners(surface).reshape(-1, 3) for surface in results.lattice]
-    parts += _body_rings(results)
+    parts += [curve for body in results.bodies for curve in _body_rings(body)]
     return np.vstack(parts) if parts else np.zeros((1, 3))
 
 
@@ -651,21 +675,28 @@ def plot_model(results: AvlResults) -> Figure:
             )
         ax_3d.add_collection3d(Line3DCollection(lines, colors=color, linewidths=0.5))
 
-    if results.body_profile:
-        x, radius = np.array(results.body_profile).T
-        for ax, first, _second, *_ in views:
+    for body in results.bodies:
+        x, radius = np.array(body.profile).T
+        for ax, first, second, *_ in views:
+            across = body.nose_tip[second]
             if first == 0:
-                ax.plot(x, radius, color=_BODY_COLOR, lw=1.0)
-                ax.plot(x, -radius, color=_BODY_COLOR, lw=1.0)
+                ax.plot(body.nose_tip[0] + x, across + radius, color=_BODY_COLOR, lw=1.0)
+                ax.plot(body.nose_tip[0] + x, across - radius, color=_BODY_COLOR, lw=1.0)
             else:
                 turn = np.linspace(0.0, 2.0 * np.pi, 97)
-                ax.plot(radius.max() * np.sin(turn), radius.max() * np.cos(turn), color=_BODY_COLOR, lw=1.0)
-        ax_3d.add_collection3d(Line3DCollection(_body_rings(results), colors=_BODY_COLOR, linewidths=0.6))
+                ax.plot(
+                    body.nose_tip[1] + radius.max() * np.sin(turn),
+                    across + radius.max() * np.cos(turn),
+                    color=_BODY_COLOR,
+                    lw=1.0,
+                )
+        ax_3d.add_collection3d(Line3DCollection(_body_rings(body), colors=_BODY_COLOR, linewidths=0.6))
 
-    for ax, first, _second, title, xlabel, ylabel in views:
+    for ax, first, second, title, xlabel, ylabel in views:
         if first == 0:
-            ax.plot(results.moment_origin_x, 0.0, "o", mfc="white", mec="black", ms=8, zorder=5)
-            ax.plot(results.neutral_point, 0.0, "^", color="black", ms=8, zorder=5)
+            height = 0.0 if second == 1 else results.moment_origin_z
+            ax.plot(results.moment_origin_x, height, "o", mfc="white", mec="black", ms=8, zorder=5)
+            ax.plot(results.neutral_point, height, "^", color="black", ms=8, zorder=5)
         ax.set_title(title)
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel)
@@ -682,8 +713,10 @@ def plot_model(results: AvlResults) -> Figure:
     ax_3d.set_title("3-D")
 
     handles = [Line2D([], [], color=color, lw=1.5, label=name) for name, color in colors.items()]
-    if results.body:
-        handles.append(Line2D([], [], color=_BODY_COLOR, lw=1.5, label=f"{results.body} (body)"))
+    if results.bodies:
+        names = ", ".join(body.name for body in results.bodies)
+        noun = "body" if len(results.bodies) == 1 else "bodies"
+        handles.append(Line2D([], [], color=_BODY_COLOR, lw=1.5, label=f"{names} ({noun})"))
     handles += [
         Line2D([], [], ls="", marker="o", mfc="white", mec="black", ms=8,
                label=f"Moment reference {results.moment_origin_x:.3f} m"),
@@ -693,7 +726,7 @@ def plot_model(results: AvlResults) -> Figure:
     fig.legend(handles=handles, fontsize=8, loc="lower center", ncol=min(len(handles), 4))
     fig.suptitle(
         f"AVL model: {results.n_surfaces} surfaces, {results.n_vortices} vortices; "
-        f"Sref {results.ref_area:.4g} m², Cref = Bref {results.ref_length:.4g} m"
+        f"Sref {results.ref_area:.4g} m², Cref {results.ref_length:.4g} m, Bref {results.ref_span:.4g} m"
     )
     fig.tight_layout(rect=(0.0, 0.05, 1.0, 1.0))
     return fig
@@ -731,8 +764,8 @@ def plot_loading(results: AvlResults) -> Figure:
         ax_3d.add_collection3d(
             Poly3DCollection(quads, facecolors=cmap(norm(loads)), edgecolors="#b0b0ab", linewidths=0.2)
         )
-    if results.body_profile:
-        ax_3d.add_collection3d(Line3DCollection(_body_rings(results), colors=_BODY_COLOR, linewidths=0.5))
+    for body in results.bodies:
+        ax_3d.add_collection3d(Line3DCollection(_body_rings(body), colors=_BODY_COLOR, linewidths=0.5))
     _equal_3d(ax_3d, _all_points(results))
     ax_3d.view_init(elev=22.0, azim=-58.0)
     ax_3d.set_xlabel("x [m]")
@@ -796,7 +829,12 @@ def plot_coefficients(results: AvlResults) -> Figure:
     ax_cm.axhline(0.0, color="black", lw=0.6)
     ax_cm.set_xlabel("Angle of attack [deg]")
     ax_cm.set_ylabel(f"Cm about x = {results.moment_origin_x:.3f} m [-]")
-    ax_cm.set_title(f"Pitching moment: static margin {results.static_margin:.2f} cal")
+    margin = (
+        f"{results.static_margin:.1%} of the mean chord"
+        if results.reference_wing
+        else f"{results.static_margin:.2f} Cref"
+    )
+    ax_cm.set_title(f"Pitching moment: static margin {margin}")
 
     ax_cd.plot(cdi, cl, ".-", color=COMPONENT_COLORS[0])
     ax_cd.plot(results.cd_induced_design, results.cl_design, **design, label="Design point")

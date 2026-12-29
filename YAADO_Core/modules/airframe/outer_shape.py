@@ -1,19 +1,21 @@
 """Outer shape of a vehicle in body axes, resolved from its components.
 
-x runs aft from the nose tip, z up and y to starboard. Fins and wing halves become
-panels: a root and a tip section joined by straight lines, at an angle around x measured
-from up (0 deg) toward starboard (90 deg).
+x runs aft from the nose tip of the main body, z up and y to starboard. Fins and wing halves
+become panels: a root and a tip section joined by straight lines, at an angle around x
+measured from up (0 deg) toward starboard (90 deg).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
 
 from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
-    BODY_COMPONENTS,
     FIN_COMPONENTS,
     AnyAeroComponent,
     AnyBodyComponent,
@@ -31,11 +33,18 @@ NoseType = Literal["ogive", "conical", "hemispherical"]
 #: Smallest tip chord over root chord; a pointed tip is cut off there.
 MIN_TIP_CHORD_RATIO = 0.02
 _ANGLE_TOLERANCE = 1e-6
+_LENGTH_TOLERANCE = 1e-9
+#: A wing or fin root that starts on a body goes in to this fraction of its radius.
+_ROOT_CORE = 0.5
+#: Largest gap between a root and the body below it that is closed, over the body radius.
+_ROOT_GAP = 0.5
 
 
 @dataclass(frozen=True)
 class BodyShape:
-    """Axisymmetric body with a flat base.
+    """Axisymmetric body with a flat base, along x.
+
+    Its stations are measured from its own nose tip.
 
     Attributes:
         name: Component name.
@@ -44,6 +53,9 @@ class BodyShape:
         nose_type: Nose shape.
         nose_length: Length of the nose.
         nose_radius: Radius at the base of the nose.
+        tail_length: Length of the tail cone, 0 without one.
+        tail_radius: Radius of the base behind the tail cone.
+        nose_tip: Position of the nose tip on the vehicle; the origin for the main body.
     """
 
     name: str
@@ -52,6 +64,24 @@ class BodyShape:
     nose_type: NoseType
     nose_length: Meters
     nose_radius: Meters
+    tail_length: Meters = 0.0
+    tail_radius: Meters = 0.0
+    nose_tip: tuple[Meters, Meters, Meters] = (0.0, 0.0, 0.0)
+
+    @property
+    def base_radius(self) -> float:
+        """Radius of the flat base [m]."""
+        return self.tail_radius if self.tail_length else self.radius
+
+    @property
+    def tail_start(self) -> float:
+        """Station where the tail cone starts, or the base without one [m]."""
+        return self.length - self.tail_length
+
+    def distance_from_axis(self, point: npt.NDArray[np.float64]) -> float:
+        """Distance of a point of the vehicle from the axis of the body [m]."""
+        _, y, z = self.nose_tip
+        return math.hypot(point[1] - y, point[2] - z)
 
     @property
     def ogive_radius(self) -> float:
@@ -62,6 +92,9 @@ class BodyShape:
         """Body radius at a station [m]; zero ahead of the nose and behind the base."""
         if not 0.0 <= x <= self.length:
             return 0.0
+        if x > self.tail_start:
+            fraction = (x - self.tail_start) / self.tail_length
+            return self.radius + fraction * (self.tail_radius - self.radius)
         if x >= self.nose_length:
             return self.radius
         if self.nose_type == "conical":
@@ -76,7 +109,8 @@ class BodyShape:
     def volume(self) -> float:
         """Enclosed volume [m^3]."""
         n, r, length = self.nose_radius, self.radius, self.nose_length
-        cylinder = math.pi * r**2 * (self.length - length)
+        cylinder = math.pi * r**2 * (self.tail_start - length)
+        cylinder += math.pi * self.tail_length * (r**2 + r * self.tail_radius + self.tail_radius**2) / 3.0
         if self.nose_type == "conical":
             return cylinder + math.pi * n**2 * length / 3.0
         if self.nose_type == "hemispherical":
@@ -98,16 +132,24 @@ class Panel:
 
     Attributes:
         surface: Component name.
-        is_wing: Whether the root is on the centerline instead of on the body surface.
+        is_wing: Whether it belongs to a wing, placed by its own root, instead of to a fin
+            set on the body surface.
         angle: Direction from root to tip around x, from up toward starboard.
         root_le: Axial position of the root leading edge.
-        root_offset: Distance of the root section from the axis.
+        root_offset: Distance of the root section from the origin.
         root_chord: Root chord.
         tip_le: Axial position of the tip leading edge.
-        tip_offset: Distance of the tip section from the axis.
+        tip_offset: Distance of the tip section from the origin.
         tip_chord: Tip chord.
         root_section: Section at the root.
         tip_section: Section at the tip.
+        is_port: Whether it is the port half of a mirrored wing.
+        origin_y: Lateral position that the offsets start from; 0 is the main body's axis.
+        origin_z: Height that the offsets start from.
+        root_incidence: Angle of the root chord to x, positive with the leading edge toward
+            the upper side.
+        tip_incidence: Angle of the tip chord to x.
+        root_extension: Length by which the root goes on straight into the body it stands on.
     """
 
     surface: str
@@ -121,6 +163,69 @@ class Panel:
     tip_chord: Meters
     root_section: Section
     tip_section: Section
+    is_port: bool = False
+    origin_y: Meters = 0.0
+    origin_z: Meters = 0.0
+    root_incidence: Degrees = 0.0
+    tip_incidence: Degrees = 0.0
+    root_extension: Meters = 0.0
+
+    @property
+    def starts_on_centerline(self) -> bool:
+        """Whether its root meets that of the other half in the symmetry plane."""
+        return self.is_wing and self.origin_y == 0.0 and abs(self.span_direction[1]) > _ANGLE_TOLERANCE
+
+    def place(
+        self,
+        outline: npt.ArrayLike,
+        *,
+        leading_edge: float,
+        offset: float,
+        chord: float,
+        incidence: float,
+    ) -> npt.NDArray[np.float64]:
+        """Points of a section of the panel on the vehicle.
+
+        Args:
+            outline: Points (n, 2) of the section at unit chord: aft, and to the upper side.
+            leading_edge: Axial position of the leading edge [m].
+            offset: Distance of the section along the span from the panel's origin [m].
+            chord: Chord [m].
+            incidence: Angle of the chord to x, about the leading edge [deg].
+
+        Returns:
+            The points (n, 3) [m].
+        """
+        aft, up = np.asarray(outline, dtype=float).T[:, :, None] * chord
+        angle = math.radians(incidence)
+        axis, normal = np.array([1.0, 0.0, 0.0]), np.array(self.normal)
+        start = np.array([leading_edge, self.origin_y, self.origin_z])
+        return np.asarray(
+            start
+            + offset * np.array(self.span_direction)
+            + aft * (math.cos(angle) * axis - math.sin(angle) * normal)
+            + up * (math.sin(angle) * axis + math.cos(angle) * normal)
+        )
+
+    def root_points(self, outline: npt.ArrayLike) -> npt.NDArray[np.float64]:
+        """Points (n, 3) of the root section, for its outline (n, 2) at unit chord [m]."""
+        return self.place(
+            outline,
+            leading_edge=self.root_le,
+            offset=self.root_offset,
+            chord=self.root_chord,
+            incidence=self.root_incidence,
+        )
+
+    def tip_points(self, outline: npt.ArrayLike) -> npt.NDArray[np.float64]:
+        """Points (n, 3) of the tip section, for its outline (n, 2) at unit chord [m]."""
+        return self.place(
+            outline,
+            leading_edge=self.tip_le,
+            offset=self.tip_offset,
+            chord=self.tip_chord,
+            incidence=self.tip_incidence,
+        )
 
     @property
     def root_thickness(self) -> float:
@@ -140,22 +245,41 @@ class Panel:
 
     @property
     def normal(self) -> tuple[float, float, float]:
-        """Unit vector through the upper side of the section: up for a wing."""
+        """Unit vector through the upper side of the section: up for a wing.
+
+        It points to port for a vertical fin, and the port half of a wing mirrors the other.
+        """
         angle = math.radians(self.angle)
-        sign = -1.0 if self.is_wing and math.sin(angle) < 0.0 else 1.0
+        sign = -1.0 if self.is_port else 1.0
         return (0.0, -sign * math.cos(angle), sign * math.sin(angle))
+
+
+def _mirrors(panel: Panel, other: Panel) -> bool:
+    """Whether the plane y = 0 mirrors one panel onto the other."""
+    turned = math.remainder(other.angle + panel.angle, 360.0)
+    return (
+        other.surface == panel.surface
+        and math.isclose(turned, 0.0, abs_tol=_ANGLE_TOLERANCE)
+        and math.isclose(other.origin_y, -panel.origin_y, abs_tol=_LENGTH_TOLERANCE)
+        # The upper sides mirror each other only on the two halves of a wing.
+        and (
+            other.is_port != panel.is_port
+            or (panel.root_section.is_symmetric and panel.root_incidence == panel.tip_incidence == 0.0)
+        )
+    )
 
 
 @dataclass(frozen=True)
 class OuterShape:
-    """Body and panels of a vehicle.
+    """Bodies and panels of a vehicle.
 
     Attributes:
         vehicle: Vehicle name.
-        body: Axisymmetric body.
+        body: Main body; its nose tip is the origin.
         panels: Fins and wing halves.
         left_out: Lifting surfaces that are not part of the shape.
         assumptions: Choices made where the vehicle leaves the shape open.
+        attached: Pods, booms and nacelles beside the main body, one per body of a pair.
     """
 
     vehicle: str
@@ -163,26 +287,38 @@ class OuterShape:
     panels: tuple[Panel, ...]
     left_out: tuple[str, ...]
     assumptions: tuple[str, ...]
+    attached: tuple[BodyShape, ...] = ()
+
+    @property
+    def bodies(self) -> tuple[BodyShape, ...]:
+        """The main body and the attached ones."""
+        return (self.body, *self.attached)
+
+    @property
+    def length(self) -> float:
+        """Distance from the nose tip to the aftmost base of a body [m]."""
+        return max(body.nose_tip[0] + body.length for body in self.bodies)
 
     @property
     def has_symmetry_plane(self) -> bool:
         """Whether the plane y = 0 mirrors the shape onto itself."""
-        return all(
-            (panel.is_wing or panel.root_section.is_symmetric)
-            and any(
-                other.surface == panel.surface
-                and math.isclose(
-                    math.remainder(other.angle + panel.angle, 360.0), 0.0, abs_tol=_ANGLE_TOLERANCE
-                )
-                for other in self.panels
-            )
-            for panel in self.panels
+        positions = [(body.name, *body.nose_tip) for body in self.bodies]
+        return all((name, x, -y, z) in positions for name, x, y, z in positions) and all(
+            any(_mirrors(panel, other) for other in self.panels) for panel in self.panels
         )
 
     @property
     def max_radius(self) -> float:
         """Largest distance of the shape from the axis, to mid-thickness of the tips [m]."""
-        return max([self.body.radius, *(panel.tip_offset for panel in self.panels)])
+        ends = [
+            math.hypot(
+                panel.origin_y + offset * panel.span_direction[1],
+                panel.origin_z + offset * panel.span_direction[2],
+            )
+            for panel in self.panels
+            for offset in (panel.root_offset, panel.tip_offset)
+        ]
+        return max([math.hypot(*body.nose_tip[1:]) + body.radius for body in self.bodies] + ends)
 
 
 def default_fin_roll(count: int) -> float:
@@ -220,6 +356,9 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
             f"Body '{name}': nose_diameter {2.0 * nose_radius:g} m is wider than the body "
             f"({body.diameter:g} m); a flare is not modeled."
         )
+    tail_length = body.tail_length or 0.0
+    if nose_length + tail_length >= body.length and tail_length > 0.0:
+        raise ValueError(f"Body '{name}': the nose and the tail cone leave no room between them.")
     if nose_length >= body.length:
         raise ValueError(f"Body '{name}': the nose ({nose_length:g} m) is as long as the body.")
     if body.nose_type == "ogive" and nose_length < nose_radius:
@@ -242,8 +381,39 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
             f"Protrusions up to total_length {body.total_length:g} m are left out: "
             f"the body ends at {body.length:g} m."
         )
-    shape = BodyShape(name, body.length, radius, body.nose_type, nose_length, nose_radius)
+    shape = BodyShape(
+        name,
+        body.length,
+        radius,
+        body.nose_type,
+        nose_length,
+        nose_radius,
+        tail_length=tail_length,
+        tail_radius=(body.tail_diameter or 0.0) / 2.0,
+        nose_tip=(body.x_from_nose, body.y, body.z),
+    )
     return shape, assumptions
+
+
+def _attached_bodies(
+    vehicle: BaseVehicleConfig, main_name: str, assumptions: list[str]
+) -> tuple[BodyShape, ...]:
+    """Shapes of the bodies beside the main one, two for a mirrored pair."""
+    shapes: list[BodyShape] = []
+    for name, body in vehicle.bodies.items():
+        if name == main_name:
+            continue
+        if body.is_at_origin:
+            assumptions.append(
+                f"Body '{name}' is in the same place as '{main_name}': it is left out."
+            )
+            continue
+        shape, notes = body_shape(name, body)
+        assumptions += notes
+        shapes.append(shape)
+        if body.mirrored:
+            shapes.append(replace(shape, nose_tip=(body.x_from_nose, -body.y, body.z)))
+    return tuple(shapes)
 
 
 def _tip_chord(name: str, root_chord: float, tip_chord: float, assumptions: list[str]) -> float:
@@ -282,6 +452,11 @@ def _fin_panels(
         assumptions.append(
             f"Fin set '{name}' starts on the nose: its root is extended straight to the nose surface."
         )
+    if root_le + fins.chord_root > body.tail_start + 1e-6 and body.tail_length:
+        assumptions.append(
+            f"Fin set '{name}' reaches over the tail cone: its span is measured from the full "
+            "body radius, and its root is extended straight to the surface."
+        )
     overhang = root_le + fins.chord_root - body.length
     if overhang > 1e-6:
         assumptions.append(f"The roots of '{name}' reach {overhang:.3g} m behind the base.")
@@ -319,38 +494,66 @@ def _fin_panels(
 def _wing_panels(
     name: str, wing: AnyAeroComponent, assumptions: list[str]
 ) -> list[Panel]:
-    """Panels of the two halves of a wing at mid-height of the body."""
+    """Panels of the two halves of a wing, or the only panel of an unmirrored one."""
     assert not isinstance(wing, FIN_COMPONENTS)
     assert wing.root_le_from_nose is not None
-    half_span = wing.span / 2.0
-    area = wing.span**2 / wing.aspect_ratio
-    root_chord = 2.0 * area / (wing.span * (1.0 + wing.taper_ratio))
+    root_chord = wing.chord_root
     tip_chord = _tip_chord(name, root_chord, root_chord * wing.taper_ratio, assumptions)
-    # Sweep is given at the quarter chord
-    tip_le = (
-        wing.root_le_from_nose
-        + half_span * math.tan(math.radians(wing.sweep))
-        + 0.25 * (root_chord - tip_chord)
-    )
-    assumptions.append(f"Wing '{name}' is mounted at mid-height without twist or incidence.")
+    # A cut-off tip keeps the quarter-chord line.
+    tip_le = wing.root_le_from_nose + wing.tip_le_offset
+    tip_le -= 0.25 * (tip_chord - root_chord * wing.taper_ratio)
+    if wing.mirrored and wing.root_z == wing.incidence == wing.twist == 0.0:
+        assumptions.append(f"Wing '{name}' is mounted at mid-height without twist or incidence.")
     root_section = section_from_airfoil(wing.airfoil_root)
     tip_section = section_from_airfoil(wing.airfoil_tip or wing.airfoil_root)
     return [
         Panel(
             surface=name,
             is_wing=True,
-            angle=side * (90.0 - wing.dihedral),
+            angle=-(90.0 - wing.dihedral) if is_port else 90.0 - wing.dihedral,
             root_le=wing.root_le_from_nose,
             root_offset=0.0,
             root_chord=root_chord,
             tip_le=tip_le,
-            tip_offset=half_span / math.cos(math.radians(wing.dihedral)),
+            tip_offset=wing.panel_span,
             tip_chord=tip_chord,
             root_section=root_section,
             tip_section=tip_section,
+            is_port=is_port,
+            origin_y=-wing.root_y if is_port else wing.root_y,
+            origin_z=wing.root_z,
+            root_incidence=wing.incidence,
+            tip_incidence=wing.incidence + wing.twist,
         )
-        for side in (1.0, -1.0)
+        for is_port in ((False, True) if wing.mirrored else (False,))
     ]
+
+
+def _root_extension(panel: Panel, bodies: tuple[BodyShape, ...]) -> tuple[float, BodyShape | None]:
+    """How far a wing root must go on inward to start inside the body it stands on.
+
+    A flat root on a round body would touch it along a line only.
+
+    Returns:
+        The length [m], and the body if there is a gap between it and the root.
+    """
+    if panel.starts_on_centerline:
+        return 0.0, None
+    middle = panel.root_points([[0.5, 0.0]])[0]
+    inward = -np.array(panel.span_direction)
+    for body in bodies:
+        radius = body.radius_at(float(middle[0]) - body.nose_tip[0])
+        distance = body.distance_from_axis(middle)
+        if not _ROOT_CORE * radius < distance <= (1.0 + _ROOT_GAP) * radius:
+            continue
+        to_axis = np.array([0.0, *body.nose_tip[1:]]) - np.array([0.0, *middle[1:]])
+        nearest = float(to_axis @ inward)
+        missed = math.sqrt(max(distance**2 - nearest**2, 0.0))
+        if nearest <= 0.0 or missed >= _ROOT_CORE * radius:
+            continue
+        length = nearest - math.sqrt((_ROOT_CORE * radius) ** 2 - missed**2)
+        return length, body if distance > radius * (1.0 + 1e-6) else None
+    return 0.0, None
 
 
 def outer_shape_from_vehicle(
@@ -364,11 +567,12 @@ def outer_shape_from_vehicle(
     """Resolve the outer shape of a vehicle.
 
     Every fin set takes part; at most one may lack ``root_le_from_nose``, which places it
-    flush with the aft end. A wing without ``root_le_from_nose`` is left out.
+    flush with the aft end. A wing without ``root_le_from_nose`` is left out. Fin sets are on
+    the main body; every body with a position of its own is attached to it.
 
     Args:
-        vehicle: Vehicle with one axisymmetric body.
-        body_name: Body to use if the vehicle has more than one.
+        vehicle: Vehicle with an axisymmetric body at the origin.
+        body_name: Main body, if several are at the origin.
         surfaces: Lifting surfaces to include. Defaults to every one that is placed.
         fin_roll: Angle of the first fin of every set from up [deg]. Defaults to
             :func:`default_fin_roll`.
@@ -383,9 +587,9 @@ def outer_shape_from_vehicle(
         TypeError: If ``surfaces`` names a component that is not a lifting surface.
         ValueError: If a component lacks data the shape needs.
     """
-    body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
-    name = next(key for key, component in vehicle.bodies.items() if component is body)
+    name, body = vehicle.main_body(body_name)
     shape, assumptions = body_shape(name, body)
+    attached = _attached_bodies(vehicle, name, assumptions)
 
     available = vehicle.get_components_by_type(AERO_COMPONENTS)
     chosen = {
@@ -414,5 +618,19 @@ def outer_shape_from_vehicle(
             left_out.append(key)
             assumptions.append(f"Wing '{key}' has no root_le_from_nose: it is left out.")
         else:
-            panels += _wing_panels(key, component, assumptions)
-    return OuterShape(vehicle.name, shape, tuple(panels), tuple(sorted(left_out)), tuple(assumptions))
+            for panel in _wing_panels(key, component, assumptions):
+                extension, below = _root_extension(panel, (shape, *attached))
+                panels.append(replace(panel, root_extension=extension))
+                if below is not None and not panel.is_port:
+                    assumptions.append(
+                        f"The root of '{key}' is off the surface of '{below.name}': it is extended "
+                        "straight into it."
+                    )
+    return OuterShape(
+        vehicle.name,
+        shape,
+        tuple(panels),
+        tuple(sorted(left_out)),
+        tuple(assumptions),
+        attached,
+    )

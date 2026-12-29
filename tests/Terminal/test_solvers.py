@@ -94,12 +94,14 @@ def test_catalog_lists_only_repaired_solvers() -> None:
         "point_mass_3dof_boost",
         "parachute_descent",
         "landing_dispersion",
+        "aircraft_performance",
         "heiser_pratt_cycle",
         "mattingly_cycle",
         "grzywka_nozzle",
         "conical_inlet",
         "multi_shock_inlet",
         "xfoil_polar",
+        "drag_buildup",
         "avl_vortex_lattice",
         "su2_decks",
         "su2",
@@ -1102,7 +1104,8 @@ def test_execute_avl_saves_the_model_pictures_and_deck(
     assert (run_dir / "results.json").is_file()
     assert any("slender-body source line" in w for w in run.warnings)
     headline = {name for name, _, _ in _avl_descriptor().headline_outputs}
-    assert headline <= set(run.results.scalars()) | {"alpha_trim"}
+    # The Harpoon has no reference wing and no trimmed angle.
+    assert headline <= set(run.results.scalars()) | {"alpha_trim", "span_efficiency"}
 
 
 def _openvsp_descriptor() -> SolverDescriptor:
@@ -1264,3 +1267,49 @@ def test_execute_inertia_buildup_saves_a_table_for_the_vehicle(
     rows = (run_dir / "artifacts" / "parts.csv").read_text().splitlines()
     assert len(rows) == 1 + len(run.results.parts)
     assert (run_dir / "figures" / "mass_breakdown.png").is_file()
+
+
+VELIS_PATH = Path("Hangar/examples/VELIS_ELECTRO/VELIS_ELECTRO.toml").resolve()
+AIRCRAFT_SOLVERS = {
+    "aircraft_performance": ("figures/speeds.png", "figures/flight_envelope.png", "artifacts/speeds.csv", "artifacts/envelope.csv"),
+    "drag_buildup": ("figures/drag_breakdown.png", "figures/drag_polar.png", "artifacts/drag_parts.csv"),
+    "inertia_buildup": ("figures/cg_travel.png", "artifacts/loading_cases.csv", "artifacts/mass_properties.toml"),
+}
+
+
+@pytest.mark.parametrize("solver_id", AIRCRAFT_SOLVERS)
+def test_an_aircraft_runs_from_its_file_and_saves_its_pictures(
+    solver_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vehicle = BaseVehicleConfig.from_toml(VELIS_PATH)
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == solver_id)
+    monkeypatch.chdir(tmp_path)
+    assert check_solver_compatibility(descriptor, vehicle)[0]
+
+    run = execute_solver(descriptor, vehicle)
+
+    assert run.output_dir is not None
+    for path in AIRCRAFT_SOLVERS[solver_id]:
+        assert (tmp_path / run.output_dir / path).is_file()
+    assert run.warnings
+    assert {name for name, _, _ in descriptor.headline_outputs} <= set(run.results.scalars())
+
+
+def test_rocket_solvers_do_not_offer_themselves_to_an_aircraft() -> None:
+    vehicle = BaseVehicleConfig.from_toml(VELIS_PATH)
+    rocket = {
+        "point_mass_3dof_boost", "parachute_descent", "landing_dispersion",
+        "launch_angle_optimizer", "solid_motor",
+    }
+    for descriptor in REPAIRED_SOLVERS:
+        ready, reason = check_solver_compatibility(descriptor, vehicle)
+        if descriptor.solver_id in rocket:
+            assert not ready and "use Aircraft Performance" in reason
+
+
+def test_the_performance_needs_an_aircraft_engine() -> None:
+    descriptor = next(d for d in REPAIRED_SOLVERS if d.solver_id == "aircraft_performance")
+    ready, reason = check_solver_compatibility(descriptor, BaseVehicleConfig.from_toml(HARPOON_PATH))
+    assert not ready and "is_reference = true" in reason
+    ready, reason = check_solver_compatibility(descriptor, BaseVehicleConfig(name="empty"))
+    assert not ready and "Needs a turbojet" in reason

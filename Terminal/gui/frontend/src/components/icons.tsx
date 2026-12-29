@@ -23,8 +23,14 @@ const DRAWINGS: Record<string, Drawing> = {
   turbojet_engine: {
     line: `${circle(12, 12, 9)}${circle(12, 12, 2.5)}M12 3V9.5M12 14.5V21M3 12H9.5M14.5 12H21M5.6 5.6L10.2 10.2M13.8 13.8L18.4 18.4M18.4 5.6L13.8 10.2M10.2 13.8L5.6 18.4`,
   },
+  electric_propeller: {
+    line: `${circle(12, 12, 2)}M12 10C8.5 8 9 3.5 11 2.5C13.5 3.5 14 7 12 10ZM12 14C15.5 16 15 20.5 13 21.5C10.5 20.5 10 17 12 14Z`,
+  },
   fins: { line: "M2 18H22M5 18L13.5 5.5H18L19 18" },
   wing: { line: "M12 5L22 14.5V18L12 13.5L2 18V14.5Z" },
+  fuel_tank: { line: "M5 7H19C21 7 22 9 22 12S21 17 19 17H5C3 17 2 15 2 12S3 7 5 7ZM10 7V4.5H14V7M2.2 12.5C6 10.8 9 14 12.5 12.6S19 11.5 21.8 12.6" },
+  battery: { line: "M2.5 7.5H19V16.5H2.5ZM19 10.5H21.5V13.5H19M6 10V14M9.5 10V14M13 10V14" },
+  equipment: { line: "M3.5 8L12 3.5L20.5 8V16.5L12 21L3.5 16.5ZM3.5 8L12 12.5L20.5 8M12 12.5V21" },
   mass: { line: circle(12, 12, 8.5), solid: "M12 3.5A8.5 8.5 0 0 1 20.5 12H12ZM12 20.5A8.5 8.5 0 0 1 3.5 12H12Z" },
 
   // Solvers, by id
@@ -32,6 +38,7 @@ const DRAWINGS: Record<string, Drawing> = {
   parachute_descent: { line: "M3 11C3 1 21 1 21 11ZM3 11L12 21L21 11M12 11V21" },
   landing_dispersion: { line: "M3 12A9 5 0 1 0 21 12A9 5 0 1 0 3 12ZM12 7V17M7 12H17" },
   launch_angle_optimizer: { line: "M3 20H21M3 20L17.5 4.5M12 20A9 9 0 0 0 9.2 13.5" },
+  aircraft_performance: { line: `${AXES}M7.5 16.5C7 10 9.5 5.5 14 5.5S20.5 10 18.5 16.5` },
   heiser_pratt_cycle: { line: `${AXES}M7.5 16.5C7.5 10 10 6.5 18 5.5C18.5 11 15 15 7.5 16.5Z` },
   mattingly_cycle: { line: "M2.5 9L9 6H15L21.5 8.5M2.5 15L9 18H15L21.5 15.5M9 6V18M15 6V18" },
   grzywka_nozzle: { line: `${NOZZLE}M12 9.5V14.5` },
@@ -39,6 +46,7 @@ const DRAWINGS: Record<string, Drawing> = {
   multi_shock_inlet: { line: "M2.5 20L10 17.5L16 13.5L21.5 13M2.5 20L17 4M10 17.5L17 4M16 13.5L17 4H21.5" },
   bates_grain: { line: `${circle(12, 12, 9)}${circle(12, 12, 4)}M12 3V8M12 16V21M3 12H8M16 12H21` },
   xfoil_polar: { line: AIRFOIL },
+  drag_buildup: { line: `${AXES}M7 20V15.5H11V20M11 15.5V10.5H15V20M15 10.5V6H19V20` },
   avl_vortex_lattice: { line: "M2.5 18L9 6H21.5L19.5 18ZM4.7 14H20.2M6.8 10H20.8M8.2 18L13.2 6M13.8 18L17.4 6" },
   su2_decks: { line: "M5.5 3H14.5L18.5 7V21H5.5ZM8.5 11H15.5M8.5 14.5H15.5M8.5 18H13" },
   su2: { line: "M2 7.5C7 7.5 8 4 12 4S17 7.5 22 7.5M2 16.5C7 16.5 8 20 12 20S17 16.5 22 16.5M7 12C9.5 9 14.5 9 17 12C14.5 15 9.5 15 7 12Z" },

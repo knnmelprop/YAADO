@@ -114,7 +114,7 @@ def test_a_symmetric_rocket_has_no_lift_or_moment_at_zero(harpoon: AvlResults) -
     assert harpoon.static_margin == pytest.approx(
         (harpoon.neutral_point - harpoon.moment_origin_x) / harpoon.ref_length
     )
-    assert harpoon.body == "fuselage"
+    assert [body.name for body in harpoon.bodies] == ["fuselage"]
     assert harpoon.deck_file == "AGM-84_HARPOON.avl"
 
 
@@ -141,7 +141,7 @@ def test_the_lattice_covers_every_surface_and_every_fin_pushes_up(harpoon: AvlRe
         assert loads.sum() > 0.0
         n_panels += loads.size
     assert n_panels == harpoon.n_vortices
-    assert len(harpoon.body_profile) > 10
+    assert len(harpoon.bodies[0].profile) > 10
 
 
 @needs_optvl

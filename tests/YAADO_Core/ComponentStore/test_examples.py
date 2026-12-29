@@ -15,6 +15,7 @@ from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
     ALL_COMPONENTS,
     BODY_COMPONENTS,
+    EQUIPMENT_COMPONENTS,
     PROPULSION_COMPONENTS,
     MassProperties,
 )
@@ -24,7 +25,13 @@ from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface
 def test_component_store_registries_invariants() -> None:
     """Verify registry consistency without hardcoding specific component lists."""
     # 1. ALL_COMPONENTS is the union of all subsystem categories + MassProperties
-    expected_all = (MassProperties,) + AERO_COMPONENTS + BODY_COMPONENTS + PROPULSION_COMPONENTS
+    expected_all = (
+        MassProperties,
+        *AERO_COMPONENTS,
+        *BODY_COMPONENTS,
+        *PROPULSION_COMPONENTS,
+        *EQUIPMENT_COMPONENTS,
+    )
     assert ALL_COMPONENTS == expected_all
 
     # 2. No duplicate components across categories

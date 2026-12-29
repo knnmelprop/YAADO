@@ -15,7 +15,9 @@ from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 FieldValue = bool | int | float | str | list[float] | None
 FieldKind = Literal["number", "integer", "boolean", "text", "numbers", "choice", "list"]
-ComponentStoreName = Literal["bodies", "aero_surfaces", "propulsion", "mass_properties"]
+ComponentStoreName = Literal[
+    "bodies", "aero_surfaces", "propulsion", "equipment", "mass_properties"
+]
 FileKind = Literal["image", "table", "text", "surface", "other"]
 RunState = Literal["running", "finished", "failed", "cancelled"]
 StageState = Literal["waiting", "running", "finished", "failed", "cancelled", "skipped"]
@@ -118,7 +120,8 @@ class SolverReadiness(ApiModel):
 class ShapePart(ApiModel):
     """Triangles of one component. Vertices are flat x, y, z triples; x runs aft.
 
-    ``position`` is the root leading edge of a wing or fin set, measured from the nose [m].
+    ``position`` is the root leading edge of a wing or fin set, or the nose tip of a body
+    beside the main one, measured from the nose [m].
     """
 
     name: str

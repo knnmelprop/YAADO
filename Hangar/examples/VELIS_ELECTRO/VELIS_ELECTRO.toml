@@ -1,0 +1,145 @@
+# Pipistrel Velis Electro (Virus SW 128): two-seat electric trainer with a high wing and a T-tail.
+#
+# Sources:
+#   [P] Pipistrel, technical data at the maximum takeoff mass, ISA sea level:
+#       https://www.pipistrel.si/products/general-aviation/velis-electro/
+#   [W] https://en.wikipedia.org/wiki/Pipistrel_Velis_Electro
+#   [V] Pipistrel data of the Virus SW, the same airframe with a combustion engine:
+#       https://www.pipistrel-aircraft.com/products/virus-sw/
+# "estimate" marks a value that is not published. The wing and the tail are plain trapezoids.
+#
+# Published performance to compare with [P]: stall 51 kn without flaps, best glide 15 at 64 kn,
+# 98 kn in level flight, 3.3 m/s of climb at 75 kn, 90 kn at 35 kW, endurance up to 50 min plus
+# reserve, ceiling 3660 m.
+name = "VELIS_ELECTRO"
+description = "Pipistrel Velis Electro, a certified electric training airplane"
+
+[mass_properties]
+type = "mass"
+total_mass = 600.0          # [P] maximum takeoff mass
+cg_from_nose = 1.94         # 28 % of the mean chord, between the limits of 24 and 32.4 % [P]
+cg_source = "Middle of the published CG range (24 to 32.4 % of the mean chord)"
+
+[bodies.fuselage]
+type = "axisymmetric_body"
+length = 6.3                # estimate; 6.47 m overall [P]
+diameter = 1.1              # estimate
+nose_type = "hemispherical"
+nose_length = 1.2           # estimate
+tail_length = 3.6           # estimate
+tail_diameter = 0.2         # estimate
+
+[aero_surfaces.wing]
+type = "wing"
+is_reference = true
+span = 10.71                # m [P]
+aspect_ratio = 12.06        # wing area 9.51 m^2 [P]
+taper_ratio = 0.69          # gives the mean chord of 0.898 m [V]
+sweep = 0.0
+dihedral = 1.0              # estimate
+incidence = 2.0             # estimate
+airfoil_root = "NACA4415"   # stands for the IMD 029-b section of the airplane [W]
+root_le_from_nose = 1.65    # estimate
+root_z = 0.5                # estimate
+
+[[aero_surfaces.wing.control_surfaces]]
+name = "aileron"
+function = "aileron"
+span_fraction_start = 0.55  # estimate
+span_fraction_end = 0.95    # estimate
+chord_fraction = 0.2        # estimate
+max_deflection = 20.0       # estimate
+
+[aero_surfaces.fin]
+type = "wing"
+mirrored = false
+dihedral = 90.0
+span = 1.1                  # estimate
+aspect_ratio = 0.976        # area 1.24 m^2 [V]
+taper_ratio = 0.7           # estimate
+sweep = 20.0                # estimate
+airfoil_root = "NACA0012"   # estimate
+root_le_from_nose = 5.0     # estimate
+root_z = 0.05               # estimate
+
+[[aero_surfaces.fin.control_surfaces]]
+name = "rudder"
+function = "rudder"
+span_fraction_start = 0.0   # estimate
+span_fraction_end = 0.95    # estimate
+chord_fraction = 0.35       # estimate
+max_deflection = 25.0       # estimate
+
+[aero_surfaces.tailplane]
+type = "wing"
+span = 2.2                  # estimate
+aspect_ratio = 4.745        # area 1.02 m^2 [V]
+taper_ratio = 0.7           # estimate
+sweep = 3.0                 # estimate
+airfoil_root = "NACA0012"   # estimate
+root_le_from_nose = 5.85    # estimate
+root_z = 1.13               # on top of the fin
+
+[[aero_surfaces.tailplane.control_surfaces]]
+name = "elevator"
+function = "elevator"
+span_fraction_start = 0.0   # estimate
+span_fraction_end = 1.0     # estimate
+chord_fraction = 0.35       # estimate
+max_deflection = 25.0       # estimate
+
+[propulsion.motor]
+type = "electric_propeller"
+name = "Pipistrel E-811 with the P-812-164-F3A propeller"
+max_power = 49200.0         # W, largest continuous power [W]; 57.6 kW for 90 s [P]
+diameter = 1.64             # m [P]
+efficiency = 0.8            # estimate
+motor_efficiency = 0.9      # estimate
+max_rpm = 2350.0            # [W]
+
+[propulsion.motor.mass]
+type = "mass"
+total_mass = 35.0           # estimate: motor, controller and propeller
+cg_from_nose = 0.35         # estimate
+cg_source = "estimate"
+
+[equipment.front_battery]
+type = "battery"
+energy = 44.64e6            # J, half of 24.8 kWh [P]
+
+[equipment.front_battery.mass]
+type = "mass"
+total_mass = 70.0           # [P]
+cg_from_nose = 0.8          # estimate
+cg_source = "estimate"
+
+[equipment.rear_battery]
+type = "battery"
+energy = 44.64e6            # J, half of 24.8 kWh [P]
+
+[equipment.rear_battery.mass]
+type = "mass"
+total_mass = 70.0           # [P]
+cg_from_nose = 3.0          # estimate
+cg_source = "estimate"
+
+[equipment.crew]
+type = "equipment"
+is_payload = true
+
+[equipment.crew.mass]
+type = "mass"
+total_mass = 172.0          # payload [P]
+cg_from_nose = 2.0          # estimate
+cg_source = "estimate"
+
+[equipment.landing_gear]
+type = "equipment"
+drag_area = 0.045           # m^2, estimate: three wheels with fairings and their legs
+
+[equipment.landing_gear.mass]
+type = "mass"
+total_mass = 25.0           # estimate
+cg_from_nose = 1.9          # estimate
+cg_z = -0.75                # estimate
+cg_source = "estimate"

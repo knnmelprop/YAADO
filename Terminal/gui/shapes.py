@@ -40,63 +40,67 @@ def vehicle_shape(vehicle: BaseVehicleConfig) -> VehicleShape:
         shape = outer_shape_from_vehicle(vehicle)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         return VehicleShape(parts=[], cg=cg, problem=str(exc.args[0]) if exc.args else str(exc))
-    parts = [_body_part(shape.body)]
+    parts = [
+        _body_part(name, [body for body in shape.bodies if body.name == name])
+        for name in dict.fromkeys(body.name for body in shape.bodies)
+    ]
     for name in dict.fromkeys(panel.surface for panel in shape.panels):
         parts.append(_panel_part(name, [p for p in shape.panels if p.surface == name]))
     return VehicleShape(
         parts=parts,
-        length=shape.body.length,
+        length=shape.length,
         radius=shape.max_radius,
         cg=cg,
         assumptions=list(shape.assumptions),
     )
 
 
-def _body_part(body: BodyShape) -> ShapePart:
-    """Body of revolution, closed at the base."""
-    # Cosine spacing resolves the blunt tip of an ogive or hemisphere.
-    along = body.nose_length * (1.0 - np.cos(np.linspace(0.0, math.pi / 2.0, _NOSE_STATIONS)))
-    stations = [*along.tolist(), body.nose_length, body.length, body.length]
-    radii = [body.radius_at(x) for x in along.tolist()] + [body.radius, body.radius, 0.0]
+def _body_part(name: str, bodies: list[BodyShape]) -> ShapePart:
+    """A body of revolution closed at the base, or both of a mirrored pair."""
+    vertices: list[np.ndarray] = []
+    triangles: list[np.ndarray] = []
     angles = np.linspace(0.0, 2.0 * math.pi, _SECTORS, endpoint=False)
-    vertices = np.array(
-        [
+    for number, body in enumerate(bodies):
+        # Cosine spacing resolves the blunt tip of an ogive or hemisphere.
+        along = body.nose_length * (1.0 - np.cos(np.linspace(0.0, math.pi / 2.0, _NOSE_STATIONS)))
+        stations = [*along.tolist(), body.nose_length, body.tail_start, body.length, body.length]
+        radii = [body.radius_at(x) for x in along.tolist()]
+        radii += [body.radius, body.radius, body.base_radius, 0.0]
+        rings = [
             (x, r * math.sin(a), r * math.cos(a))
             for x, r in zip(stations, radii, strict=True)
             for a in angles
         ]
-    )
-    return _part(body.name, vertices, _strip_triangles(len(stations), _SECTORS))
+        vertices.append(np.array(rings) + np.array(body.nose_tip))
+        triangles.append(_strip_triangles(len(stations), _SECTORS) + number * len(rings))
+    position = bodies[0].nose_tip[0] if any(bodies[0].nose_tip) else None
+    return _part(name, np.concatenate(vertices), np.concatenate(triangles), position)
 
 
 def _panel_part(name: str, panels: list[Panel]) -> ShapePart:
-    """All fins of a set, or both halves of a wing."""
+    """All fins of a set, or a wing with its two halves or its only one."""
     vertices: list[np.ndarray] = []
     triangles: list[np.ndarray] = []
     offset = 0
     for panel in panels:
-        span, normal = np.array(panel.span_direction), np.array(panel.normal)
-        rings = []
-        for section, leading_edge, distance, chord in (
-            (panel.root_section, panel.root_le, panel.root_offset, panel.root_chord),
-            (panel.tip_section, panel.tip_le, panel.tip_offset, panel.tip_chord),
-        ):
-            outline = _outline(section.upper, section.lower)
-            rings.append(
-                np.array([1.0, 0.0, 0.0]) * (leading_edge + chord * outline[:, :1])
-                + span * distance
-                + normal * chord * outline[:, 1:]
-            )
+        root_outline = _outline(panel.root_section.upper, panel.root_section.lower)
+        tip_outline = _outline(panel.tip_section.upper, panel.tip_section.lower)
+        root = panel.root_points(root_outline)
+        rings = [
+            root - panel.root_extension * np.array(panel.span_direction),
+            root,
+            panel.tip_points(tip_outline),
+        ]
         count = min(len(ring) for ring in rings)
         if any(len(ring) != count for ring in rings):
             rings = [ring[np.linspace(0, len(ring) - 1, count).round().astype(int)] for ring in rings]
-        faces = [_strip_triangles(2, count)]
-        # The tip section is convex enough to be closed with a fan.
-        fan = np.array([(count, count + k, count + k + 1) for k in range(1, count - 1)])
-        faces.append(fan)
+        # The sections are convex enough to be closed with fans.
+        fan = np.array([(0, k, k + 1) for k in range(1, count - 1)])
+        last = (len(rings) - 1) * count
+        faces = [_strip_triangles(len(rings), count), fan[:, ::-1], fan + last]
         vertices += rings
         triangles.append(np.concatenate(faces) + offset)
-        offset += 2 * count
+        offset += len(rings) * count
     return _part(name, np.concatenate(vertices), np.concatenate(triangles), panels[0].root_le)
 
 

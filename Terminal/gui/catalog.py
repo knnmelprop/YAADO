@@ -34,6 +34,7 @@ from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
     ALL_COMPONENTS,
     BODY_COMPONENTS,
+    EQUIPMENT_COMPONENTS,
     PROPULSION_COMPONENTS,
     AnyComponent,
 )
@@ -45,6 +46,7 @@ _STORES: tuple[tuple[tuple[type[BaseModel], ...], ComponentStoreName, str], ...]
     (BODY_COMPONENTS, "bodies", "Airframe"),
     (PROPULSION_COMPONENTS, "propulsion", "Propulsion"),
     (AERO_COMPONENTS, "aero_surfaces", "Aerodynamics"),
+    (EQUIPMENT_COMPONENTS, "equipment", "Equipment"),
 )
 _ABBREVIATIONS = {
     "cg": "CG", "isp": "Isp", "sfc": "SFC", "egt": "EGT", "rpm": "RPM",

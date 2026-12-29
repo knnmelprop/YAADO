@@ -29,7 +29,7 @@ import numpy as np
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-from YAADO_Core.ComponentStore import AERO_COMPONENTS, BODY_COMPONENTS, FIN_COMPONENTS
+from YAADO_Core.ComponentStore import AERO_COMPONENTS, FIN_COMPONENTS
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.stability_control.containers import (
@@ -67,7 +67,7 @@ def geometry_from_vehicle(
             nose base is wider than the body, or if the body is too stubby for
             slender-body theory.
     """
-    body = vehicle.find_single_component(BODY_COMPONENTS, body_name)
+    _, body = vehicle.main_body(body_name)
     if body.nose_length is None:
         raise ValueError(f"Vehicle '{vehicle.name}': set nose_length on the body.")
     nose_base_diameter = body.diameter if body.nose_diameter is None else body.nose_diameter
@@ -152,6 +152,11 @@ def geometry_assumptions(vehicle: BaseVehicleConfig, geometry: RocketGeometry) -
         assumptions.append(
             f"Lifting surfaces other than fins are ignored: {', '.join(other_surfaces)}."
         )
+    attached = sorted(name for name, body in vehicle.bodies.items() if not body.is_at_origin)
+    if attached:
+        assumptions.append(f"Bodies beside the main one are ignored: {', '.join(attached)}.")
+    if any(body.is_at_origin and body.tail_length for body in vehicle.bodies.values()):
+        assumptions.append("The tail cone is ignored: the body keeps its diameter to the base.")
     if geometry.nose_base_diameter < geometry.d_ref:
         assumptions.append("Nose base narrower than the body: shoulder modeled as a step.")
     return assumptions

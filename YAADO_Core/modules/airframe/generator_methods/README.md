@@ -18,9 +18,9 @@ Without OpenVSP, run the script yourself later.
 
 The model is built from the same outer shape as the [Gmsh mesher](../mesher_methods/README.md) and the AVL vortex lattice, so OpenVSP sees the vehicle the same way. Lengths are in meters, in body axes from the nose tip: $`x`$ aft, $`y`$ to starboard, $`z`$ up.
 
-* **Body:** a fuselage geom with a point at the nose tip and circular sections along the profile. There are 16 sections along the nose, closer together at its tip and base, and one at the base. They are joined by straight lines, so the cylinder stays a cylinder. A nose narrower than the body ends in a flat ring, and the base is a flat cap.
+* **Body:** a fuselage geom with a point at the nose tip and circular sections along the profile. There are 16 sections along the nose, closer together at its tip and base, and one at the base. They are joined by straight lines, so the cylinder stays a cylinder. A nose narrower than the body ends in a flat ring, and the base is a flat cap. Pods, booms and tail cones are included.
 * **Fins:** one wing geom per fin, turned about $`x`$ to the fin's roll angle. Its root lies just inside the body, as in the mesher, so OpenVSP joins the two without slivers. `fin_roll_deg` turns every set; by default an even set is a cross.
-* **Wings:** a wing needs `root_le_from_nose`; without it, it is left out and the run says so. A wing is one geom that OpenVSP mirrors about $`y = 0`$, with its dihedral as a turn about $`x`$.
+* **Wings:** a wing needs `root_le_from_nose`; without it, it is left out and the run says so. A wing is one geom that OpenVSP mirrors about $`y = 0`$ unless it has `mirrored = false`, with its dihedral as a turn about $`x`$, and its incidence and twist in its sections.
 * **Sections:** every section is given as airfoil points: NACA sections, coordinate files, and the double wedge of a fin without an airfoil. OpenVSP fits a curve through the points, so a straight-sided section gets points along each side and its corners twice.
 
 | Input | Setting | From the TOML | Default |
@@ -47,7 +47,7 @@ vsp <vehicle>.vsp3
 
 To build it yourself, run `vspscript -script <vehicle>.vspscript` in the `artifacts/` folder, or choose File > Run Script in OpenVSP.
 
-**Checks:** OpenVSP's volume of each component is compared with YAADO's. For the body, that is the volume of its profile. For fins and wings, it is the section area times the chord squared, over the span from the root inside the body. A component more than 2% off gives a warning. A whole model more than 2% off stops the run. OpenVSP errors in the script also stop the run, with OpenVSP's message.
+**Checks:** OpenVSP's volume of each component is compared with YAADO's. For the body, that is the volume of its profile. For fins and wings, it is the section area times the chord squared, over the span from the root inside the body. A component more than 2% off gives a warning. A whole model more than 2% off stops the run. So does a body whose surface area is more than 5% off: a body that folds back on itself keeps its volume. OpenVSP errors in the script also stop the run, with OpenVSP's message.
 
 ## Verification
 
@@ -58,12 +58,13 @@ With OpenVSP 3.57.1, the volume of each model against YAADO's shape:
 | AGM-84 Harpoon example (two cross fin sets) | -0.31% | -0.32% | +0.07% | - |
 | ALVRJ example | -0.32% | -0.32% | +0.07% | - |
 | Test vehicle: hemispherical nose with a step, three NACA 0010 fins, tapered NACA 2412 wing with 4° dihedral | -0.20% | -0.28% | -0.55% | +0.90% |
+| Velis Electro example (tail cone, high wing, T-tail) | -0.40% | - | - | - |
 
 The body is short mostly by the area a 49-sided polygon misses from a circle (0.27%), which is OpenVSP's tessellation; the straight lines between the nose sections take the rest. A double-wedge fin is within 0.07% of its exact volume. Tests repeat these checks wherever OpenVSP is installed.
 
 **Limits:**
-* An axisymmetric body with a flat base; protrusions beyond `length` are left out.
-* Control surfaces are not marked, and wings have no incidence or twist.
+* Bodies of revolution; protrusions beyond `length` are left out.
+* Control surfaces are not marked.
 * Mass properties are not set; give the geoms a density in OpenVSP for its mass analysis.
 
 ## Installing OpenVSP

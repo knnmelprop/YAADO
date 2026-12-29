@@ -14,12 +14,16 @@ from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
     Degrees,
     Dimensionless,
+    Joules,
     Kilograms,
+    KilogramsPerSecond,
     Meters,
     MetersPerSecond,
     MetersPerSecond2,
+    Newtons,
     Pascals,
     Seconds,
+    Watts,
 )
 
 
@@ -350,3 +354,128 @@ class LandingDispersionResults(BaseAnalysisResults):
     apogee_curve: ApogeeCurve
     nominal_path: NominalPath
     assumptions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SpeedPoint:
+    """Level flight of an aircraft at one airspeed.
+
+    Attributes:
+        velocity: Airspeed.
+        drag: Drag, which is the thrust that level flight needs.
+        max_thrust: Largest thrust of the engines.
+        climb_rate: Steady climb rate at the largest thrust; negative where it does not suffice.
+        fuel_flow: Fuel flow in level flight, or None with batteries or too little thrust.
+        battery_power: Battery power in level flight, or None with fuel or too little thrust.
+    """
+
+    velocity: MetersPerSecond
+    drag: Newtons
+    max_thrust: Newtons
+    climb_rate: MetersPerSecond
+    fuel_flow: KilogramsPerSecond | None
+    battery_power: Watts | None
+
+
+@dataclass(frozen=True)
+class AltitudePoint:
+    """Limits of steady flight of an aircraft at one altitude.
+
+    Attributes:
+        altitude: ISA altitude.
+        stall_speed: Stall speed.
+        min_speed: Lowest speed of level flight: the stall, or the thrust.
+        max_speed: Highest speed of level flight.
+        climb_rate: Best climb rate.
+        climb_speed: Speed of the best climb rate.
+    """
+
+    altitude: Meters
+    stall_speed: MetersPerSecond
+    min_speed: MetersPerSecond
+    max_speed: MetersPerSecond
+    climb_rate: MetersPerSecond
+    climb_speed: MetersPerSecond
+
+
+@dataclass(frozen=True)
+class AircraftPerformanceResults(BaseAnalysisResults):
+    """Steady flight performance of an aircraft at its takeoff mass.
+
+    Speeds are true airspeeds. Range and endurance are None without fuel or batteries.
+
+    Attributes:
+        engines: Names of the engines.
+        altitude: ISA altitude of all results but the ceilings.
+        mass: Takeoff mass.
+        wing_loading: Weight over wing area.
+        cl_max: Largest lift coefficient.
+        stall_speed: Speed at the largest lift coefficient.
+        max_speed: Highest speed of level flight.
+        max_mach: Mach number at the highest speed.
+        climb_rate: Best climb rate.
+        climb_speed: Speed of the best climb rate.
+        climb_angle: Angle of the climb at that speed.
+        service_ceiling: Altitude where the best climb rate is 100 ft/min.
+        absolute_ceiling: Altitude where the aircraft no longer climbs.
+        max_lift_to_drag: Best glide ratio.
+        glide_speed: Speed of the best glide.
+        cruise_speed: Cruise speed.
+        cruise_lift_to_drag: Lift over drag at the cruise speed.
+        cruise_thrust: Thrust at the cruise speed.
+        cruise_throttle: Cruise thrust over the largest thrust at that speed.
+        cruise_fuel_flow: Fuel flow at the cruise speed, or None with batteries.
+        cruise_power: Battery power at the cruise speed, or None with fuel.
+        cruise_range: Range at the cruise speed.
+        cruise_endurance: Endurance at the cruise speed.
+        best_range: Largest range.
+        best_range_speed: Speed of the largest range, at takeoff mass.
+        best_endurance: Longest endurance.
+        best_endurance_speed: Speed of the longest endurance, at takeoff mass.
+        usable_fuel: Fuel without the reserve, or None with batteries.
+        usable_energy: Battery energy without the reserve, or None with fuel.
+        speeds: Level flight and climb over airspeed.
+        envelope: Limits of steady flight over altitude.
+        assumptions: Choices made where the vehicle leaves the performance open.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = (
+        "stall_speed",
+        "max_speed",
+        "climb_rate",
+        "best_range",
+        "best_endurance",
+    )
+
+    engines: tuple[str, ...]
+    altitude: Meters
+    mass: Kilograms
+    wing_loading: Pascals
+    cl_max: Dimensionless
+    stall_speed: MetersPerSecond
+    max_speed: MetersPerSecond
+    max_mach: Dimensionless
+    climb_rate: MetersPerSecond
+    climb_speed: MetersPerSecond
+    climb_angle: Degrees
+    service_ceiling: Meters
+    absolute_ceiling: Meters
+    max_lift_to_drag: Dimensionless
+    glide_speed: MetersPerSecond
+    cruise_speed: MetersPerSecond
+    cruise_lift_to_drag: Dimensionless
+    cruise_thrust: Newtons
+    cruise_throttle: Dimensionless
+    cruise_fuel_flow: KilogramsPerSecond | None
+    cruise_power: Watts | None
+    cruise_range: Meters | None
+    cruise_endurance: Seconds | None
+    best_range: Meters | None
+    best_range_speed: MetersPerSecond | None
+    best_endurance: Seconds | None
+    best_endurance_speed: MetersPerSecond | None
+    usable_fuel: Kilograms | None
+    usable_energy: Joules | None
+    speeds: tuple[SpeedPoint, ...]
+    envelope: tuple[AltitudePoint, ...]
+    assumptions: tuple[str, ...]

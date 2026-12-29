@@ -24,7 +24,13 @@ import numpy.typing as npt
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-from YAADO_Core.ComponentStore import AERO_COMPONENTS, BODY_COMPONENTS, FIN_COMPONENTS
+from YAADO_Core.ComponentStore import (
+    AERO_COMPONENTS,
+    BODY_COMPONENTS,
+    FIN_COMPONENTS,
+    WING_COMPONENTS,
+    AnyWingComponent,
+)
 from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import (
@@ -279,16 +285,42 @@ def slice_step(job: SliceJob) -> SlicedModel:
 
 
 def expected_max_radius(vehicle: BaseVehicleConfig) -> float | None:
-    """Largest radius the vehicle's body, fins and wings reach [m], or None without a body."""
+    """Largest radius the vehicle's bodies, fins and wings reach [m], or None without a main body."""
     bodies = vehicle.get_components_by_type(BODY_COMPONENTS).values()
-    if not bodies:
+    radii = [
+        (math.hypot(body.y, body.z), max(body.diameter, body.max_diameter or 0.0) / 2.0)
+        for body in bodies
+    ]
+    main = [radius for body, (_, radius) in zip(bodies, radii, strict=True) if body.is_at_origin]
+    if not main:
         return None
-    body_radius = max(max(body.diameter, body.max_diameter or 0.0) / 2.0 for body in bodies)
-    tip_radii = [
-        body_radius + surface.span if isinstance(surface, FIN_COMPONENTS) else surface.span / 2.0
+    tips = [
+        max(main) + surface.span if isinstance(surface, FIN_COMPONENTS) else _tip_radius(surface)
         for surface in vehicle.get_components_by_type(AERO_COMPONENTS).values()
     ]
-    return max([body_radius, *tip_radii])
+    return max([*(offset + radius for offset, radius in radii), *tips])
+
+
+def _tip_radius(wing: AnyWingComponent) -> float:
+    """Distance of a wing tip from the axis of the main body [m]."""
+    dihedral = math.radians(wing.dihedral)
+    return math.hypot(
+        wing.root_y + wing.panel_span * math.cos(dihedral),
+        wing.root_z + wing.panel_span * math.sin(dihedral),
+    )
+
+
+def _wing_ranges(vehicle: BaseVehicleConfig) -> list[tuple[float, float]]:
+    """First and last position of every placed wing along the vehicle [m]."""
+    return [
+        (
+            wing.root_le_from_nose + min(0.0, wing.tip_le_offset),
+            wing.root_le_from_nose
+            + max(wing.chord_root, wing.tip_le_offset + wing.taper_ratio * wing.chord_root),
+        )
+        for wing in vehicle.get_components_by_type(WING_COMPONENTS).values()
+        if wing.root_le_from_nose is not None
+    ]
 
 
 def check_envelope(
@@ -296,28 +328,37 @@ def check_envelope(
 ) -> tuple[EnvelopeCheck, ...]:
     """Compare the sliced model's length, body diameter and span with the vehicle.
 
-    The body diameter is the median equivalent diameter of the sections behind the nose,
-    so fins on less than half of the body do not change it.
+    The body diameter is the median equivalent diameter of the sections between the nose and
+    the tail cone and away from the wings, so fins on less than half of the body do not
+    change it. It is left out if pods or booms add to the sections.
 
     Args:
         model: Sliced model.
-        vehicle: Vehicle with one axisymmetric body; without one there is nothing to compare.
+        vehicle: Vehicle with one body at the origin; without one there is nothing to compare.
         tolerance: Largest accepted relative difference.
 
     Returns:
         One check per dimension that both sides have.
     """
     bodies = list(vehicle.get_components_by_type(BODY_COMPONENTS).values())
-    if len(bodies) != 1:
+    main = [body for body in bodies if body.is_at_origin]
+    if len(main) != 1:
         return ()
-    body = bodies[0]
+    body = main[0]
+    length = max(item.x_from_nose + (item.total_length or item.length) for item in bodies)
     pairs: list[tuple[str, float, float | None]] = [
-        ("length", model.length, body.total_length or body.length),
+        ("length", model.length, length),
         ("max radius", max(s.max_radius for s in model.stations), expected_max_radius(vehicle)),
     ]
-    aft = [s.equivalent_diameter for s in model.stations if s.x > (body.nose_length or 0.0)]
-    if aft:
-        pairs.append(("body diameter", float(np.median(aft)), body.diameter))
+    tail = body.length - body.tail_length if body.tail_length else math.inf
+    middle = [
+        station.equivalent_diameter
+        for station in model.stations
+        if (body.nose_length or 0.0) < station.x < tail
+        and not any(start <= station.x <= end for start, end in _wing_ranges(vehicle))
+    ]
+    if middle and len(bodies) == 1:
+        pairs.append(("body diameter", float(np.median(middle)), body.diameter))
     return tuple(
         EnvelopeCheck(
             metric=metric,

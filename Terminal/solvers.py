@@ -17,7 +17,9 @@ from YAADO_Core.ComponentStore import (
     AERO_COMPONENTS,
     BODY_COMPONENTS,
     BOOSTER_COMPONENTS,
+    PROPELLER_COMPONENTS,
     RAMJET_COMPONENTS,
+    TURBOJET_COMPONENTS,
 )
 from YAADO_Core.FlightDeck.launch_angle_optimizer import (
     DEFAULT_ANGLE_BOUNDS_DEG,
@@ -45,19 +47,28 @@ from YAADO_Core.modules.airframe.generator_methods.openvsp import OpenVSPExporte
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem
 from YAADO_Core.modules.airframe.mass_methods.inertia_buildup import (
     InertiaBuildupAnalysis,
+    format_cases_csv,
     format_mass_properties_toml,
     format_parts_csv,
     plot_breakdown,
+    plot_cg_travel,
 )
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import GmshMeshAnalysis
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
 from YAADO_Core.modules.airframe.slicer_methods import gmsh as gmsh_slicer
 from YAADO_Core.modules.airframe.slicer_methods.gmsh import GmshSliceAnalysis
 from YAADO_Core.modules.flight_dynamics.containers import (
+    AircraftPerformanceResults,
     LandingDispersionResults,
     LaunchAngleSweepPoint,
     ParachuteDescentResults,
     PointMassBoostResults,
+)
+from YAADO_Core.modules.flight_dynamics.methods.aircraft_performance import (
+    aircraft_performance,
+)
+from YAADO_Core.modules.flight_dynamics.methods.aircraft_performance.aircraft_performance import (
+    AircraftPerformanceAnalysis,
 )
 from YAADO_Core.modules.flight_dynamics.methods.landing_dispersion import (
     N_RUNS_MAX,
@@ -119,6 +130,9 @@ from YAADO_Core.modules.powerplant.motor_methods.thrust_curve import (
     format_eng,
     format_toml,
 )
+from YAADO_Core.modules.powerplant.thrust_methods.thrust_sources import (
+    propulsion_from_vehicle,
+)
 from YAADO_Core.modules.stability_control.containers import (
     AckeretFinResults,
     BarrowmanExtendedResults,
@@ -146,12 +160,17 @@ from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep impo
 )
 from YAADO_Core.modules.wind_tunnel.containers import (
     AvlResults,
+    DragBuildupResults,
     SU2ConfigResults,
     SU2Results,
     XfoilPolarResults,
 )
 from YAADO_Core.modules.wind_tunnel.methods.avl import avl_runner
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
+from YAADO_Core.modules.wind_tunnel.methods.drag_buildup import drag_buildup
+from YAADO_Core.modules.wind_tunnel.methods.drag_buildup.drag_buildup import (
+    DragBuildupAnalysis,
+)
 from YAADO_Core.modules.wind_tunnel.methods.su2 import su2_runner
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import (
     FLOW_MODELS,
@@ -394,13 +413,16 @@ def motor_file_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
 
 
 def body_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
-    """The vehicle's bodies, with their diameters."""
-    bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
-    return tuple(Choice(name, f"{name}: {body.diameter:g} m") for name, body in bodies.items())
+    """The bodies that can be the main one, with their diameters."""
+    return tuple(
+        Choice(name, f"{name}: {body.diameter:g} m")
+        for name, body in vehicle.get_components_by_type(BODY_COMPONENTS).items()
+        if body.is_at_origin
+    )
 
 
 def _body_param(description: str) -> SolverParam:
-    """The body to use when a vehicle has several."""
+    """The main body, when several start at the origin."""
     return SolverParam(
         name="body_name",
         label="Body",
@@ -439,6 +461,56 @@ def _inertia_fill_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
     )
 
 
+def _drag_params() -> tuple[SolverParam, ...]:
+    """Settings of the drag model, shared by the solvers that use it."""
+    return (
+        SolverParam(
+            name="oswald_efficiency",
+            label="Oswald Efficiency",
+            symbol="e",
+            unit="-",
+            param_type=float,
+            default=None,
+            description="Efficiency of the lift, with its viscous drag. Blank estimates it from the wing",
+            min_value=0.05,
+            max_value=1.5,
+            placeholder="estimated",
+        ),
+        SolverParam(
+            name="excrescence_fraction",
+            label="Interference, Gaps and Leaks",
+            symbol="f_ex",
+            unit="-",
+            param_type=float,
+            default=drag_buildup.DEFAULT_EXCRESCENCE_FRACTION,
+            description="Added drag, as a share of the drag of the bodies and surfaces",
+            min_value=0.0,
+            max_value=2.0,
+        ),
+        SolverParam(
+            name="transition_reynolds",
+            label="Transition Reynolds Number",
+            symbol="Re_t",
+            unit="-",
+            param_type=float,
+            default=drag_buildup.DEFAULT_TRANSITION_REYNOLDS,
+            description="Where the boundary layer turns turbulent; 0 is turbulent from the nose",
+            min_value=0.0,
+        ),
+        SolverParam(
+            name="max_laminar_fraction",
+            label="Largest Laminar Share",
+            symbol="x_t",
+            unit="-",
+            param_type=float,
+            default=drag_buildup.DEFAULT_MAX_LAMINAR_FRACTION,
+            description="Limit of the laminar share of the length of a part",
+            min_value=0.0,
+            max_value=1.0,
+        ),
+    )
+
+
 # Solvers that fly the vehicle with the 3-DOF analysis and so need a motor, a body and fins.
 _FLIGHT_SOLVER_IDS: tuple[str, ...] = (
     "point_mass_3dof_boost",
@@ -450,7 +522,7 @@ _FLIGHT_SOLVER_IDS: tuple[str, ...] = (
 
 def _first_body(vehicle: BaseVehicleConfig) -> str | None:
     """Name of the body the form preselects, or None without one."""
-    return next(iter(vehicle.get_components_by_type(BODY_COMPONENTS)), None)
+    return next((choice.value for choice in body_choices(vehicle)), None)
 
 
 def mesh_domain_choices(vehicle: BaseVehicleConfig) -> tuple[Choice, ...]:
@@ -1144,6 +1216,108 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 min_value=0.1,
                 placeholder="none",
             ),
+        ),
+    ),
+    SolverDescriptor(
+        solver_id="aircraft_performance",
+        name="Aircraft Performance",
+        discipline="FLIGHT DYNAMICS",
+        fidelity=AircraftPerformanceAnalysis.fidelity,
+        solver_cls=AircraftPerformanceAnalysis,
+        description=(
+            "Steady flight of an aircraft with turbojets or electric propellers: stall and "
+            "highest speed, climb, ceiling, best glide, range and endurance on the fuel tanks or "
+            "batteries. The drag comes from the subsonic drag buildup. Mach below 0.6."
+        ),
+        required_components_desc=(
+            "A wing with is_reference and root_le_from_nose, one axisymmetric body "
+            "(AxisymmetricBody), a total mass, and turbojets (TurbojetEngine) or electric "
+            "propellers (ElectricPropeller). Fuel tanks or batteries give range and endurance."
+        ),
+        headline_outputs=(
+            ("stall_speed", "m/s", "Stall Speed"),
+            ("max_speed", "m/s", "Highest Speed"),
+            ("climb_rate", "m/s", "Best Climb Rate"),
+            ("service_ceiling", "m", "Service Ceiling"),
+            ("max_lift_to_drag", "-", "Best Glide Ratio"),
+            ("cruise_speed", "m/s", "Cruise Speed"),
+            ("cruise_range", "m", "Range at the Cruise Speed"),
+            ("cruise_endurance", "s", "Endurance at the Cruise Speed"),
+            ("cruise_throttle", "-", "Share of the Largest Thrust in Cruise"),
+            ("best_endurance", "s", "Longest Endurance"),
+            ("best_endurance_speed", "m/s", "Speed of the Longest Endurance"),
+            ("climb_speed", "m/s", "Speed of the Best Climb"),
+            ("glide_speed", "m/s", "Speed of the Best Glide"),
+        ),
+        parameters=(
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the speeds, the climb and the cruise",
+                min_value=0.0,
+                max_value=aircraft_performance.MAX_ALTITUDE,
+            ),
+            SolverParam(
+                name="cruise_speed",
+                label="Cruise Speed",
+                symbol="V_c",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="True airspeed; blank takes the speed of the longest range",
+                min_value=1e-3,
+                placeholder="best range",
+            ),
+            SolverParam(
+                name="cl_max",
+                label="Largest Lift Coefficient",
+                symbol="CL_max",
+                unit="-",
+                param_type=float,
+                default=None,
+                description="Of the whole aircraft at the stall. Blank takes a typical value without flaps",
+                min_value=0.05,
+                max_value=6.0,
+                placeholder="typical",
+            ),
+            SolverParam(
+                name="speed_margin",
+                label="Speed Margin",
+                symbol="k_s",
+                unit="-",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_SPEED_MARGIN,
+                description="Lowest speed of climb, cruise and loiter, over the stall speed",
+                min_value=1.0,
+                max_value=5.0,
+            ),
+            SolverParam(
+                name="energy_reserve",
+                label="Fuel or Energy Reserve",
+                symbol="f_r",
+                unit="-",
+                param_type=float,
+                default=AircraftPerformanceAnalysis.DEFAULT_ENERGY_RESERVE,
+                description="Share of the fuel or battery energy that stays unused",
+                min_value=0.0,
+                max_value=0.99,
+            ),
+            SolverParam(
+                name="engines",
+                label="Engines",
+                symbol="eng",
+                unit="-",
+                param_type=str,
+                default=None,
+                description="Engines that run, separated by commas. Blank runs all of them",
+                placeholder="all",
+            ),
+            *_drag_params(),
+            _body_param("Main body, if several are at the origin"),
         ),
     ),
     SolverDescriptor(
@@ -1903,6 +2077,58 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         ),
     ),
     SolverDescriptor(
+        solver_id="drag_buildup",
+        name="Subsonic Drag Buildup",
+        discipline="AERODYNAMICS",
+        fidelity=DragBuildupAnalysis.fidelity,
+        solver_cls=DragBuildupAnalysis,
+        description=(
+            "Drag polar of an aircraft: flat plate friction with form factors on the exposed "
+            "surface of every body, wing and fin set, base drag, the drag areas of the equipment "
+            "and an estimate of the induced drag. Lists the drag of every part. Mach below 0.6."
+        ),
+        required_components_desc=(
+            "One axisymmetric body (AxisymmetricBody) and a wing with is_reference and "
+            "root_le_from_nose. A total mass gives the default speed."
+        ),
+        headline_outputs=(
+            ("cd0", "-", "Zero-Lift Drag Coefficient"),
+            ("induced_factor", "-", "Induced Drag Factor K"),
+            ("oswald_efficiency", "-", "Oswald Efficiency"),
+            ("max_lift_to_drag", "-", "Best Lift-to-Drag Ratio"),
+            ("cl_best_glide", "-", "CL of the Best Glide"),
+            ("lift_to_drag", "-", "Lift-to-Drag Ratio in Level Flight"),
+            ("velocity", "m/s", "Airspeed"),
+            ("wetted_area", "m^2", "Wetted Area"),
+        ),
+        parameters=(
+            SolverParam(
+                name="velocity",
+                label="Airspeed",
+                symbol="V",
+                unit="m/s",
+                param_type=float,
+                default=None,
+                description="Blank uses the speed of level flight at a lift coefficient of 0.5",
+                min_value=1e-3,
+                placeholder="from the mass",
+            ),
+            SolverParam(
+                name="altitude_m",
+                label="Altitude",
+                symbol="h",
+                unit="m",
+                param_type=float,
+                default=DragBuildupAnalysis.DEFAULT_ALTITUDE_M,
+                description="ISA altitude of the density and viscosity",
+                min_value=0.0,
+                max_value=20000.0,
+            ),
+            *_drag_params(),
+            _body_param("Main body, if several are at the origin"),
+        ),
+    ),
+    SolverDescriptor(
         solver_id="avl_vortex_lattice",
         name="AVL Vortex Lattice",
         discipline="AERODYNAMICS",
@@ -1919,7 +2145,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             "and chord_tip; wings need root_le_from_nose to be modeled."
         ),
         headline_outputs=(
-            ("static_margin", "cal", "Static Margin"),
+            ("static_margin", "-", "Static Margin over Reference Length"),
             ("neutral_point", "m", "Neutral Point from Nose"),
             ("moment_origin_x", "m", "Moment Reference from Nose"),
             ("cl_alpha", "1/rad", "Lift Slope CLα"),
@@ -1929,6 +2155,7 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
             ("roll_damping", "1/rad", "Roll Damping Clp"),
             ("cl_design", "-", "CL at the Design Angle"),
             ("cd_induced_design", "-", "Induced Drag at the Design Angle"),
+            ("span_efficiency", "-", "Span Efficiency at the Design Angle"),
             ("alpha_trim", "deg", "Trim Angle"),
             ("n_vortices", "-", "Vortices"),
         ),
@@ -2025,9 +2252,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m^2",
                 param_type=float,
                 default=None,
-                description="Blank uses the body's frontal area",
+                description="Blank uses the reference wing or the body's frontal area",
                 min_value=1e-9,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="ref_length",
@@ -2036,9 +2263,20 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m",
                 param_type=float,
                 default=None,
-                description="Chord and span of the moments; blank uses the body diameter (calibers)",
+                description="Chord of the pitching moment; blank uses the reference wing or the body diameter",
                 min_value=1e-9,
-                placeholder="body",
+                placeholder="vehicle",
+            ),
+            SolverParam(
+                name="ref_span",
+                label="Reference Span",
+                symbol="b_ref",
+                unit="m",
+                param_type=float,
+                default=None,
+                description="Span of the roll and yaw moments; blank uses the reference wing or the reference length",
+                min_value=1e-9,
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="cg_from_nose",
@@ -2132,9 +2370,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m^2",
                 param_type=float,
                 default=None,
-                description="Force reference, e.g. a wing area. Blank uses the body frontal area",
+                description="Force reference. Blank uses the reference wing or the body frontal area",
                 min_value=0.0,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="ref_length",
@@ -2143,9 +2381,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
                 unit="m",
                 param_type=float,
                 default=None,
-                description="Moment reference, e.g. a mean chord. Blank uses the body diameter",
+                description="Moment reference. Blank uses the reference wing's mean chord or the body diameter",
                 min_value=0.0,
-                placeholder="body",
+                placeholder="vehicle",
             ),
             SolverParam(
                 name="cg_from_nose",
@@ -2601,9 +2839,9 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
         solver_cls=InertiaBuildupAnalysis,
         description=(
             "Builds the mass, center of gravity and inertia tensor of the vehicle from its parts, "
-            "at launch and at burnout. A part's inertia comes from its TOML inertia table, or from "
-            "a simple shape: the body as a solid or a thin shell, motors as cylinders, fins and "
-            "wings as thin plates."
+            "with all, half and none of its fuel, and without its payload. A part's inertia comes "
+            "from its TOML inertia table, or from a simple shape: bodies as solids or thin shells, "
+            "motors and fuel as cylinders, fins and wings as thin plates."
         ),
         required_components_desc=(
             "One axisymmetric body (AxisymmetricBody), and parts with a mass. The total mass and "
@@ -3175,6 +3413,44 @@ REPAIRED_SOLVERS: tuple[SolverDescriptor, ...] = (
 )
 
 
+def _drag_readiness(vehicle: BaseVehicleConfig) -> tuple[bool, str]:
+    """Whether the drag of the vehicle can be built up from its parts."""
+    try:
+        model, _ = drag_buildup.drag_model_from_vehicle(vehicle, body_name=_first_body(vehicle))
+    except (KeyError, TypeError, ValueError) as exc:
+        return False, str(exc)
+    return True, f"Ready ({', '.join(part.name for part in model.parts)})"
+
+
+def _aircraft_engine_reason(vehicle: BaseVehicleConfig) -> str | None:
+    """Why a rocket solver does not fit a vehicle that only has aircraft engines, or None."""
+    engines = vehicle.get_components_by_type((*TURBOJET_COMPONENTS, *PROPELLER_COMPONENTS))
+    if not engines:
+        return None
+    return (
+        f"For rockets with a solid motor. The engine here is '{', '.join(engines)}': "
+        "use Aircraft Performance"
+    )
+
+
+def _performance_readiness(vehicle: BaseVehicleConfig) -> tuple[bool, str]:
+    """Whether the vehicle has the wing, the engine and the mass to fly level."""
+    try:
+        propulsion = propulsion_from_vehicle(vehicle)
+    except ValueError as exc:
+        return False, str(exc)
+    has_drag, reason = _drag_readiness(vehicle)
+    if not has_drag:
+        return False, reason
+    if vehicle.total_mass is None:
+        return False, "Needs the takeoff mass: set mass_properties.total_mass"
+    listed = f"Ready ({', '.join(propulsion.names)}, {vehicle.total_mass:g} kg)"
+    if propulsion.stored > 0.0:
+        return True, listed
+    missing = "battery" if propulsion.is_electric else "fuel tank"
+    return True, f"{listed}; no {missing}, so no range and endurance"
+
+
 def check_solver_compatibility(
     descriptor: SolverDescriptor,
     vehicle: BaseVehicleConfig | None,
@@ -3205,9 +3481,11 @@ def check_solver_compatibility(
         if vehicle.total_mass is None or vehicle.total_mass <= 0:
             return False, "Mass properties missing positive total_mass"
 
-        body_name = next(iter(bodies.keys()))
+        body_name = _first_body(vehicle)
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
+            if (aircraft := _aircraft_engine_reason(vehicle)) is not None:
+                return False, aircraft
             return True, f"Ready ({body_name}); no solid motor on the vehicle, so pick a motor file"
         booster_name = next(iter(boosters.keys()))
         return True, f"Ready ({booster_name}, {body_name}, {vehicle.total_mass:.1f} kg)"
@@ -3217,6 +3495,8 @@ def check_solver_compatibility(
             return False, "Mass properties missing total_mass"
         boosters = vehicle.get_components_by_type(BOOSTER_COMPONENTS)
         if not boosters:
+            if (aircraft := _aircraft_engine_reason(vehicle)) is not None:
+                return False, aircraft
             return True, "Ready; no solid motor on the vehicle, so pick a motor file"
         return True, f"Ready ({', '.join(boosters)}, {vehicle.total_mass:.1f} kg)"
 
@@ -3265,12 +3545,15 @@ def check_solver_compatibility(
         return True, f"Ready ({ramjet_name}, {ramjet.spike_half_angle:g} deg spike)"
 
     if descriptor.solver_id == "su2_decks":
-        bodies = vehicle.get_components_by_type(BODY_COMPONENTS)
-        if not bodies:
-            return True, "Ready; no body, so set the reference area and length"
-        if len(bodies) > 1:
-            return True, f"Ready; pick the body of the references among {', '.join(bodies)}"
-        body_name, body = next(iter(bodies.items()))
+        if vehicle.reference_wing is not None:
+            wing_name, wing = vehicle.reference_wing
+            return True, f"Ready ({wing_name}, area {wing.area:.3g} m^2)"
+        candidates = [choice.value for choice in body_choices(vehicle)]
+        if not candidates:
+            return True, "Ready; no main body, so set the reference area and length"
+        if len(candidates) > 1:
+            return True, f"Ready; pick the body of the references among {', '.join(candidates)}"
+        body_name, body = vehicle.main_body()
         return True, f"Ready ({body_name}, diameter {body.diameter:g} m)"
 
     if descriptor.solver_id == "su2":
@@ -3335,6 +3618,12 @@ def check_solver_compatibility(
         listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
         return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 
+    if descriptor.solver_id == "drag_buildup":
+        return _drag_readiness(vehicle)
+
+    if descriptor.solver_id == "aircraft_performance":
+        return _performance_readiness(vehicle)
+
     if descriptor.solver_id == "xfoil_polar":
         surfaces = vehicle.get_components_by_type(AERO_COMPONENTS)
         if not surfaces:
@@ -3357,7 +3646,7 @@ def check_solver_compatibility(
         )
         if not has_mass:
             return False, "No part has a mass: set mass_properties or give the parts a mass"
-        body_name = next(iter(bodies))
+        body_name = _first_body(vehicle)
         return True, f"Ready ({body_name}, {len(vehicle.all_components())} components)"
 
     if descriptor.solver_id in (
@@ -3570,6 +3859,18 @@ def _save_run_artifacts(
         _save_inertia_artifacts(logger, results)
     elif isinstance(results, XfoilPolarResults):
         _save_xfoil_artifacts(logger, results, run_sweep, cancel_token)
+    elif isinstance(results, AircraftPerformanceResults):
+        speeds, envelope = (
+            aircraft_performance.plot_speeds(results), aircraft_performance.plot_envelope(results)
+        )
+        logger.save_figure(speeds, "speeds.png", show=False)
+        logger.save_figure(envelope, "flight_envelope.png", show=False)
+        logger.save_artifact("speeds.csv", aircraft_performance.format_speeds_csv(results))
+        logger.save_artifact("envelope.csv", aircraft_performance.format_envelope_csv(results))
+    elif isinstance(results, DragBuildupResults):
+        logger.save_figure(drag_buildup.plot_breakdown(results), "drag_breakdown.png", show=False)
+        logger.save_figure(drag_buildup.plot_polar(results), "drag_polar.png", show=False)
+        logger.save_artifact("drag_parts.csv", drag_buildup.format_parts_csv(results))
     elif isinstance(results, AvlResults):
         logger.save_figure(avl_runner.plot_model(results), "avl_model.png", show=False)
         logger.save_figure(avl_runner.plot_loading(results), "loading.png", show=False)
@@ -3629,6 +3930,8 @@ def _run_warnings(results: BaseAnalysisResults) -> tuple[str, ...]:
         results,
         (
             XfoilPolarResults,
+            DragBuildupResults,
+            AircraftPerformanceResults,
             SU2ConfigResults,
             SU2Results,
             GmshSliceResults,
@@ -3757,10 +4060,13 @@ def _save_extended_artifacts(
 
 
 def _save_inertia_artifacts(logger: FlightLogger, results: InertiaBuildupResults) -> None:
-    """Save the parts table, a ready mass_properties table and the mass breakdown figure."""
+    """Save the parts and loading cases, a ready mass_properties table and the figures."""
     logger.save_artifact("parts.csv", format_parts_csv(results))
     logger.save_artifact("mass_properties.toml", format_mass_properties_toml(results))
     logger.save_figure(plot_breakdown(results), "mass_breakdown.png", show=False)
+    if len(results.cases) > 1:
+        logger.save_artifact("loading_cases.csv", format_cases_csv(results))
+        logger.save_figure(plot_cg_travel(results), "cg_travel.png", show=False)
 
 
 def _save_datcom_artifacts(

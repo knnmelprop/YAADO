@@ -46,3 +46,23 @@ def test_axisymmetric_body_negative_dimension_fails():
             "diameter": 0.3
         })
 
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"tail_length": 0.5}, "both tail_length and tail_diameter"),
+        ({"tail_length": 0.5, "tail_diameter": 0.4}, "smaller than diameter"),
+        ({"nose_length": 0.6, "tail_length": 1.5, "tail_diameter": 0.1}, "longer than the body"),
+        ({"mirrored": True}, "needs y > 0"),
+    ],
+)
+def test_impossible_tail_cones_and_pairs_are_refused(change, message):
+    """A tail cone must be complete and fit, and a pair must not coincide."""
+    with pytest.raises(ValidationError, match=message):
+        AxisymmetricBody.model_validate({"length": 2.0, "diameter": 0.3, **change})
+
+
+def test_the_main_body_is_at_the_origin():
+    """A body with a position is a pod or a boom."""
+    assert AxisymmetricBody(length=2.0, diameter=0.3).is_at_origin
+    assert not AxisymmetricBody(length=2.0, diameter=0.3, y=0.4, mirrored=True).is_at_origin

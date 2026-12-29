@@ -18,22 +18,48 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 * `SolidMotor`
 * `RamjetEngine`
 * `TurbojetEngine`
+* `ElectricPropeller` (electric motor with its propeller)
 * `InletGeometry` (nested inside `RamjetEngine` as `inlet`, not a vehicle component)
 
 **2. `aero_surfaces.py`**
 * `Fins` (radial rocket fins)
-* `Wings` (fixed-wing aircraft wings)
+* `Wings` (wings, tailplanes, V-tails and single vertical fins)
 * `ControlSurface` (nested inside fins/wings)
 
 **3. `body.py`**
-* `AxisymmetricBody` (fuselages, rocket casings)
+* `AxisymmetricBody` (fuselages, rocket casings, pods, booms)
 
 **4. `mass.py`**
 * `MassProperties` (used for distributed mass inside components, or as a global vehicle point-mass)
 * `InertiaTensor` (optional, nested inside `MassProperties` as `inertia`; `cg_y` and `cg_z` place a part beside the axis)
 
-**5. `fuels.py`**
+**5. `equipment.py`**
+* `FuelTank`, `Battery`
+* `Equipment` (payload, landing gear and anything else on board)
+
+**6. `fuels.py`**
 * `FUELS` and `find_fuel`: the fuel table with lower heating values, used by the ramjet cycle solvers
+
+### Describing an Aircraft
+
+[`VELIS_ELECTRO.toml`](../../Hangar/examples/VELIS_ELECTRO/VELIS_ELECTRO.toml) is a complete example:
+
+![The Velis Electro example in the Hangar](../../Terminal/gui/images/hangar-aircraft.png)
+
+All positions are from the nose tip of the main body: `x` aft, `y` to starboard, `z` up.
+
+| Part | How |
+| :--- | :--- |
+| Main wing | `Wings` with `is_reference = true`: its area, mean chord and span become the reference of the coefficients |
+| Vertical fin | `Wings` with `mirrored = false` and `dihedral = 90` |
+| Two vertical fins | `Wings` with `dihedral = 90` and `root_y`; `span` is twice the height of one fin |
+| V-tail | `Wings` with a `dihedral` such as 35 |
+| Twin booms, nacelle pair | `AxisymmetricBody` with `x_from_nose`, `y` and `mirrored = true` |
+| Fuel | `FuelTank`: its fuel is separate from the mass of the empty tank |
+| Landing gear, antenna | `Equipment` with a `drag_area` |
+| Payload | `Equipment` with `is_payload = true` |
+
+Without a wing marked as the reference, the frontal area and the diameter of the body are the reference, as for a rocket.
 
 ### Adding New Components
 When adding a new component (e.g. `Rotors`):

@@ -1,6 +1,6 @@
 import pytest
 
-from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, Fins
+from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, Fins, Wings
 
 
 def test_fins_with_nested_control_surfaces():
@@ -72,3 +72,38 @@ def test_fins_root_le_position_is_optional_and_non_negative():
     assert Fins(count=4, span=0.1, sweep=30.0, root_le_from_nose=1.2).root_le_from_nose == 1.2
     with pytest.raises(ValueError):
         Fins(count=4, span=0.1, sweep=30.0, root_le_from_nose=-0.1)
+
+
+WING = {"aspect_ratio": 8.0, "sweep": 10.0, "taper_ratio": 0.5, "span": 2.0, "airfoil_root": "NACA2412"}
+
+
+def test_a_wing_knows_its_planform():
+    """Area, chords and panel span follow from the span, aspect ratio and taper."""
+    wing = Wings(**WING)
+    assert wing.area == pytest.approx(0.5)
+    assert wing.chord_root == pytest.approx(2 * 0.5 / (2.0 * 1.5))
+    assert wing.panel_span == 1.0
+    assert wing.mean_aerodynamic_chord == pytest.approx(wing.chord_root * 7.0 / 9.0)
+    assert Wings(**WING, mirrored=False).panel_span == 2.0
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"dihedral": 90.0}, "mirrored = false"),
+        ({"root_y": -0.1}, "starboard root"),
+        ({"dihedral": 91.0}, "less than or equal to 90"),
+        ({"is_reference": True, "mirrored": False}, "is_reference needs"),
+        ({"is_reference": True, "dihedral": 60.0}, "is_reference needs"),
+    ],
+)
+def test_impossible_wings_are_refused(change, message):
+    """Halves that coincide or cross, and references without a real span."""
+    with pytest.raises(ValueError, match=message):
+        Wings(**{**WING, **change})
+
+
+def test_vertical_surfaces_are_allowed():
+    """One central fin, or a pair beside the symmetry plane."""
+    assert Wings(**WING, dihedral=90.0, mirrored=False).dihedral == 90.0
+    assert Wings(**WING, dihedral=90.0, root_y=0.3).mirrored

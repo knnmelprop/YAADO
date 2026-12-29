@@ -130,8 +130,8 @@ def test_symmetric_sections_are_flat_plates_without_a_file() -> None:
 
 def test_the_body_profile_runs_round_from_the_base(tmp_path: Path) -> None:
     model = _model(_vehicle(tail=FINS))
-    assert model.body is not None
-    rows = [tuple(map(float, row.split())) for row in format_body_file(model.body).splitlines()[1:]]
+    (body,) = model.bodies
+    rows = [tuple(map(float, row.split())) for row in format_body_file(body).splitlines()[1:]]
     assert rows[0] == (2.0, 0.1)
     assert rows[-1] == (2.0, -0.1)
     assert min(rows) == (0.0, 0.0)
@@ -140,7 +140,7 @@ def test_the_body_profile_runs_round_from_the_base(tmp_path: Path) -> None:
     assert (tmp_path / "tube_body.dat").is_file()
 
     no_body = _model(_vehicle(tail=FINS), include_body=False)
-    assert no_body.body is None
+    assert no_body.bodies == ()
     assert "BODY" not in format_avl_deck(no_body)
 
 
@@ -159,5 +159,5 @@ def test_the_harpoon_deck_has_both_fin_sets_and_the_body() -> None:
     model = _model(BaseVehicleConfig.from_toml(HARPOON))
     assert len(model.surface_names) == 8
     assert {surface.component for surface in model.surfaces} == {"mid_body_wings", "aft_control_fins"}
-    assert model.body is not None and model.body.name == "fuselage"
+    assert [body.name for body in model.bodies] == ["fuselage"]
     assert model.n_vortices < 1000

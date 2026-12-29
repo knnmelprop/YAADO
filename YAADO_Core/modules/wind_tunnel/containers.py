@@ -7,7 +7,6 @@ from typing import ClassVar
 
 from YAADO_Core.Foundation.analysis_base import BaseAnalysisResults
 from YAADO_Core.Foundation.units import (
-    Calibers,
     Degrees,
     Dimensionless,
     Kelvin,
@@ -454,6 +453,21 @@ class AvlLatticeSurface:
 
 
 @dataclass(frozen=True)
+class AvlBodyOutline:
+    """A body of the AVL model.
+
+    Attributes:
+        name: AVL body name.
+        nose_tip: Position of its nose tip.
+        profile: (x, radius) from its own nose tip to the base.
+    """
+
+    name: str
+    nose_tip: tuple[Meters, Meters, Meters]
+    profile: tuple[tuple[Meters, Meters], ...]
+
+
+@dataclass(frozen=True)
 class AvlResults(BaseAnalysisResults):
     """AVL vortex-lattice aerodynamics of a vehicle at one Mach number.
 
@@ -464,13 +478,17 @@ class AvlResults(BaseAnalysisResults):
         mach: Mach number of the Prandtl-Glauert correction.
         alpha_design: Angle of attack of the derivatives and the loading.
         ref_area: Force reference area.
-        ref_length: Reference chord and span of the moment coefficients.
+        ref_length: Reference chord of the pitching moment and of the static margin.
+        ref_span: Reference span of the rolling and yawing moments.
+        reference_wing: Wing that gives the references, or None for the body or the settings.
         moment_origin_x: Moment reference point from the nose tip.
+        moment_origin_z: Height of the moment reference point.
         cl_alpha: Lift slope.
         cm_alpha: Pitching moment slope.
         neutral_point: Neutral point from the nose tip.
         static_margin: Neutral point behind the moment reference point, over the
-            reference length: calibers with the body diameter as reference.
+            reference length: calibers with the body diameter, or a share of the mean chord
+            with a reference wing.
         cy_beta: Side force per sideslip.
         roll_beta: Rolling moment per sideslip.
         yaw_beta: Yawing moment per sideslip.
@@ -480,15 +498,16 @@ class AvlResults(BaseAnalysisResults):
         cl_design: Lift coefficient at the design angle.
         cd_induced_design: Induced drag coefficient at the design angle.
         cm_design: Pitching moment coefficient at the design angle.
+        span_efficiency: Lift coefficient squared over pi, the aspect ratio of the
+            references and the induced drag, or None without a reference wing.
         alpha_trim: Angle of attack where the pitching moment changes sign in the sweep,
             or None if it does not.
         n_vortices: Horseshoe vortices of the lattice.
         n_surfaces: AVL surfaces, mirrored halves included.
-        body: Body component in the model, or None if it was left out.
+        bodies: Bodies in the model, the main one first; empty if they were left out.
         sweep: Coefficients at every angle of attack.
         controls: Derivatives of every control variable.
         lattice: Lattice of every surface.
-        body_profile: (x, radius) of the AVL body from the nose tip to the base.
         deck_file: Name of the AVL geometry deck.
         assumptions: Conditions that limit how far the results can be trusted.
     """
@@ -499,11 +518,14 @@ class AvlResults(BaseAnalysisResults):
     alpha_design: Degrees
     ref_area: SquareMeters
     ref_length: Meters
+    ref_span: Meters
+    reference_wing: str | None
     moment_origin_x: Meters
+    moment_origin_z: Meters
     cl_alpha: PerRadian
     cm_alpha: PerRadian
     neutral_point: Meters
-    static_margin: Calibers
+    static_margin: Dimensionless
     cy_beta: PerRadian
     roll_beta: PerRadian
     yaw_beta: PerRadian
@@ -513,13 +535,81 @@ class AvlResults(BaseAnalysisResults):
     cl_design: Dimensionless
     cd_induced_design: Dimensionless
     cm_design: Dimensionless
+    span_efficiency: Dimensionless | None
     alpha_trim: Degrees | None
     n_vortices: int
     n_surfaces: int
-    body: str | None
+    bodies: tuple[AvlBodyOutline, ...]
     sweep: tuple[AvlSweepPoint, ...]
     controls: tuple[AvlControlDerivatives, ...]
     lattice: tuple[AvlLatticeSurface, ...]
-    body_profile: tuple[tuple[Meters, Meters], ...]
     deck_file: str
+    assumptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DragPart:
+    """Zero-lift drag of one part.
+
+    Attributes:
+        name: Component name, or what the drag comes from.
+        drag_area: Drag over dynamic pressure: friction, form and base drag together.
+        wetted_area: Surface in the airflow, 0 where the drag area is given.
+        reynolds: Reynolds number over the length of the part.
+        friction_coefficient: Mean friction coefficient of its surface.
+        form_factor: Drag over that of a flat plate with its surface.
+        base_drag_area: Part of the drag area that the flat base makes.
+    """
+
+    name: str
+    drag_area: SquareMeters
+    wetted_area: SquareMeters = 0.0
+    reynolds: Dimensionless = 0.0
+    friction_coefficient: Dimensionless = 0.0
+    form_factor: Dimensionless = 0.0
+    base_drag_area: SquareMeters = 0.0
+
+
+@dataclass(frozen=True)
+class DragBuildupResults(BaseAnalysisResults):
+    """Subsonic drag polar of an aircraft and the zero-lift drag of its parts.
+
+    Attributes:
+        velocity: Airspeed.
+        altitude: ISA altitude.
+        mach: Mach number.
+        ref_area: Area of the reference wing.
+        aspect_ratio: Aspect ratio of the reference wing.
+        wetted_area: Surface in the airflow.
+        cd0: Zero-lift drag coefficient.
+        drag_area: Zero-lift drag over dynamic pressure.
+        oswald_efficiency: Oswald efficiency of the drag that grows with lift.
+        induced_factor: Factor of the lift coefficient squared in the drag coefficient.
+        cl_level: Lift coefficient in level flight, or None without a vehicle mass.
+        cd_level: Drag coefficient in level flight.
+        lift_to_drag: Lift over drag in level flight.
+        max_lift_to_drag: Largest lift over drag, which is the best glide ratio.
+        cl_best_glide: Lift coefficient of the best glide.
+        parts: Zero-lift drag of every part.
+        assumptions: Choices made where the vehicle leaves the drag open.
+    """
+
+    HEADLINE_METRICS: ClassVar[tuple[str, ...]] = ("cd0", "oswald_efficiency", "max_lift_to_drag")
+
+    velocity: MetersPerSecond
+    altitude: Meters
+    mach: Dimensionless
+    ref_area: SquareMeters
+    aspect_ratio: Dimensionless
+    wetted_area: SquareMeters
+    cd0: Dimensionless
+    drag_area: SquareMeters
+    oswald_efficiency: Dimensionless
+    induced_factor: Dimensionless
+    cl_level: Dimensionless | None
+    cd_level: Dimensionless | None
+    lift_to_drag: Dimensionless | None
+    max_lift_to_drag: Dimensionless
+    cl_best_glide: Dimensionless
+    parts: tuple[DragPart, ...]
     assumptions: tuple[str, ...]
