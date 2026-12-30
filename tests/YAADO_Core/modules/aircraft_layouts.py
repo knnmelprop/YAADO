@@ -1,4 +1,4 @@
-"""Small made-up aircraft of six layouts, so that no solver fits one of them only."""
+"""Small made-up aircraft of seven layouts, so that no solver fits one of them only."""
 
 from __future__ import annotations
 
@@ -71,6 +71,25 @@ LAYOUTS: dict[str, dict[str, dict[str, Any]]] = {
                 **VERTICAL, "mirrored": True, "root_le_from_nose": 1.33, "root_y": 1.17,
                 "root_z": 0.05, "aspect_ratio": 3.2, "span": 0.5,
             },
+        },
+    },
+    "cranked": {
+        "bodies": {"fuselage": FUSELAGE},
+        "aero_surfaces": {
+            # A constant chord, a tapered part with more dihedral, and winglets.
+            "wing": {
+                **WING,
+                "taper_ratio": 0.35,
+                "breaks": [
+                    {"span_fraction": 0.4, "chord_ratio": 1.0, "sweep": 6.0, "dihedral": 6.0,
+                     "airfoil": "NACA2410"},
+                    {"span_fraction": 0.9, "chord_ratio": 0.6, "sweep": 25.0, "dihedral": 70.0,
+                     "twist": -2.0, "airfoil": "NACA0010"},
+                ],
+                "airfoil_tip": "NACA0010",
+            },
+            "tailplane": TAILPLANE,
+            "fin": VERTICAL,
         },
     },
     "tailless": {

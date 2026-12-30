@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from YAADO_Core.modules.airframe.generator_methods.openvsp import (
     OpenVSPError,
     OpenVSPExporter,
     VspPanel,
+    VspSpan,
     airfoil_points,
     body_stations,
     build_vspscript,
@@ -76,7 +78,7 @@ def test_every_fin_is_a_geom_turned_to_its_angle_with_its_root_inside_the_body()
         assert not panel.mirrored
         _, y, z = panel.root_le
         assert math.hypot(y, z) < 0.1  # just inside the body
-        assert panel.span > 0.15
+        assert len(panel.spans) == 1 and panel.spans[0].length > 0.15
 
 
 def test_rotations_stay_within_the_range_openvsp_accepts() -> None:
@@ -90,8 +92,22 @@ def test_a_wing_is_one_mirrored_geom_with_its_dihedral() -> None:
     assert wing.name == "main" and wing.mirrored
     assert wing.rotation == pytest.approx(4.0)
     assert wing.root_le == (0.6, 0.0, 0.0)
-    assert wing.span == pytest.approx(0.8)  # half the span, along the wing
-    assert wing.root_section.name != wing.tip_section.name
+    (only,) = wing.spans
+    assert only.length == pytest.approx(0.8)  # half the span, along the wing
+    assert wing.root_section.name != only.tip_section.name
+
+
+def test_a_wing_with_breaks_is_one_geom_with_a_part_per_station() -> None:
+    breaks = [
+        {"span_fraction": 0.25, "chord_ratio": 1.0, "sweep": 0.0},
+        {"span_fraction": 0.75, "chord_ratio": 0.8, "sweep": 20.0, "dihedral": 60.0},
+    ]
+    shape = outer_shape_from_vehicle(_vehicle(main={**WING, "sweep": 0.0, "breaks": breaks}))
+    (wing,) = vsp_panels(shape)
+    assert [part.length for part in wing.spans] == pytest.approx([0.2, 0.4, 0.2])
+    assert [part.dihedral for part in wing.spans] == pytest.approx([0.0, 0.0, 56.0])
+    script = build_vspscript(shape, (wing,))
+    assert script.count("    AddSpan( wing_0, ") == 3
 
 
 def test_a_double_wedge_gets_points_along_its_sides_and_a_sharp_corner() -> None:
@@ -105,10 +121,12 @@ def test_a_double_wedge_gets_points_along_its_sides_and_a_sharp_corner() -> None
 
 def test_the_volume_of_a_rectangular_fin() -> None:
     section = double_wedge(0.04)
-    panel = VspPanel("fin", "fin", (0.0, 0.0, 0.0), 0.0, 0.3, 0.2, 0.2, 0.0, section, section, False)
+    span = VspSpan(length=0.3, tip_chord=0.2, sweep=0.0, dihedral=0.0, tip_section=section)
+    panel = VspPanel("fin", "fin", (0.0, 0.0, 0.0), 0.0, 0.2, section, (span,), False)
     assert panel_volume(panel) == pytest.approx(0.3 * 0.2**2 * 0.02)
-    mirrored = VspPanel("wing", "wing", (0.0, 0.0, 0.0), 0.0, 0.3, 0.2, 0.2, 0.0, section, section, True)
-    assert panel_volume(mirrored) == pytest.approx(2.0 * panel_volume(panel))
+    assert panel_volume(replace(panel, mirrored=True)) == pytest.approx(2.0 * panel_volume(panel))
+    longer = replace(panel, spans=(span, span))
+    assert panel_volume(longer) == pytest.approx(2.0 * panel_volume(panel))
 
 
 def test_the_script_builds_saves_measures_and_exports_the_model() -> None:
@@ -117,7 +135,7 @@ def test_the_script_builds_saves_measures_and_exports_the_model() -> None:
     assert script.startswith("// Test Rocket: OpenVSP model written by YAADO.")
     assert 'AddGeom( "FUSELAGE", "" )' in script
     assert 'AddBody( "tube", 0, 0, 0,' in script
-    assert script.count('    AddPanel( "') == 4
+    assert script.count(' = AddPanel( "') == 4
     assert 'AddPanel( "main", 0.6, 0, 0, 4,' in script
     assert script.count("array<vec3d> section_") == 6  # NACA 0010, 2412 and 2410, upper and lower
     assert 'WriteVSPFile( "Test_Rocket.vsp3", SET_ALL );' in script

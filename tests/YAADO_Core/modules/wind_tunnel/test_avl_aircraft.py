@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from tests.YAADO_Core.modules.aircraft_layouts import (
@@ -49,6 +51,29 @@ def test_incidence_acts_like_an_angle_of_attack() -> None:
         "tailless", alpha=0.0, include_body=False, aero_surfaces={"wing": {**FLAT, "incidence": 3.0}}
     )
     assert turned.cl_design == pytest.approx(parallel.cl_design, rel=0.01)
+
+
+def test_a_break_that_changes_nothing_keeps_the_results() -> None:
+    crank = {"span_fraction": 0.5, "chord_ratio": 0.8, "sweep": 0.0}
+    plain, broken = (
+        _solve("tailless", include_body=False, aero_surfaces={"wing": {**FLAT, "breaks": breaks}})
+        for breaks in ([], [crank])
+    )
+    assert broken.cl_alpha == pytest.approx(plain.cl_alpha, rel=0.005)
+    assert broken.neutral_point == pytest.approx(plain.neutral_point, abs=1e-3)
+
+
+def test_winglets_lower_the_induced_drag() -> None:
+    winglet = {"span_fraction": 0.9, "chord_ratio": 0.64, "sweep": 0.0, "dihedral": 80.0}
+    flat, turned = (
+        _solve("tailless", include_body=False, aero_surfaces={"wing": {**FLAT, "breaks": breaks}})
+        for breaks in ([], [winglet])
+    )
+    width = 0.9 + 0.1 * math.cos(math.radians(80.0))
+    lift, drag = turned.cl_design, turned.sweep[-1].cd_induced
+    # Better than a flat wing as wide as the one with winglets.
+    flat_factor = flat.sweep[-1].cd_induced / flat.cl_design**2
+    assert flat_factor < drag / lift**2 < 0.95 * flat_factor / width**2
 
 
 def test_a_vertical_fin_gives_yaw_stiffness_and_no_lift() -> None:

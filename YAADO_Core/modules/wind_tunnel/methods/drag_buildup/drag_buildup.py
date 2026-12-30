@@ -211,7 +211,9 @@ def drag_model_from_vehicle(
     aspect_ratio = wing.span**2 / wing.area
     # The fuselage carries less lift than the wing it replaces.
     body = 1.0 - 2.0 * (2.0 * shape.body.radius / wing.span) ** 2
-    efficiency = body * theoretical_span_efficiency(aspect_ratio, wing.taper_ratio, wing.sweep)
+    efficiency = body * theoretical_span_efficiency(
+        aspect_ratio, wing.equivalent_taper_ratio, wing.mean_sweep
+    )
     equipment = tuple(
         (key, item.drag_area) for key, item in vehicle.get_components_by_type(CARGO_COMPONENTS).items()
     )

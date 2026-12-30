@@ -187,7 +187,7 @@ class VehicleFactory:
         wing = _suave().Components.Wings.Wing()
         wing.tag = tag
         wing.aspect_ratio = component.aspect_ratio
-        wing.sweeps.quarter_chord = math.radians(component.sweep)
+        wing.sweeps.quarter_chord = math.radians(component.mean_sweep)
         wing.taper = component.taper_ratio
         wing.spans.projected = component.span
         wing.dihedral = math.radians(component.dihedral)

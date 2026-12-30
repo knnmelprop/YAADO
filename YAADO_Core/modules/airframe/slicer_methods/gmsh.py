@@ -303,10 +303,9 @@ def expected_max_radius(vehicle: BaseVehicleConfig) -> float | None:
 
 def _tip_radius(wing: AnyWingComponent) -> float:
     """Distance of a wing tip from the axis of the main body [m]."""
-    dihedral = math.radians(wing.dihedral)
-    return math.hypot(
-        wing.root_y + wing.panel_span * math.cos(dihedral),
-        wing.root_z + wing.panel_span * math.sin(dihedral),
+    return max(
+        math.hypot(wing.root_y + station.y_offset, wing.root_z + station.z_offset)
+        for station in wing.stations
     )
 
 
@@ -314,9 +313,9 @@ def _wing_ranges(vehicle: BaseVehicleConfig) -> list[tuple[float, float]]:
     """First and last position of every placed wing along the vehicle [m]."""
     return [
         (
-            wing.root_le_from_nose + min(0.0, wing.tip_le_offset),
+            wing.root_le_from_nose + min(station.le_offset for station in wing.stations),
             wing.root_le_from_nose
-            + max(wing.chord_root, wing.tip_le_offset + wing.taper_ratio * wing.chord_root),
+            + max(station.le_offset + station.chord for station in wing.stations),
         )
         for wing in vehicle.get_components_by_type(WING_COMPONENTS).values()
         if wing.root_le_from_nose is not None

@@ -253,44 +253,49 @@ def _point(panel: Panel, fraction: float) -> tuple[float, float, float]:
 
 
 def _sections(
-    panel: Panel,
+    panels: tuple[Panel, ...],
     vehicle: BaseVehicleConfig,
     control_names: dict[str, str],
     carry_through: bool,
     n_span: int,
     assumptions: list[str],
 ) -> tuple[AvlSection, ...]:
-    """Root, tip, and the ends of every control surface of a panel.
+    """Root, breaks, tip, and the ends of every control surface of a fin or wing half.
 
     With ``carry_through``, a fin continues inside the body to the axis with its root chord.
     The spanwise vortices are shared out over the intervals between sections by length,
     each with cosine spacing, so they gather at the root, the tip and the control edges.
     """
-    component = vehicle.get_component(panel.surface, expected_type=AERO_COMPONENTS)
+    first = panels[0]
+    component = vehicle.get_component(first.surface, expected_type=AERO_COMPONENTS)
     controls = component.control_surfaces
-    fractions = sorted(
-        {0.0, 1.0}
-        | {control.span_fraction_start for control in controls}
-        | {control.span_fraction_end for control in controls}
-    )
-    same_airfoil = panel.root_section.name == panel.tip_section.name
-    if not same_airfoil and len(fractions) > 2:
+    joints = {0.0, *(panel.outer_fraction for panel in panels)}
+    ends = {
+        end for control in controls for end in (control.span_fraction_start, control.span_fraction_end)
+    }
+    if any(
+        panel.root_section.name != panel.tip_section.name
+        and any(panel.inner_fraction < end < panel.outer_fraction for end in ends)
+        for panel in panels
+    ):
         assumptions.append(
-            f"'{panel.surface}' changes airfoil from root to tip: sections at the control "
+            f"'{first.surface}' changes airfoil along the span: sections at the control "
             "surface ends take the nearer one."
         )
     sections: list[AvlSection] = []
-    if carry_through and not panel.is_wing and panel.root_offset > 0.0:
+    if carry_through and not first.is_wing and first.root_offset > 0.0:
         sections.append(
             AvlSection(
-                leading_edge=(panel.root_le, 0.0, 0.0),
-                chord=panel.root_chord,
-                airfoil_file=_airfoil_file(panel.root_section),
+                leading_edge=(first.root_le, 0.0, 0.0),
+                chord=first.root_chord,
+                airfoil_file=_airfoil_file(first.root_section),
                 controls=(),
                 n_span=0,
             )
         )
-    for fraction in fractions:
+    for along in sorted(joints | ends):
+        panel = next(panel for panel in panels if along <= panel.outer_fraction)
+        fraction = (along - panel.inner_fraction) / (panel.outer_fraction - panel.inner_fraction)
         on_section = tuple(
             AvlControl(
                 name=control_names[control.name],
@@ -301,7 +306,7 @@ def _sections(
                 mirror_sign=-1.0 if control.function in ("aileron", "rudder") else 1.0,
             )
             for control in controls
-            if control.span_fraction_start <= fraction <= control.span_fraction_end
+            if control.span_fraction_start <= along <= control.span_fraction_end
             and control.span_fraction_start < control.span_fraction_end
             and abs(_control_gain(control.function, panel)) > _ZERO_GAIN
         )
@@ -380,13 +385,20 @@ def avl_model_from_shape(
     wings = [panel for panel in shape.panels if panel.is_wing and not panel.is_port]
     fins = [panel for panel in shape.panels if not panel.is_wing]
     panels = fins + wings
+    # The panels between the breaks of one wing are one AVL surface.
+    halves = [(fin,) for fin in fins] + [
+        tuple(panel for panel in wings if panel.surface == name)
+        for name in dict.fromkeys(panel.surface for panel in wings)
+    ]
     mirrored = {panel.surface for panel in shape.panels if panel.is_port}
 
-    def span_of(panel: Panel) -> float:
-        """Length of the AVL surface of a panel along its span."""
-        return panel.tip_offset - (0.0 if carry_through else panel.root_offset)
+    def span_of(half: tuple[Panel, ...]) -> float:
+        """Length of the AVL surface of a fin or wing half along its span."""
+        return sum(
+            panel.tip_offset - (0.0 if carry_through else panel.root_offset) for panel in half
+        )
 
-    longest = max((span_of(panel) for panel in panels), default=0.0)
+    longest = max((span_of(half) for half in halves), default=0.0)
 
     control_names = _control_names(
         [
@@ -400,8 +412,9 @@ def avl_model_from_shape(
     )
     surfaces: list[AvlSurface] = []
     fin_numbers: dict[str, int] = {}
-    for panel in panels:
-        n_span = max(MIN_SPANWISE, round(spanwise_vortices * span_of(panel) / longest))
+    for half in halves:
+        panel = half[0]
+        n_span = max(MIN_SPANWISE, round(spanwise_vortices * span_of(half) / longest))
         if panel.is_wing:
             name = panel.surface
         else:
@@ -414,7 +427,7 @@ def avl_model_from_shape(
                 n_chord=chordwise_vortices,
                 mirrored=panel.surface in mirrored,
                 sections=_sections(
-                    panel, vehicle, control_names, carry_through, n_span, assumptions
+                    half, vehicle, control_names, carry_through, n_span, assumptions
                 ),
             )
         )

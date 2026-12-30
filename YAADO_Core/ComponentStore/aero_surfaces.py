@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import itertools
 import math
+from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -13,6 +15,8 @@ from .mass import MassProperties
 
 #: Steepest dihedral of a wing whose area and span can be the vehicle's reference [deg].
 MAX_REFERENCE_DIHEDRAL = 45.0
+#: Largest mean aerodynamic chord over mean chord of a trapezoid: that of a pointed one.
+_POINTED_CHORD_RATIO = 4.0 / 3.0
 
 
 class ControlSurface(BaseModel):
@@ -68,6 +72,95 @@ class ControlSurface(BaseModel):
         description='''Maximum physical deflection angle in degrees. (> 0)'''
     )
 
+class WingBreak(BaseModel):
+    """Station between the root and the tip of a wing where its shape changes.
+
+    Between stations the edges are straight, so a break makes a cranked wing, a swept tip
+    or a winglet.
+
+    Attributes:
+        span_fraction: Position over the length from root to tip. (Range: 0 to 1)
+        chord_ratio: Chord over the root chord. (> 0)
+        sweep: Quarter-chord sweep outboard of the break in degrees. (Range: -45 to 70)
+        dihedral: Dihedral outboard of the break in degrees. Defaults to the one inboard of
+            it. (Range: -90 to 90)
+        twist: Angle of the chord to the root chord in degrees; washout is negative.
+            Defaults to 0. (Range: -15 to 15)
+        airfoil: Airfoil designation. Defaults to the one of the station inboard of it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    UNITS: ClassVar[dict[str, str]] = {
+        "sweep": "deg",
+        "dihedral": "deg",
+        "twist": "deg",
+    }
+
+    span_fraction: float = Field(
+        gt=0.0,
+        lt=1.0,
+        examples=[0.4],
+        description='''Position over the length from root to tip. (Range: 0 to 1)'''
+    )
+    chord_ratio: float = Field(
+        gt=0.0,
+        le=5.0,
+        examples=[1.0],
+        description='''Chord over the root chord. (> 0)'''
+    )
+    sweep: float = Field(
+        ge=-45.0,
+        le=70.0,
+        examples=[5.0],
+        description='''Quarter-chord sweep outboard of the break in degrees. (Range: -45 to 70)'''
+    )
+    dihedral: float | None = Field(
+        default=None,
+        ge=-90.0,
+        le=90.0,
+        examples=[5.0],
+        description='''Dihedral outboard of the break in degrees. Defaults to the one inboard of it. (Range: -90 to 90)'''
+    )
+    twist: float = Field(
+        default=0.0,
+        ge=-15.0,
+        le=15.0,
+        examples=[0.0],
+        description='''Angle of the chord to the root chord in degrees; washout is negative. Defaults to 0. (Range: -15 to 15)'''
+    )
+    airfoil: str | None = Field(
+        default=None,
+        examples=["NACA2412"],
+        description='''Airfoil designation. Defaults to the one of the station inboard of it.'''
+    )
+
+
+@dataclass(frozen=True)
+class WingStation:
+    """Section of a wing at its root, a break or its tip.
+
+    Attributes:
+        span_fraction: Position over the length from root to tip.
+        chord: Chord [m].
+        le_offset: Distance of the leading edge behind that of the root [m].
+        y_offset: Distance from the root across the vehicle [m].
+        z_offset: Height above the root [m].
+        dihedral: Dihedral outboard of the station, or inboard of the tip [deg].
+        twist: Angle of the chord to the root chord [deg].
+        airfoil: Airfoil designation.
+    """
+
+    span_fraction: float
+    chord: float
+    le_offset: float
+    y_offset: float
+    z_offset: float
+    dihedral: float
+    twist: float
+    airfoil: str
+
+
 class Wings(BaseModel):
     """Lifting surface of an aircraft: a wing, a tailplane, a V-tail or a vertical fin.
 
@@ -80,14 +173,15 @@ class Wings(BaseModel):
 
     Attributes:
         aspect_ratio: Aspect ratio b^2/S. (> 0)
-        sweep: Quarter-chord sweep in degrees. (Range: -10 to 70)
+        sweep: Quarter-chord sweep in degrees, up to the first break if there is one.
+            (Range: -45 to 70)
         taper_ratio: Tip/root chord ratio. (Range: 0 to 1)
         span: Span in meters, measured along the surface from root to tip, of both halves
             together if it is mirrored: twice the height of one fin of a pair. (> 0)
         mirrored: Whether a second, equal half is on the other side of the symmetry plane.
             Defaults to True.
-        dihedral: Dihedral angle in degrees. 90 points a surface straight up, -90 straight
-            down. (Range: -90 to 90)
+        dihedral: Dihedral angle in degrees, up to the first break if there is one. 90 points
+            a surface straight up, -90 straight down. (Range: -90 to 90)
         airfoil_root: Root airfoil designation (e.g. "NACA2412").
         airfoil_tip: Tip airfoil designation. Defaults to root airfoil if omitted.
         root_le_from_nose: Axial position of the root leading edge, measured from the nose
@@ -102,6 +196,8 @@ class Wings(BaseModel):
         is_reference: Whether the area, mean chord and span of this wing are the reference
             of the vehicle's coefficients, as for an aircraft. Defaults to False: the
             body's frontal area and diameter, as for a rocket.
+        breaks: Stations between root and tip where the chord, sweep, dihedral, twist or
+            airfoil changes, from the root outward. Defaults to none: one trapezoid.
         control_surfaces: List of control surfaces attached to the wing.
         mass: Mass Properties
     """
@@ -130,10 +226,10 @@ class Wings(BaseModel):
     )
     
     sweep: float = Field(
-        ge=-10.0, 
+        ge=-45.0,
         le=70.0,
         examples=[45.0],
-        description='''Quarter-chord sweep in degrees. (Range: -10 to 70)'''
+        description='''Quarter-chord sweep in degrees, up to the first break if there is one. (Range: -45 to 70)'''
     )
     
     taper_ratio: float = Field(
@@ -160,7 +256,7 @@ class Wings(BaseModel):
         ge=-90.0,
         le=90.0,
         examples=[0.0],
-        description='''Dihedral angle in degrees. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)'''
+        description='''Dihedral angle in degrees, up to the first break if there is one. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)'''
     )
     
     airfoil_root: str = Field(
@@ -215,6 +311,12 @@ class Wings(BaseModel):
         description='''Whether the area, mean chord and span of this wing are the reference of the vehicle's coefficients, as for an aircraft. Defaults to False: the body's frontal area and diameter, as for a rocket.'''
     )
     
+    breaks: list[WingBreak] = Field(
+        default_factory=list,
+        examples=[[]],
+        description='''Stations between root and tip where the chord, sweep, dihedral, twist or airfoil changes, from the root outward. Defaults to none: one trapezoid.'''
+    )
+
     control_surfaces: list[ControlSurface] = Field(
         default_factory=list,
         examples=[[]],
@@ -240,33 +342,103 @@ class Wings(BaseModel):
         return self.span**2 / self.aspect_ratio
 
     @property
-    def chord_root(self) -> float:
-        """Root chord of the trapezoidal planform [m]."""
-        return 2.0 * self.area / (self.span * (1.0 + self.taper_ratio))
-
-    @property
     def panel_span(self) -> float:
         """Length from root to tip along the surface [m]."""
         return self.span / 2.0 if self.mirrored else self.span
 
     @property
+    def chord_root(self) -> float:
+        """Root chord [m]."""
+        fractions = [0.0, *(item.span_fraction for item in self.breaks), 1.0]
+        ratios = [1.0, *(item.chord_ratio for item in self.breaks), self.taper_ratio]
+        mean_ratio = sum(
+            0.5 * (inner + outer) * (end - start)
+            for (start, end), (inner, outer) in zip(
+                itertools.pairwise(fractions), itertools.pairwise(ratios), strict=True
+            )
+        )
+        return self.area / (self.span * mean_ratio)
+
+    @property
+    def stations(self) -> tuple[WingStation, ...]:
+        """Sections at the root, at every break and at the tip."""
+        root_chord = self.chord_root
+        sweep, dihedral, airfoil = self.sweep, self.dihedral, self.airfoil_root
+        stations = [WingStation(0.0, root_chord, 0.0, 0.0, 0.0, dihedral, 0.0, airfoil)]
+        ends = [(item.span_fraction, item.chord_ratio, item.twist) for item in self.breaks]
+        for index, (fraction, ratio, twist) in enumerate([*ends, (1.0, self.taper_ratio, self.twist)]):
+            last = stations[-1]
+            length = (fraction - last.span_fraction) * self.panel_span
+            chord = ratio * root_chord
+            le_offset = last.le_offset + 0.25 * (last.chord - chord)
+            le_offset += length * math.tan(math.radians(sweep))
+            y_offset = last.y_offset + length * math.cos(math.radians(dihedral))
+            z_offset = last.z_offset + length * math.sin(math.radians(dihedral))
+            if index < len(self.breaks):
+                item = self.breaks[index]
+                sweep, airfoil = item.sweep, item.airfoil or airfoil
+                dihedral = dihedral if item.dihedral is None else item.dihedral
+            else:
+                airfoil = self.airfoil_tip or airfoil
+            stations.append(
+                WingStation(
+                    fraction, chord, le_offset, y_offset, z_offset, dihedral, twist, airfoil
+                )
+            )
+        return tuple(stations)
+
+    @property
     def mean_aerodynamic_chord(self) -> float:
-        """Mean aerodynamic chord of the trapezoidal planform [m]."""
-        taper = self.taper_ratio
-        return 2.0 / 3.0 * self.chord_root * (1.0 + taper + taper**2) / (1.0 + taper)
+        """Mean aerodynamic chord [m]."""
+        squares = sum(
+            (end.span_fraction - start.span_fraction)
+            * (start.chord**2 + start.chord * end.chord + end.chord**2)
+            / 3.0
+            for start, end in itertools.pairwise(self.stations)
+        )
+        return self.span * squares / self.area
 
     @property
     def tip_le_offset(self) -> float:
         """Distance of the tip leading edge behind that of the root [m]."""
-        chord_tip = self.chord_root * self.taper_ratio
-        swept = self.panel_span * math.tan(math.radians(self.sweep))
-        return swept + 0.25 * (self.chord_root - chord_tip)
+        return self.stations[-1].le_offset
 
     @property
     def mean_chord_le_offset(self) -> float:
         """Distance of the leading edge of the mean aerodynamic chord behind that of the root [m]."""
-        fraction = (1.0 + 2.0 * self.taper_ratio) / (3.0 * (1.0 + self.taper_ratio))
-        return fraction * self.tip_le_offset
+        # Simpson's rule is exact for the product of two straight lines.
+        moments = sum(
+            (end.span_fraction - start.span_fraction)
+            * (
+                start.le_offset * start.chord
+                + (start.le_offset + end.le_offset) * (start.chord + end.chord)
+                + end.le_offset * end.chord
+            )
+            / 6.0
+            for start, end in itertools.pairwise(self.stations)
+        )
+        return self.span * moments / self.area
+
+    @property
+    def mean_sweep(self) -> float:
+        """Sweep of the line from the root's to the tip's quarter chord [deg]."""
+        root, tip = self.stations[0], self.stations[-1]
+        swept = tip.le_offset + 0.25 * (tip.chord - root.chord)
+        return math.degrees(math.atan2(swept, self.panel_span))
+
+    @property
+    def equivalent_taper_ratio(self) -> float:
+        """Taper ratio of the trapezoid with the same area, span and mean aerodynamic chord."""
+        if not self.breaks:
+            return self.taper_ratio
+        ratio = self.mean_aerodynamic_chord * self.span / self.area
+        spread = min(max(ratio, 1.0), _POINTED_CHORD_RATIO) / _POINTED_CHORD_RATIO
+        # MAC over mean chord is 4/3 (1 - t / (1 + t)^2), so t / (1 + t)^2 = 1 - spread.
+        product = 1.0 - spread
+        if product <= 0.0:
+            return 0.0
+        half = 1.0 / (2.0 * product) - 1.0
+        return half - math.sqrt(max(half**2 - 1.0, 0.0))
 
     @property
     def section_airfoil(self) -> str:
@@ -278,6 +450,14 @@ class Wings(BaseModel):
         """If no tip airfoil is provided, default to the root airfoil."""
         if self.airfoil_tip is None:
             self.airfoil_tip = self.airfoil_root
+        return self
+
+    @model_validator(mode="after")
+    def _breaks_go_outward(self) -> Wings:
+        """Require breaks in order from the root to the tip."""
+        fractions = [item.span_fraction for item in self.breaks]
+        if any(outer <= inner for inner, outer in itertools.pairwise(fractions)):
+            raise ValueError("breaks go from the root outward: give each a larger span_fraction")
         return self
 
     @model_validator(mode="after")

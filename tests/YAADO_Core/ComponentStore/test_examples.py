@@ -19,7 +19,7 @@ from YAADO_Core.ComponentStore import (
     PROPULSION_COMPONENTS,
     MassProperties,
 )
-from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface
+from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, WingBreak
 
 
 def test_component_store_registries_invariants() -> None:
@@ -44,7 +44,7 @@ def test_component_store_registries_invariants() -> None:
         assert "type" in comp_cls.model_fields
 
 
-@pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface,))
+@pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface, WingBreak))
 def test_all_fields_have_examples(comp_cls: type[BaseModel]) -> None:
     """Every non-type field must define a non-empty examples list."""
     for field_name, field_info in comp_cls.model_fields.items():
@@ -54,7 +54,7 @@ def test_all_fields_have_examples(comp_cls: type[BaseModel]) -> None:
         assert len(field_info.examples) > 0, f"{comp_cls.__name__}.{field_name} has empty examples list"
 
 
-@pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface,))
+@pytest.mark.parametrize("comp_cls", ALL_COMPONENTS + (ControlSurface, WingBreak))
 def test_schema_examples_produce_valid_instance(comp_cls: type[BaseModel]) -> None:
     """Instantiating a component with its schema examples must pass validation."""
     kwargs: dict[str, Any] = {}

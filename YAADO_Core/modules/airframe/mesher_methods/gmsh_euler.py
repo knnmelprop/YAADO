@@ -269,6 +269,7 @@ def root_points(
         offset=offset,
         chord=root.chord,
         incidence=panel.root_incidence,
+        miter=panel.root_miter,
     )
     span = np.asarray(panel.span_direction)
     if panel.starts_on_centerline and abs(span[1]) > _STEEPEST_JOINT:
@@ -640,7 +641,7 @@ def _set_cell_sizes(
                 sampling = int(np.clip(2.0 * length / edge_size, 20, 2000))
                 reach = edge_size + (size - edge_size) / _EDGE_GROWTH
                 fields.near("CurvesList", on_edge, edge_size, size, reach, sampling)
-        tip = tip_curves(panel, middles)
+        tip = tip_curves(panel, middles) if panel.is_outermost else []
         if tip:
             tip_size = _CORNER_SIZE * size
             sampling = int(np.clip(4.0 * panel.tip_chord / tip_size, 20, 2000))

@@ -113,7 +113,8 @@ def _panels_part(name: str, panels: list[Panel], bodies: tuple[BodyShape, ...]) 
             covered |= _inside(strips.points, body)
         planform = strips.chords * strips.width * (1.0 - covered.mean(axis=1))
         wetted += float((planform * strips.perimeter).sum())
-        wetted += section_area(panel.tip_section) * panel.tip_chord**2
+        if panel.is_outermost:
+            wetted += section_area(panel.tip_section) * panel.tip_chord**2
         area += float(planform.sum())
         chord_moment += float((planform * strips.chords).sum())
         mean = 0.5 * (panel.root_section.thickness_to_chord + panel.tip_section.thickness_to_chord)

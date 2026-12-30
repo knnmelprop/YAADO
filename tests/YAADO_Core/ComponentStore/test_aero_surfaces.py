@@ -1,3 +1,6 @@
+import math
+
+import numpy as np
 import pytest
 
 from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, Fins, Wings
@@ -107,3 +110,66 @@ def test_vertical_surfaces_are_allowed():
     """One central fin, or a pair beside the symmetry plane."""
     assert Wings(**WING, dihedral=90.0, mirrored=False).dihedral == 90.0
     assert Wings(**WING, dihedral=90.0, root_y=0.3).mirrored
+
+
+CRANK = {"span_fraction": 0.5, "chord_ratio": 1.0, "sweep": 20.0}
+
+
+def test_a_break_keeps_the_area_and_span():
+    """A constant chord to half span, then a taper: the area still comes from the span."""
+    wing = Wings(**{**WING, "sweep": 0.0, "breaks": [CRANK]})
+    # Mean chord ratio: half at 1, half between 1 and 0.5.
+    assert wing.area == pytest.approx(0.5)
+    assert wing.chord_root == pytest.approx(0.25 / 0.875)
+    root, crank, tip = wing.stations
+    assert (root.chord, crank.chord, tip.chord) == pytest.approx(
+        (wing.chord_root, wing.chord_root, wing.chord_root / 2.0)
+    )
+    assert crank.le_offset == 0.0
+    swept = 0.5 * math.tan(math.radians(20.0))
+    assert tip.le_offset == pytest.approx(swept + 0.25 * (crank.chord - tip.chord))
+
+
+def test_the_mean_chord_of_a_cranked_wing_is_the_integral_over_its_span():
+    """Area, mean chord and its position against a fine numerical integral."""
+    wing = Wings(
+        **{**WING, "breaks": [CRANK, {"span_fraction": 0.8, "chord_ratio": 0.7, "sweep": -5.0}]}
+    )
+    fractions = [station.span_fraction for station in wing.stations]
+    along = np.linspace(0.0, 1.0, 200001)
+    chord = np.interp(along, fractions, [station.chord for station in wing.stations])
+    edge = np.interp(along, fractions, [station.le_offset for station in wing.stations])
+    area = wing.span * float(np.trapezoid(chord, along))
+    assert wing.area == pytest.approx(area)
+    assert wing.mean_aerodynamic_chord == pytest.approx(
+        wing.span * float(np.trapezoid(chord**2, along)) / area
+    )
+    assert wing.mean_chord_le_offset == pytest.approx(
+        wing.span * float(np.trapezoid(chord * edge, along)) / area
+    )
+
+
+def test_a_break_that_changes_nothing_leaves_the_planform():
+    """The formulas for stations agree with those of a plain trapezoid."""
+    plain = Wings(**WING)
+    same = {"span_fraction": 0.4, "chord_ratio": 0.8, "sweep": 10.0}
+    broken = Wings(**{**WING, "breaks": [same]})
+    for name in ("chord_root", "mean_aerodynamic_chord", "mean_chord_le_offset", "tip_le_offset",
+                 "mean_sweep", "equivalent_taper_ratio"):
+        assert getattr(broken, name) == pytest.approx(getattr(plain, name)), name
+
+
+def test_a_winglet_turns_the_span_up():
+    """Dihedral outboard of a break; the airfoil and dihedral go on until they are changed."""
+    winglet = {"span_fraction": 0.9, "chord_ratio": 0.6, "sweep": 30.0, "dihedral": 90.0,
+               "airfoil": "NACA0010"}
+    *_, last, tip = Wings(**{**WING, "breaks": [CRANK, winglet], "airfoil_tip": "NACA0010"}).stations
+    assert (last.y_offset, last.z_offset) == pytest.approx((0.9, 0.0))
+    assert (tip.y_offset, tip.z_offset) == pytest.approx((0.9, 0.1))
+    assert last.airfoil == "NACA0010"
+
+
+def test_breaks_out_of_order_are_refused():
+    """A break inboard of the one before it."""
+    with pytest.raises(ValueError, match="from the root outward"):
+        Wings(**{**WING, "breaks": [CRANK, {**CRANK, "span_fraction": 0.5}]})
