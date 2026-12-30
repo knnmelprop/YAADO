@@ -48,7 +48,7 @@ from Terminal.gui.models import (
 from Terminal.gui.runs import RunManager
 from Terminal.gui.security import LocalAccessMiddleware, cookie_name
 from Terminal.gui.shapes import vehicle_shape
-from Terminal.gui.stability import quick_stability
+from Terminal.gui.stability import StabilityDesk
 from Terminal.gui.surfaces import read_surface
 from Terminal.gui.vehicles import VehicleLibrary
 from Terminal.solvers import PipelineStage, SolverParam
@@ -210,6 +210,8 @@ def _add_catalog(app: FastAPI) -> None:
 
 
 def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
+    stability = StabilityDesk()
+
     def detail(vehicle_id: str) -> VehicleDetail:
         config = vehicles.load(vehicle_id)
         return VehicleDetail(
@@ -249,7 +251,7 @@ def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
     @app.get("/api/vehicle/stability")
     def get_stability(id: str) -> Stability:
         """Neutral point, static margin and derivatives of a vehicle, from a quick AVL run."""
-        return quick_stability(vehicles.load(id))
+        return stability.look_at(id, vehicles.load(id))
 
     @app.put("/api/vehicle")
     def save_vehicle(id: str, config: BaseVehicleConfig) -> VehicleDetail:

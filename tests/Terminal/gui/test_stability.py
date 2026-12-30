@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from Terminal.Assembly import starting_airplane
+from Terminal.gui.errors import ConflictError
 from Terminal.gui.models import Stability
+from Terminal.gui.stability import StabilityDesk
 from tests.Terminal.gui.conftest import ALVRJ
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
@@ -57,3 +61,16 @@ def test_a_vehicle_avl_cannot_model_says_why(client: TestClient) -> None:
     response = client.get("/api/vehicle/stability", params={"id": detail["id"]})
     assert response.status_code == 400
     assert response.json()["detail"]
+
+
+def test_only_the_newest_request_runs_to_the_end() -> None:
+    """Quick edits must not wait for a queue of answers that nobody needs anymore."""
+    desk = StabilityDesk()
+    airplane = starting_airplane("Trainer")
+    with ThreadPoolExecutor(12) as pool:
+        alone = desk.look_at("trainer", airplane)
+        requests = [pool.submit(desk.look_at, "trainer", airplane) for _ in range(12)]
+        problems = [request.exception() for request in requests]
+    answers = [request.result() for request, problem in zip(requests, problems, strict=True) if problem is None]
+    assert answers == [alone]
+    assert all(isinstance(problem, ConflictError) for problem in problems if problem is not None)

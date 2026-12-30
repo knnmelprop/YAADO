@@ -4,20 +4,49 @@ from __future__ import annotations
 
 import threading
 
-from Terminal.gui.errors import GuiError
+from Terminal.gui.errors import ConflictError, GuiError
 from Terminal.gui.models import ControlEffect, Stability
+from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
 
-#: AVL runs in a process of its own. One at a time is enough: only the newest answer counts.
-_ONE_RUN = threading.Lock()
+
+class StabilityDesk:
+    """Quick AVL runs. Only the newest answer counts, so a request stops the one before it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._newest: dict[str, CancelToken] = {}
+
+    def look_at(self, vehicle_id: str, vehicle: BaseVehicleConfig) -> Stability:
+        """Run AVL on a vehicle, in place of an earlier run on it that has not ended.
+
+        Args:
+            vehicle_id: Id of the vehicle in the Hangar.
+            vehicle: The vehicle as it is now.
+
+        Raises:
+            ConflictError: If a newer request for the same vehicle stopped this one.
+            GuiError: If AVL cannot model the vehicle.
+        """
+        token = CancelToken()
+        with self._lock:
+            older = self._newest.get(vehicle_id)
+            self._newest[vehicle_id] = token
+        if older is not None:
+            older.cancel()
+        try:
+            return quick_stability(vehicle, token)
+        except RunCancelledError as exc:
+            raise ConflictError("The vehicle changed while AVL was running.") from exc
 
 
-def quick_stability(vehicle: BaseVehicleConfig) -> Stability:
+def quick_stability(vehicle: BaseVehicleConfig, cancel_token: CancelToken | None = None) -> Stability:
     """Run AVL with its default settings, without a flight log.
 
     Args:
         vehicle: Vehicle with a body and at least one placed wing or fin set.
+        cancel_token: Lets another thread stop the run.
 
     Returns:
         Neutral point, static margin and derivatives. What depends on the center of gravity is
@@ -25,12 +54,12 @@ def quick_stability(vehicle: BaseVehicleConfig) -> Stability:
 
     Raises:
         GuiError: If AVL cannot model the vehicle.
+        RunCancelledError: If the run was stopped through its token.
     """
     analysis = AVLAnalysis()
     try:
-        with _ONE_RUN:
-            analysis.setup(vehicle, enable_logging=False)
-            results = analysis.execute()
+        analysis.setup(vehicle, enable_logging=False, cancel_token=cancel_token)
+        results = analysis.execute()
     except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
         raise GuiError(str(exc.args[0]) if exc.args else str(exc)) from exc
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type VehicleConfig, type VehicleDetail, type VehicleTemplate } from "./client";
+import { api, ApiError, unwrap, type VehicleConfig, type VehicleDetail, type VehicleTemplate } from "./client";
 
 /** The solver behind the numbers beside the drawing of a vehicle. */
 export const AVL = "avl_vortex_lattice";
@@ -37,7 +37,8 @@ export const useStability = (vehicle: VehicleDetail, wanted = true) => {
     queryFn: ({ signal }) => unwrap(api.GET("/api/vehicle/stability", { params: { query: { id: vehicle.id } }, signal })),
     enabled: ready && wanted,
     staleTime: Infinity,
-    retry: false,
+    // Another window that shows the same vehicle may have stopped the run.
+    retry: (count, error) => error instanceof ApiError && error.status === 409 && count < 5,
     placeholderData: (last, query) => (query?.queryKey[1] === vehicle.id ? last : undefined),
   });
 };
