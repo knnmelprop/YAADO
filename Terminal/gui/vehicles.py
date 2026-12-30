@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from Terminal.Assembly import starting_airplane
 from Terminal.gui.errors import ConflictError, GuiError, NotFoundError, ReadOnlyError
-from Terminal.gui.models import VehicleSummary
+from Terminal.gui.models import VehicleSummary, VehicleTemplate
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
+
+_TEMPLATES: dict[VehicleTemplate, Callable[..., BaseVehicleConfig]] = {
+    "empty": BaseVehicleConfig,
+    "airplane": starting_airplane,
+}
 
 
 class VehicleLibrary:
@@ -63,8 +70,10 @@ class VehicleLibrary:
         """
         config.to_toml(self._writable_path(vehicle_id))
 
-    def create(self, name: str, copy_of: str | None = None) -> str:
-        """Create a vehicle in its own folder, blank or as a copy.
+    def create(
+        self, name: str, copy_of: str | None = None, template: VehicleTemplate = "empty"
+    ) -> str:
+        """Create a vehicle in its own folder, from a template or as a copy.
 
         A copy also gets the other files of the source folder, such as airfoil
         coordinates.
@@ -72,6 +81,7 @@ class VehicleLibrary:
         Args:
             name: Name of the new vehicle. Characters a folder cannot hold become ``_``.
             copy_of: Id of the vehicle to copy.
+            template: What to start from without a vehicle to copy.
 
         Returns:
             Id of the new vehicle.
@@ -80,9 +90,10 @@ class VehicleLibrary:
             ConflictError: If the Hangar already has a folder with that name.
         """
         source = self.path(copy_of) if copy_of is not None else None
-        config = (
-            self.load(copy_of) if copy_of is not None else BaseVehicleConfig(name=name)
-        )
+        if copy_of is not None:
+            config = self.load(copy_of)
+        else:
+            config = _TEMPLATES[template](name=name)
         folder = self._new_folder(name)
         folder.mkdir(parents=True)
         if source is not None and source.parent not in (self.root, self.examples):

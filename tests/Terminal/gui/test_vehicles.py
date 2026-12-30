@@ -98,3 +98,27 @@ def test_a_broken_file_is_listed_with_its_problem(client: TestClient, workspace:
     listed = {v["id"]: v for v in client.get("/api/vehicles").json()}
     assert "TOML" in listed["Broken.toml"]["error"]
     assert client.get("/api/vehicle", params={"id": "Broken.toml"}).status_code == 400
+
+
+def test_an_airplane_to_start_from(client: TestClient) -> None:
+    created = client.post("/api/vehicles", json={"name": "Trainer", "template": "airplane"})
+    assert created.status_code == 201, created.text
+    detail = created.json()
+    assert set(detail["config"]["aero_surfaces"]) == {"wing", "tailplane", "fin"}
+    assert {part["name"] for part in detail["shape"]["parts"]} == {"fuselage", "wing", "tailplane", "fin"}
+    assert next(s for s in detail["solvers"] if s["solver_id"] == "avl_vortex_lattice")["ready"]
+
+
+def test_wings_and_tails_come_sized_to_the_body(client: TestClient) -> None:
+    blank = client.post("/api/vehicles", json={"name": "Glider"}).json()
+    assert blank["presets"] == []
+    config = blank["config"]
+    config["bodies"]["fuselage"] = {
+        "type": "axisymmetric_body", "length": 5.0, "diameter": 0.8, "nose_type": "ogive", "nose_length": 1.0,
+    }
+    saved = client.put("/api/vehicle", params={"id": blank["id"]}, json=config).json()
+    presets = {item["name"]: item for item in saved["presets"]}
+    assert set(presets) == {"wing", "tailplane", "fin"}
+    for name, preset in presets.items():
+        config["aero_surfaces"][name] = preset["component"]
+    assert client.put("/api/vehicle", params={"id": blank["id"]}, json=config).status_code == 200
