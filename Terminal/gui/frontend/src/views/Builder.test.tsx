@@ -75,6 +75,21 @@ it("shapes a wing in the table and takes it back", async () => {
   await waitFor(() => expect(saved().span).toBe(12));
 });
 
+it("takes back one change for every press, however fast", async () => {
+  const { user, saved } = await open();
+  for (const [length, span] of [["6", 12], ["7", 14], ["8", 16]] as const) {
+    await user.clear(cell("Tip, from the root"));
+    await user.type(cell("Tip, from the root"), `${length}{Enter}`);
+    await waitFor(() => expect(saved().span).toBe(span));
+    await waitFor(() => expect(cell("Tip, from the root").value).toBe(length));
+  }
+  for (let i = 0; i < 2; i += 1) fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  await waitFor(() => expect(saved().span).toBe(12));
+  for (let i = 0; i < 2; i += 1) fireEvent.keyDown(document.body, { key: "y", ctrlKey: true });
+  await waitFor(() => expect(saved().span).toBe(16));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Redo" }).disabled).toBe(true);
+});
+
 it("adds and removes a section without changing the wing", async () => {
   const { user, saved } = await open();
   await user.click(screen.getByRole("button", { name: "Add section" }));
@@ -115,6 +130,16 @@ it("moves a point with the arrow keys and saves the presses together", async () 
   expect(chord(saved()) - chord(WING)).toBeCloseTo(0.0325, 2);
 });
 
+it("keeps the presses on one point when the next one follows at once", async () => {
+  const { saved, sent } = await open();
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Tip, leading edge, top view" }), { key: "ArrowRight" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Tip, trailing edge, top view" }), { key: "ArrowDown" });
+  await waitFor(() => expect(sent).toHaveLength(1), { timeout: 2000 });
+  expect(saved().span).toBeGreaterThan(10);
+  const chord = (wing: Wing) => (wing.taper_ratio * 2 * wing.span) / wing.aspect_ratio / (1 + wing.taper_ratio);
+  expect(chord(saved())).toBeGreaterThan(chord(WING) + 0.005);
+});
+
 it("shows what AVL says and marks what is unstable", async () => {
   await open();
   const block = await screen.findByRole("region", { name: "Stability from AVL" });
@@ -122,6 +147,8 @@ it("shows what AVL says and marks what is unstable", async () => {
   expect(margin.closest("div")!.className).toBe("unstable");
   expect(within(block).getByText("2.4 m, 22 %")).toBeTruthy();
   expect(within(block).getByText("0.030 /rad").closest("div")!.className).toBe("");
+  const files = within(block).getByRole("link", { name: "Export AVL files" });
+  expect(files.getAttribute("href")).toBe(`/api/vehicle/avl?${new URLSearchParams({ id: ROCKET.id })}`);
 });
 
 it("adds a part that was sized to the vehicle", async () => {

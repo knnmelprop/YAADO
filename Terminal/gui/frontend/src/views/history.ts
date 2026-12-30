@@ -16,8 +16,12 @@ export function useHistory(props: {
 }) {
   const current = useRef(props);
   current.current = props;
-  const [past, setPast] = useState<VehicleConfig[]>([]);
-  const [future, setFuture] = useState<VehicleConfig[]>([]);
+  const stacks = useRef<{ past: VehicleConfig[]; future: VehicleConfig[] }>({ past: [], future: [] });
+  const [, redraw] = useState(0);
+  const keep = useCallback((past: VehicleConfig[], future: VehicleConfig[]) => {
+    stacks.current = { past: past.slice(-LENGTH), future };
+    redraw((old) => old + 1);
+  }, []);
 
   /** Save an edit, so that it can be undone. */
   const edit = useCallback(async (config: VehicleConfig) => {
@@ -25,28 +29,29 @@ export function useHistory(props: {
     const before = latest();
     await write(config);
     if (JSON.stringify(before) === JSON.stringify(latest())) return;
-    setPast((old) => [...old, before].slice(-LENGTH));
-    setFuture([]);
-  }, []);
+    keep([...stacks.current.past, before], []);
+  }, [keep]);
 
-  const step = async (from: VehicleConfig[], back: boolean) => {
+  const step = async (back: boolean) => {
     const { latest, write, settle, moved, failed } = current.current;
-    const goal = from.at(-1);
-    if (!goal) return;
     try {
       await settle();
+      const { past, future } = stacks.current;
+      const goal = (back ? past : future).at(-1);
+      if (!goal) return;
       const now = latest();
       await write(goal);
-      const [leave, enter] = back ? [setPast, setFuture] : [setFuture, setPast];
-      leave((old) => old.filter((item) => item !== goal));
-      enter((old) => [...old, now]);
+      if (back) keep(past.slice(0, -1), [...future, now]);
+      else keep([...past, now], future.slice(0, -1));
       moved();
     } catch (error) {
       failed(error as Error);
     }
   };
-  const undo = () => step(past, true);
-  const redo = () => step(future, false);
+  // Each step starts from where the one before it ended, however fast the keys are pressed.
+  const queue = useRef(Promise.resolve());
+  const undo = () => { queue.current = queue.current.then(() => step(true)); };
+  const redo = () => { queue.current = queue.current.then(() => step(false)); };
 
   const keys = useRef({ undo, redo });
   keys.current = { undo, redo };
@@ -57,11 +62,12 @@ export function useHistory(props: {
       // A field that is being typed in has an undo of its own.
       if ((event.target as HTMLElement).closest("input, textarea, dialog")) return;
       event.preventDefault();
-      void (key === "y" || event.shiftKey ? keys.current.redo() : keys.current.undo());
+      if (key === "y" || event.shiftKey) keys.current.redo();
+      else keys.current.undo();
     };
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
   }, []);
 
-  return { edit, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0 };
+  return { edit, undo, redo, canUndo: stacks.current.past.length > 0, canRedo: stacks.current.future.length > 0 };
 }

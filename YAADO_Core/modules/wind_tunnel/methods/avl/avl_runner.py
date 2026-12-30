@@ -467,6 +467,22 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             mach,
         )
 
+    def export(self, folder: Path) -> Path:
+        """Write the input files of the model without solving it, for AVL outside YAADO.
+
+        Args:
+            folder: Existing folder.
+
+        Returns:
+            The deck. It names the airfoil and body files beside it.
+
+        Raises:
+            RuntimeError: If :meth:`setup` has not been called.
+        """
+        if self._model is None:
+            raise RuntimeError("Call setup() before export()")
+        return write_avl_files(self._model, folder)
+
     def _compute(self) -> AvlResults:
         """Write the deck and run AVL on it in the run folder, or a temporary one."""
         if self.logger.enabled:

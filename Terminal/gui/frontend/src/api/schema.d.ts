@@ -241,6 +241,26 @@ export interface paths {
         patch: operations["rename_vehicle_api_vehicle_patch"];
         trace?: never;
     };
+    "/api/vehicle/avl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Avl Files
+         * @description The AVL input files of a vehicle as a ZIP archive.
+         */
+        get: operations["get_avl_files_api_vehicle_avl_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicle/stability": {
         parameters: {
             query?: never;
@@ -2658,6 +2678,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VehicleDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_avl_files_api_vehicle_avl_get: {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

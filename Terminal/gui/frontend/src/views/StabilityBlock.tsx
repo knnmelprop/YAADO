@@ -1,4 +1,4 @@
-import type { VehicleDetail } from "../api/client";
+import { avlFilesUrl, type VehicleDetail } from "../api/client";
 import { AVL, useStability } from "../api/queries";
 import { LinkedText } from "../components/ui";
 import { formatNumber } from "../format";
@@ -47,6 +47,7 @@ export function StabilityBlock({ vehicle, onRun }: { vehicle: VehicleDetail; onR
         ))}
       </dl>
       {ready && <button type="button" onClick={onRun} title="Run AVL with a flight log, plots and control derivatives">Run and save in Flight Deck</button>}
+      {ready && <a className="link" href={avlFilesUrl(vehicle.id)} download title="Download the .avl file with its airfoils and bodies, to use in AVL outside YAADO">Export AVL files</a>}
     </section>
   );
 }

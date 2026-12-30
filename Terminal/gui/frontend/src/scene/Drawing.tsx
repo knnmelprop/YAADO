@@ -43,7 +43,7 @@ interface Draft {
 }
 
 /** Title block [px]. Narrower sheets have it below them instead. */
-const BLOCK = { width: 240, height: 232 };
+const BLOCK = { width: 240, height: 272 };
 const NARROW_PX = 640;
 const CLICK_PX = 4;
 const KEY_DELAY_MS = 500;
@@ -197,42 +197,52 @@ export default function Drawing(props: DrawingProps) {
     );
   };
 
+  // Presses of the arrow keys add up and are saved together.
+  const pressed = useRef<{ id: string; name: string; base: Wing; move: [number, number]; timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
+  useEffect(() => () => pressed.current?.save(), []);
+  /** The wing as it is drawn: with changes that are not saved yet. */
+  const shownWing = (name: string, saved: Wing) => (draft?.name === name && draft.wing ? draft.wing : saved);
+
   const grab = (event: PointerEvent, name: string, wing: Wing, point: Handle, { view }: PlacedView) => {
     if (event.button !== 0 || !sheet) return;
     event.stopPropagation();
+    pressed.current?.save();
+    const base = shownWing(name, wing);
     let shown: Draft | null = null;
     track(
       event,
       (right, down, at) => {
-        const next = dragHandle(wing, point, view, unproject(view, right / sheet.scale, down / sheet.scale), step);
+        const next = dragHandle(base, point, view, unproject(view, right / sheet.scale, down / sheet.scale), step);
         // A shape the wing cannot have stops at the last one it can have.
-        shown = { name, wing: next.wing ?? shown?.wing ?? wing, text: next.text, problem: !next.wing, at };
+        shown = { name, wing: next.wing ?? shown?.wing ?? base, text: next.text, problem: !next.wing, at };
         setDraft(shown);
       },
       () => saveWing(name, wing, shown),
     );
   };
 
-  // Presses of the arrow keys add up and are saved together.
-  const pressed = useRef<{ id: string; move: [number, number]; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  /** Move a point with the arrow keys. */
   const nudge = (event: KeyboardEvent, name: string, wing: Wing, point: Handle, placed: PlacedView) => {
     const direction = ARROWS[event.key];
     if (!direction || !sheet || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     const id = `${name} ${placed.view.name} ${point.id}`;
-    const last = pressed.current?.id === id ? pressed.current : { id, move: [0, 0] as [number, number] };
-    clearTimeout(pressed.current?.timer);
+    // Another point of the same wing continues from what the last one left. Another wing is saved first.
+    if (pressed.current?.name === name) clearTimeout(pressed.current.timer);
+    else pressed.current?.save();
+    const last = pressed.current?.id === id ? pressed.current : { base: shownWing(name, wing), move: [0, 0] };
     const length = keyStep(wing, point, step) * (event.shiftKey ? 10 : 1);
-    const move: [number, number] = [last.move[0] + direction[0] * length, last.move[1] + direction[1] * length];
-    const next = dragHandle(wing, point, placed.view, unproject(placed.view, ...move), step);
+    const move: [number, number] = [last.move[0]! + direction[0] * length, last.move[1]! + direction[1] * length];
+    const next = dragHandle(last.base, point, placed.view, unproject(placed.view, ...move), step);
     const [right, down] = project(placed.view, point.at);
-    const shown: Draft = { name, wing: next.wing ?? draft?.wing ?? wing, text: next.text, problem: !next.wing, at: [placed.x + right * sheet.scale, placed.y + down * sheet.scale] };
+    const shown: Draft = { name, wing: next.wing ?? shownWing(name, wing), text: next.text, problem: !next.wing, at: [placed.x + right * sheet.scale, placed.y + down * sheet.scale] };
     setDraft(shown);
     const save = () => {
+      clearTimeout(pressed.current?.timer);
       pressed.current = null;
       saveWing(name, wing, shown);
     };
-    pressed.current = { id, move: next.wing ? move : last.move, timer: setTimeout(save, KEY_DELAY_MS) };
+    pressed.current = { id, name, base: last.base, move: next.wing ? move : (last.move as [number, number]), timer: setTimeout(save, KEY_DELAY_MS), save };
   };
 
   const single = selected.length === 1 ? parts.find((part) => part.name === selected[0]) : undefined;

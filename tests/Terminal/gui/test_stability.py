@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import subprocess
+import sys
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -59,6 +63,33 @@ def test_without_a_center_of_gravity_only_the_neutral_point_is_known(client: Tes
 def test_a_vehicle_avl_cannot_model_says_why(client: TestClient) -> None:
     detail = client.post("/api/vehicles", json={"name": "Blank"}).json()
     response = client.get("/api/vehicle/stability", params={"id": detail["id"]})
+    assert response.status_code == 400
+    assert response.json()["detail"]
+
+
+def test_the_exported_files_load_in_avl(client: TestClient, tmp_path: Path) -> None:
+    response = client.get("/api/vehicle/avl", params={"id": VELIS})
+    assert response.status_code == 200, response.text
+    assert response.headers["content-disposition"] == 'attachment; filename="VELIS_ELECTRO_avl.zip"'
+    with zipfile.ZipFile(io.BytesIO(response.content)) as pack:
+        pack.extractall(tmp_path)
+    folder = tmp_path / "VELIS_ELECTRO_avl"
+    deck = folder / "VELIS_ELECTRO.avl"
+    # AVL looks for the airfoils and bodies next to the deck.
+    lines = deck.read_text(encoding="utf-8").splitlines()
+    named = {lines[i + 1] for i, line in enumerate(lines) if line in ("AFILE", "BFILE")}
+    assert named == {file.name for file in folder.iterdir()} - {deck.name}
+
+    code = "import sys; from optvl import OVLSolver; print(OVLSolver(geo_file=sys.argv[1]).get_surface_names())"
+    done = subprocess.run(
+        [sys.executable, "-c", code, deck.name], cwd=folder, capture_output=True, text=True, check=True, timeout=60
+    )
+    assert "wing" in done.stdout
+
+
+def test_a_vehicle_avl_cannot_model_is_not_exported(client: TestClient) -> None:
+    detail = client.post("/api/vehicles", json={"name": "Blank"}).json()
+    response = client.get("/api/vehicle/avl", params={"id": detail["id"]})
     assert response.status_code == 400
     assert response.json()["detail"]
 

@@ -298,6 +298,7 @@ main > .stage.sheet:has(.below) { height: auto; }
 .stability.old dd { color: var(--muted); }
 .stability .unstable dt, .stability .unstable dd { color: var(--problem); }
 .stability > button { width: 100%; min-height: 32px; margin-top: 8px; padding: 0 8px; font-size: 14px; }
+.stability > .link { display: inline-block; padding: 8px 0 4px; font-size: 13px; }
 .stability .hint { padding: 4px 0; font-size: 13px; }
 
 /* ---- Sections of a wing ---- */

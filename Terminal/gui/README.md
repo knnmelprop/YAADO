@@ -12,7 +12,7 @@
 | [`catalog.py`](catalog.py) | Solvers, their readiness and the component schemas as form fields. |
 | [`vehicles.py`](vehicles.py) | Reading and writing the TOML files in `Hangar/`. |
 | [`shapes.py`](shapes.py) | Triangles of a vehicle for the 3D view, from the core's `outer_shape_from_vehicle`. |
-| [`stability.py`](stability.py) | The quick AVL run of the Hangar. A newer request for the same vehicle stops the older one. |
+| [`stability.py`](stability.py) | The quick AVL run of the Hangar, where a newer request for the same vehicle stops the older one, and the export of the AVL files. |
 | [`runs.py`](runs.py) | Runs one pipeline at a time in a thread, with cancelling and the live log. |
 | [`flightlogs.py`](flightlogs.py) | Turns a run folder into metrics, sweeps, tables and notes. |
 | [`surfaces.py`](surfaces.py) | Reads `.su2` and `.stl` surfaces, and SU2's surface values. |

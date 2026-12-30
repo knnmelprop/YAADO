@@ -39,7 +39,7 @@ In the Hangar:
 2. Click a wing in the drawing and drag its points. Squares move the leading edge, circles the trailing edge, and diamonds the height. The size is shown while you drag. Hold `Shift` to keep to one direction, and press `Esc` to cancel. The arrow keys move the point that has the focus.
 3. For exact sizes, type them in the table of **sections**. **Add section** splits the longest part of the wing. Move the new section to make a cranked wing, or give it a dihedral of 80 for a winglet.
 4. Read **Stability** beside the drawing. AVL runs again after every change and gives the neutral point, the static margin and the derivatives. Values that make the airplane unstable are marked.
-5. Click **Run and save in Flight Deck** for the full AVL run with its plots and files.
+5. Click **Run and save in Flight Deck** for the full AVL run with its plots and files. **Export AVL files** downloads the `.avl` file with its airfoils and bodies, to use in AVL outside YAADO.
 
 To zoom into the drawing, click it first and use the wheel. **Whole sheet** goes back.
 

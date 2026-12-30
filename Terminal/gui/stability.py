@@ -2,13 +2,50 @@
 
 from __future__ import annotations
 
+import io
+import tempfile
 import threading
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
 
 from Terminal.gui.errors import ConflictError, GuiError
 from Terminal.gui.models import ControlEffect, Stability
 from YAADO_Core.Foundation.cancellation import CancelToken, RunCancelledError
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import AVLAnalysis
+
+
+@dataclass(frozen=True)
+class AvlArchive:
+    """AVL input files of a vehicle as a ZIP archive."""
+
+    name: str
+    content: bytes
+
+
+def export_avl(vehicle: BaseVehicleConfig) -> AvlArchive:
+    """Pack the deck, airfoil and body files of a vehicle, for AVL outside YAADO.
+
+    Args:
+        vehicle: Vehicle with a body and at least one placed wing or fin set.
+
+    Raises:
+        GuiError: If AVL cannot model the vehicle.
+    """
+    analysis = AVLAnalysis()
+    archive = io.BytesIO()
+    with tempfile.TemporaryDirectory(prefix="yaado_avl_") as name:
+        folder = Path(name)
+        try:
+            analysis.setup(vehicle, enable_logging=False)
+            deck = analysis.export(folder)
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise GuiError(str(exc.args[0]) if exc.args else str(exc)) from exc
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as pack:
+            for file in sorted(folder.iterdir()):
+                pack.write(file, f"{deck.stem}_avl/{file.name}")
+    return AvlArchive(name=f"{deck.stem}_avl.zip", content=archive.getvalue())
 
 
 class StabilityDesk:

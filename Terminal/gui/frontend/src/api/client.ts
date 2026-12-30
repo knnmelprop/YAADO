@@ -74,6 +74,11 @@ export async function unwrap<T>(
   throw new ApiError(text, result.response.status);
 }
 
+/** Address of the AVL input files of a vehicle, as a ZIP archive. */
+export function avlFilesUrl(vehicleId: string): string {
+  return `/api/vehicle/avl?${new URLSearchParams({ id: vehicleId })}`;
+}
+
 /** Address of a file of a saved run. */
 export function fileUrl(logId: string, path: string): string {
   return `/api/flightlog/file?${new URLSearchParams({ id: logId, path })}`;
