@@ -241,6 +241,26 @@ export interface paths {
         patch: operations["rename_vehicle_api_vehicle_patch"];
         trace?: never;
     };
+    "/api/vehicle/stability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stability
+         * @description Neutral point, static margin and derivatives of a vehicle, from a quick AVL run.
+         */
+        get: operations["get_stability_api_vehicle_stability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles": {
         parameters: {
             query?: never;
@@ -256,7 +276,7 @@ export interface paths {
         put?: never;
         /**
          * Create Vehicle
-         * @description Create a blank vehicle, or copy one.
+         * @description Create a vehicle from a template, or copy one.
          */
         post: operations["create_vehicle_api_vehicles_post"];
         delete?: never;
@@ -492,6 +512,20 @@ export interface components {
             store: "bodies" | "aero_surfaces" | "propulsion" | "equipment" | "mass_properties";
             /** Type */
             type: string;
+        };
+        /**
+         * ControlEffect
+         * @description Moments of a control variable per radian of its deflection, in stability axes.
+         */
+        ControlEffect: {
+            /** Name */
+            name: string;
+            /** Pitch Moment */
+            pitch_moment: number;
+            /** Roll Moment */
+            roll_moment: number;
+            /** Yaw Moment */
+            yaw_moment: number;
         };
         /**
          * ControlSurface
@@ -1223,13 +1257,19 @@ export interface components {
         };
         /**
          * NewVehicle
-         * @description Request for a new vehicle: blank, or a copy of an existing one.
+         * @description Request for a new vehicle: from a template, or a copy of an existing one.
          */
         NewVehicle: {
             /** Copy Of */
             copy_of?: string | null;
             /** Name */
             name: string;
+            /**
+             * Template
+             * @default empty
+             * @enum {string}
+             */
+            template: "empty" | "airplane";
         };
         /**
          * NoteGroup
@@ -1240,6 +1280,25 @@ export interface components {
             items: string[];
             /** Label */
             label: string;
+        };
+        /**
+         * PartPreset
+         * @description A component sized to the vehicle at hand, to add under ``name``.
+         */
+        PartPreset: {
+            /** Component */
+            component: components["schemas"]["MassProperties"] | components["schemas"]["AxisymmetricBody"] | components["schemas"]["SolidMotor"] | components["schemas"]["RamjetEngine"] | components["schemas"]["TurbojetEngine"] | components["schemas"]["ElectricPropeller"] | components["schemas"]["Fins"] | components["schemas"]["Wings"] | components["schemas"]["FuelTank"] | components["schemas"]["Battery"] | components["schemas"]["Equipment"];
+            /** Description */
+            description: string;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "bodies" | "aero_surfaces" | "propulsion" | "equipment" | "mass_properties";
         };
         /**
          * RamjetEngine
@@ -1621,6 +1680,58 @@ export interface components {
             solver_id: string;
         };
         /**
+         * Stability
+         * @description What AVL says about a vehicle while it is being built.
+         *
+         *     Lengths are in meters, angles in degrees and derivatives per radian. ``static_margin`` is a
+         *     share of the mean chord with a reference wing, and calibers without one. The chord places
+         *     say how far a point is along the mean chord of the reference wing.
+         */
+        Stability: {
+            /** Alpha */
+            alpha: number;
+            /** Alpha Trim */
+            alpha_trim: number | null;
+            /** Assumptions */
+            assumptions: string[];
+            /** Cd Induced */
+            cd_induced: number;
+            /** Cg */
+            cg: number | null;
+            /** Cg On Chord */
+            cg_on_chord: number | null;
+            /** Cl */
+            cl: number;
+            /** Cl Alpha */
+            cl_alpha: number;
+            /** Cm Alpha */
+            cm_alpha: number | null;
+            /** Controls */
+            controls: components["schemas"]["ControlEffect"][];
+            /** Mach */
+            mach: number;
+            /** Neutral Point */
+            neutral_point: number;
+            /** Neutral Point On Chord */
+            neutral_point_on_chord: number | null;
+            /** Ref Area */
+            ref_area: number;
+            /** Ref Length */
+            ref_length: number;
+            /** Ref Span */
+            ref_span: number;
+            /** Reference Wing */
+            reference_wing: string | null;
+            /** Roll Beta */
+            roll_beta: number;
+            /** Span Efficiency */
+            span_efficiency: number | null;
+            /** Static Margin */
+            static_margin: number | null;
+            /** Yaw Beta */
+            yaw_beta: number | null;
+        };
+        /**
          * StageRequest
          * @description One solver to run. Parameter values are the text of the form's inputs.
          */
@@ -1816,7 +1927,8 @@ export interface components {
          * VehicleDetail
          * @description A loaded vehicle, its geometry, and what each solver makes of it.
          *
-         *     ``path`` is the full path of its file on this computer.
+         *     ``path`` is the full path of its file on this computer. ``presets`` are wings and tails
+         *     sized to its body; there are none without a body.
          */
         VehicleDetail: {
             config: components["schemas"]["BaseVehicleConfig"];
@@ -1824,6 +1936,8 @@ export interface components {
             id: string;
             /** Path */
             path: string;
+            /** Presets */
+            presets?: components["schemas"]["PartPreset"][];
             /** Read Only */
             read_only: boolean;
             shape: components["schemas"]["VehicleShape"];
@@ -1877,6 +1991,62 @@ export interface components {
             read_only: boolean;
         };
         /**
+         * WingBreak
+         * @description Station between the root and the tip of a wing where its shape changes.
+         *
+         *     Between stations the edges are straight, so a break makes a cranked wing, a swept tip
+         *     or a winglet.
+         *
+         *     Attributes:
+         *         span_fraction: Position over the length from root to tip. (Range: 0 to 1)
+         *         chord_ratio: Chord over the root chord. (> 0)
+         *         sweep: Quarter-chord sweep outboard of the break in degrees. (Range: -45 to 70)
+         *         dihedral: Dihedral outboard of the break in degrees. Defaults to the one inboard of
+         *             it. (Range: -90 to 90)
+         *         twist: Angle of the chord to the root chord in degrees; washout is negative.
+         *             Defaults to 0. (Range: -15 to 15)
+         *         airfoil: Airfoil designation. Defaults to the one of the station inboard of it.
+         */
+        WingBreak: {
+            /**
+             * Airfoil
+             * @description Airfoil designation. Defaults to the one of the station inboard of it.
+             * @example NACA2412
+             */
+            airfoil?: string | null;
+            /**
+             * Chord Ratio
+             * @description Chord over the root chord. (> 0)
+             * @example 1
+             */
+            chord_ratio: number;
+            /**
+             * Dihedral
+             * @description Dihedral outboard of the break in degrees. Defaults to the one inboard of it. (Range: -90 to 90)
+             * @example 5
+             */
+            dihedral?: number | null;
+            /**
+             * Span Fraction
+             * @description Position over the length from root to tip. (Range: 0 to 1)
+             * @example 0.4
+             */
+            span_fraction: number;
+            /**
+             * Sweep
+             * @description Quarter-chord sweep outboard of the break in degrees. (Range: -45 to 70)
+             * @example 5
+             */
+            sweep: number;
+            /**
+             * Twist
+             * @description Angle of the chord to the root chord in degrees; washout is negative. Defaults to 0. (Range: -15 to 15)
+             * @default 0
+             * @example 0
+             */
+            twist: number;
+        };
+        /**
          * Wings
          * @description Lifting surface of an aircraft: a wing, a tailplane, a V-tail or a vertical fin.
          *
@@ -1889,14 +2059,15 @@ export interface components {
          *
          *     Attributes:
          *         aspect_ratio: Aspect ratio b^2/S. (> 0)
-         *         sweep: Quarter-chord sweep in degrees. (Range: -10 to 70)
+         *         sweep: Quarter-chord sweep in degrees, up to the first break if there is one.
+         *             (Range: -45 to 70)
          *         taper_ratio: Tip/root chord ratio. (Range: 0 to 1)
          *         span: Span in meters, measured along the surface from root to tip, of both halves
          *             together if it is mirrored: twice the height of one fin of a pair. (> 0)
          *         mirrored: Whether a second, equal half is on the other side of the symmetry plane.
          *             Defaults to True.
-         *         dihedral: Dihedral angle in degrees. 90 points a surface straight up, -90 straight
-         *             down. (Range: -90 to 90)
+         *         dihedral: Dihedral angle in degrees, up to the first break if there is one. 90 points
+         *             a surface straight up, -90 straight down. (Range: -90 to 90)
          *         airfoil_root: Root airfoil designation (e.g. "NACA2412").
          *         airfoil_tip: Tip airfoil designation. Defaults to root airfoil if omitted.
          *         root_le_from_nose: Axial position of the root leading edge, measured from the nose
@@ -1911,6 +2082,8 @@ export interface components {
          *         is_reference: Whether the area, mean chord and span of this wing are the reference
          *             of the vehicle's coefficients, as for an aircraft. Defaults to False: the
          *             body's frontal area and diameter, as for a rocket.
+         *         breaks: Stations between root and tip where the chord, sweep, dihedral, twist or
+         *             airfoil changes, from the root outward. Defaults to none: one trapezoid.
          *         control_surfaces: List of control surfaces attached to the wing.
          *         mass: Mass Properties
          */
@@ -1934,6 +2107,12 @@ export interface components {
              */
             aspect_ratio: number;
             /**
+             * Breaks
+             * @description Stations between root and tip where the chord, sweep, dihedral, twist or airfoil changes, from the root outward. Defaults to none: one trapezoid.
+             * @example []
+             */
+            breaks?: components["schemas"]["WingBreak"][];
+            /**
              * Control Surfaces
              * @description List of control surfaces attached to the wing.
              * @example []
@@ -1941,7 +2120,7 @@ export interface components {
             control_surfaces?: components["schemas"]["ControlSurface"][];
             /**
              * Dihedral
-             * @description Dihedral angle in degrees. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)
+             * @description Dihedral angle in degrees, up to the first break if there is one. 90 points a surface straight up, -90 straight down. (Range: -90 to 90)
              * @default 0
              * @example 0
              */
@@ -2005,7 +2184,7 @@ export interface components {
             span: number;
             /**
              * Sweep
-             * @description Quarter-chord sweep in degrees. (Range: -10 to 70)
+             * @description Quarter-chord sweep in degrees, up to the first break if there is one. (Range: -45 to 70)
              * @example 45
              */
             sweep: number;
@@ -2478,6 +2657,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VehicleDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stability_api_vehicle_stability_get: {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stability"];
                 };
             };
             /** @description Validation Error */

@@ -354,7 +354,8 @@ function extent(vertices: number[]): number {
 
 /** Marker on the axis that shows through the body. */
 function cgMarker(cg: number, size: THREE.Vector3, color: string, large: boolean): THREE.Object3D {
-  const radius = Math.max(size.y, size.z) * (large ? 0.08 : 0.045);
+  // The span of an airplane says little about its body.
+  const radius = Math.min(Math.max(size.y, size.z), 0.4 * size.x) * (large ? 0.08 : 0.045);
   const material = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
   const marker = new THREE.Mesh(new THREE.OctahedronGeometry(radius), material);
   marker.name = CG;

@@ -10,6 +10,7 @@ export type FlightLogSummary = Schemas["FlightLogSummary"];
 export type FormField = Schemas["FormField"];
 export type LogFile = Schemas["LogFile"];
 export type Metric = Schemas["Metric"];
+export type PartPreset = Schemas["PartPreset"];
 export type RecordTable = Schemas["RecordTable"];
 export type RunStatus = Schemas["RunStatus"];
 export type Series = Schemas["Series"];
@@ -17,12 +18,15 @@ export type SeriesColumn = Schemas["SeriesColumn"];
 export type SeriesMarker = Schemas["SeriesMarker"];
 export type SolverInfo = Schemas["SolverInfo"];
 export type SolverReadiness = Schemas["SolverReadiness"];
+export type Stability = Schemas["Stability"];
 export type StageStatus = Schemas["StageStatus"];
 export type SurfaceMesh = Schemas["SurfaceMesh"];
 export type VehicleConfig = Schemas["BaseVehicleConfig"];
 export type VehicleDetail = Schemas["VehicleDetail"];
 export type VehicleShape = Schemas["VehicleShape"];
 export type VehicleSummary = Schemas["VehicleSummary"];
+export type VehicleTemplate = Schemas["NewVehicle"]["template"];
+export type Wing = Schemas["Wings"];
 
 export const api = createClient<paths>({
   baseUrl: window.location.origin,

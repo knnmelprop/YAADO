@@ -1,31 +1,40 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiError, ComponentInfo, VehicleDetail } from "../api/client";
-import { useComponents, useVehicle, useVehicleActions, useVehicles } from "../api/queries";
+import { api, unwrap, type ApiError, type ComponentInfo, type VehicleDetail, type VehicleTemplate, type Wing } from "../api/client";
+import { AVL, useComponents, useSolvers, useStability, useVehicle, useVehicleActions, useVehicles } from "../api/queries";
 import { Fields } from "../components/Fields";
 import { PathLine } from "../components/Copy";
 import { HoverCard } from "../components/HoverCard";
 import { Icon } from "../components/icons";
-import { ConfirmDialog, Head, NameDialog } from "../components/ui";
+import { ConfirmDialog, Head, NameDialog, type Choice } from "../components/ui";
 import { checkForm, componentToForm, formToComponent, freeName, placeErrors, serverErrors, type FormErrors } from "../forms";
 import { useKeys } from "../keys";
 import { dragStep, dragTo } from "../scene/drag";
 import type { ViewerHandle } from "../scene/Viewer";
 import { useSession } from "../session";
-import { VehicleStage } from "./VehicleStage";
+import { stageForm, stageRequest, type Deck } from "./deck";
+import { useHistory } from "./history";
+import { Sections } from "./Sections";
+import { StabilityBlock } from "./StabilityBlock";
+import { VehicleSheet, VehicleStage } from "./VehicleStage";
 import { componentFacts, installedComponents, positionField, travels, withComponent, withRenamed, type Installed } from "./vehicles";
 
 /** Workshop: component store on the left, the vehicle in the middle, its values on the right. */
-export function HangarView() {
+export function HangarView({ deck }: { deck: Deck }) {
   const { route } = useSession();
   const { data: vehicle, error } = useVehicle(route.vehicle);
   const { data: catalog } = useComponents();
   if (error) return <p className="problem">{error.message}</p>;
   if (!vehicle || !catalog) return null;
-  return <Workshop key={vehicle.id} vehicle={vehicle} catalog={catalog} />;
+  return <Workshop key={vehicle.id} vehicle={vehicle} catalog={catalog} deck={deck} />;
 }
 
 type Asking = "copy" | "new" | "rename" | "delete" | null;
+
+const TEMPLATES: Choice<VehicleTemplate>[] = [
+  { value: "empty", label: "Empty vehicle", text: "Add every part from the component store" },
+  { value: "airplane", label: "Airplane", text: "A body, wing, tailplane and fin of common proportions to change to your design" },
+];
 
 /** Buttons for the vehicle file. */
 function Library({ vehicle }: { vehicle: VehicleDetail }) {
@@ -58,8 +67,8 @@ function Library({ vehicle }: { vehicle: VehicleDetail }) {
         <button type="button" onClick={() => navigate({ tab: "flight-deck", log: null })}>Open in Flight Deck</button>
       )}
       {asking === "new" && (
-        <NameDialog title="New vehicle" action="Create" initial={freeName("Vehicle", names)} onClose={close}
-          submit={async (text) => show(await create.mutateAsync({ name: text }))} />
+        <NameDialog title="New vehicle" action="Create" initial={freeName("Vehicle", names)} choices={TEMPLATES} onClose={close}
+          submit={async (text, template) => show(await create.mutateAsync({ name: text, template }))} />
       )}
       {asking === "copy" && (
         <NameDialog title={`Copy ${name}`} action="Copy" initial={freeName(`${name}_copy`, names)} onClose={close}
@@ -79,8 +88,30 @@ function Library({ vehicle }: { vehicle: VehicleDetail }) {
 
 const readable = (name: string) => name.replaceAll("_", " ");
 
-function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: ComponentInfo[] }) {
-  const { notify, selection, select } = useSession();
+/** An entry of the component store. A part sized to the vehicle has a name of its own. */
+type StoreEntry = ComponentInfo & { base?: string };
+
+const PARTS = "Airplane parts";
+const VIEWS = { drawing: "Drawing", "3d": "3D" } as const;
+type StageView = keyof typeof VIEWS;
+const VIEW_KEY = "yaado-hangar-view";
+
+/** The view picked last, or the one that suits the vehicle: only wings are shaped in the drawing. */
+function useStageView(vehicle: VehicleDetail): [StageView, (view: StageView) => void] {
+  const [picked, setPicked] = useState(() => window.localStorage.getItem(VIEW_KEY));
+  const winged = Object.values(vehicle.config.aero_surfaces ?? {}).some((component) => component.type === "wing");
+  const pick = (view: StageView) => {
+    window.localStorage.setItem(VIEW_KEY, view);
+    setPicked(view);
+  };
+  return [picked !== null && picked in VIEWS ? (picked as StageView) : winged ? "drawing" : "3d", pick];
+}
+
+function Workshop({ vehicle, catalog, deck }: { vehicle: VehicleDetail; catalog: ComponentInfo[]; deck: Deck }) {
+  const { navigate, notify, selection, select } = useSession();
+  const { data: solvers } = useSolvers();
+  const [view, setView] = useStageView(vehicle);
+  const { data: stability } = useStability(vehicle, view === "drawing");
   const client = useQueryClient();
   const { save } = useVehicleActions();
   const [renaming, setRenaming] = useState(false);
@@ -99,11 +130,15 @@ function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: Compo
     () => client.getQueryData<VehicleDetail>(["vehicle", vehicle.id])?.config ?? vehicle.config,
     [client, vehicle],
   );
-  const write = useCallback(
-    (config: VehicleDetail["config"]) => save.mutateAsync({ id: vehicle.id, config }),
-    [save.mutateAsync, vehicle.id],
-  );
   const tell = (error: Error) => notify(error.message);
+  const refresh = () => setRevision((old) => old + 1);
+  const { edit: write, undo, redo, canUndo, canRedo } = useHistory({
+    latest,
+    write: (config) => save.mutateAsync({ id: vehicle.id, config }),
+    settle: () => flush.current(),
+    moved: refresh,
+    failed: tell,
+  });
   const namesNow = () => installedComponents(latest()).map((item) => item.name);
 
   const pick = (name: string, more: boolean) => {
@@ -113,8 +148,8 @@ function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: Compo
     if (!more) select([name]);
     else select(names.includes(name) ? names.filter((other) => other !== name) : [...names, name]);
   };
-  const add = (info: ComponentInfo, place: number | null = null) => {
-    const base = info.type === "axisymmetric_body" ? "fuselage" : info.type;
+  const add = (info: StoreEntry, place: number | null = null) => {
+    const base = info.base ?? (info.type === "axisymmetric_body" ? "fuselage" : info.type);
     const name = info.store === "mass_properties" ? info.store : freeName(base, namesNow());
     const component: Record<string, unknown> = { ...info.example };
     const field = positionField(info);
@@ -152,24 +187,49 @@ function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: Compo
       notify(`Removed ${what}.`, { label: "Undo", run: restore });
     }, tell);
   };
-  const move = async (name: string, position: number) => {
+  /** Save values that were changed outside the form, on top of what is typed in it. */
+  const change = async (name: string, values: Record<string, unknown>) => {
     await flush.current();
     const item = installedComponents(latest()).find((other) => other.name === name);
-    const field = item && positionField(infoOf(item));
-    if (!item || !field) return;
+    if (!item) return;
     try {
-      await write(withComponent(latest(), item.store, name, { ...item.component, [field]: position }));
-      setRevision((old) => old + 1);
+      await write(withComponent(latest(), item.store, name, { ...item.component, ...values }));
+      refresh();
     } catch (error) {
       tell(error as Error);
       throw error;
+    }
+  };
+  const move = async (name: string, position: number) => {
+    const item = installedComponents(latest()).find((other) => other.name === name);
+    const field = item && positionField(infoOf(item));
+    if (field) await change(name, { [field]: position });
+  };
+  const runAvl = async () => {
+    const solver = solvers?.find((item) => item.id === AVL);
+    if (!solver) return;
+    try {
+      await flush.current();
+      const { values } = stageForm(solver, vehicle, deck.forms[AVL]);
+      await unwrap(api.POST("/api/run", { body: { vehicle_id: vehicle.id, stages: [stageRequest(AVL, values)] } }));
+      deck.select(AVL);
+      navigate({ tab: "flight-deck", log: null });
+    } catch (error) {
+      tell(error as Error);
     }
   };
   const removeActive = () => remove(active);
   useKeys({ Delete: removeActive, Backspace: removeActive, Escape: () => select([]) });
 
   const { carried, grab } = useCarry((info, x, y) => add(info, viewer.current?.locate(x, y) ?? null));
-  const groups = [...new Set(catalog.map((item) => item.group))];
+  const presets = (vehicle.presets ?? []).flatMap((part): StoreEntry[] => {
+    const info = catalog.find((entry) => entry.type === part.component.type);
+    return info ? [{ ...info, group: PARTS, label: part.label, description: part.description, example: part.component, base: part.name }] : [];
+  });
+  const store: StoreEntry[] = [...presets, ...catalog];
+  const groups = [...new Set(store.map((item) => item.group))];
+  const wing = single?.component.type === "wing" ? (single.component as unknown as Wing) : null;
+  const stage = { vehicle, selected: active.map((item) => item.name), onPick: pick, travel: locked ? undefined : travels(vehicle, catalog), onMove: move, handle: viewer };
   return (
     <div className="columns three hangar">
       <aside>
@@ -178,11 +238,11 @@ function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: Compo
           <details key={group} open>
             <summary>{group}</summary>
             <ul className="rows">
-              {catalog.filter((item) => item.group === group).map((info) => {
+              {store.filter((item) => item.group === group).map((info) => {
                 const present = info.store === "mass_properties" && Boolean(vehicle.config.mass_properties);
                 const free = !locked && !present;
                 return (
-                  <HoverCard key={info.type} className={free ? "row store free" : "row store"}
+                  <HoverCard key={info.base ?? info.type} className={free ? "row store free" : "row store"}
                     card={<ComponentCard info={info} note={locked ? "Copy this example to add components." : present ? "The vehicle has them already." : "Add it, or drag it onto the vehicle."} />}>
                     <span className="named" onPointerDown={free ? (event) => grab(event, info) : undefined}>
                       <Icon names={[info.type]} />
@@ -202,37 +262,62 @@ function Workshop({ vehicle, catalog }: { vehicle: VehicleDetail; catalog: Compo
         <Head title="Vehicle">
           <Library vehicle={vehicle} />
         </Head>
-        <VehicleStage vehicle={vehicle} selected={active.map((item) => item.name)}
-          onPick={pick} travel={locked ? undefined : travels(vehicle, catalog)} onMove={move} handle={viewer} />
-        <div className="scroll">
-          <p className="hint">
-            {locked
-              ? "This is a reference example, so it is read-only. Copy it to edit it."
-              : installed.length === 0
-                ? "An empty vehicle. Add a body from the component store to start."
-                : "Click a component to select it, Ctrl+click to select several. Drag selected fins, wings or the center of gravity along the body."}
-          </p>
-          <PathLine path={vehicle.path} />
-          <ul className="rows parts">
-            {installed.map((item) => {
-              const info = infoOf(item);
-              return (
-                <HoverCard key={item.name} card={info ? <ComponentCard info={info} /> : null}>
-                  <button type="button" className="row" aria-pressed={active.includes(item)}
-                    onClick={(event) => pick(item.name, event.ctrlKey || event.metaKey || event.shiftKey)}>
-                    <span className="named"><Icon names={[item.component.type]} />{readable(item.name)}</span>
-                    <span className="mono">{componentFacts(info, item.component)}</span>
-                  </button>
-                </HoverCard>
-              );
-            })}
-          </ul>
-          {(vehicle.shape.assumptions ?? []).length > 0 && (
-            <details className="assumptions">
-              <summary>Assumptions in this view<span>{vehicle.shape.assumptions!.length}</span></summary>
-              <ul className="notes">{vehicle.shape.assumptions!.map((text) => <li key={text}>{text}</li>)}</ul>
-            </details>
+        <div className="stage-bar">
+          <div role="group" aria-label="View">
+            {Object.entries(VIEWS).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key as StageView)}>{label}</button>
+            ))}
+          </div>
+          {!locked && (
+            <div className="actions">
+              <button type="button" className="link" disabled={!canUndo} title="Undo (Ctrl+Z)" onClick={undo}>Undo</button>
+              <button type="button" className="link" disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" onClick={redo}>Redo</button>
+            </div>
           )}
+        </div>
+        {view === "drawing" ? (
+          <VehicleSheet {...stage} onShape={change} neutralPoint={stability?.neutral_point}>
+            <StabilityBlock vehicle={vehicle} onRun={runAvl} />
+          </VehicleSheet>
+        ) : (
+          <VehicleStage {...stage} />
+        )}
+        <div className="scroll">
+          <div>
+            {wing && <Sections key={single!.name} name={single!.name} wing={wing} locked={locked} onShape={(values) => change(single!.name, values)} />}
+            <p className="hint">
+              {locked
+                ? "This is a reference example, so it is read-only. Copy it to edit it."
+                : installed.length === 0
+                  ? "An empty vehicle. Add a body from the component store to start. The store then also offers a wing and a tail sized to it."
+                  : view === "drawing"
+                    ? "Click a part to select it. Drag the points of a selected wing to shape it, or drag the part along the body. Shift keeps to one direction."
+                    : "Click a component to select it, Ctrl+click to select several. Drag selected fins, wings or the center of gravity along the body."}
+            </p>
+            <PathLine path={vehicle.path} />
+          </div>
+          <div>
+            <ul className="rows parts">
+              {installed.map((item) => {
+                const info = infoOf(item);
+                return (
+                  <HoverCard key={item.name} card={info ? <ComponentCard info={info} /> : null}>
+                    <button type="button" className="row" aria-pressed={active.includes(item)}
+                      onClick={(event) => pick(item.name, event.ctrlKey || event.metaKey || event.shiftKey)}>
+                      <span className="named"><Icon names={[item.component.type]} />{readable(item.name)}</span>
+                      <span className="mono">{componentFacts(info, item.component)}</span>
+                    </button>
+                  </HoverCard>
+                );
+              })}
+            </ul>
+            {(vehicle.shape.assumptions ?? []).length > 0 && (
+              <details className="assumptions">
+                <summary>Assumptions in this view<span>{vehicle.shape.assumptions!.length}</span></summary>
+                <ul className="notes">{vehicle.shape.assumptions!.map((text) => <li key={text}>{text}</li>)}</ul>
+              </details>
+            )}
+          </div>
         </div>
       </main>
       <aside>
@@ -301,13 +386,13 @@ function ComponentCard({ info, note }: { info: ComponentInfo; note?: string | nu
 const CARRY_PX = 5;
 
 /** Carry a component from the store. `drop` gets the place in the window where it is let go over the vehicle. */
-function useCarry(drop: (info: ComponentInfo, x: number, y: number) => void) {
-  const [carried, setCarried] = useState<{ info: ComponentInfo; x: number; y: number; over: boolean } | null>(null);
+function useCarry(drop: (info: StoreEntry, x: number, y: number) => void) {
+  const [carried, setCarried] = useState<{ info: StoreEntry; x: number; y: number; over: boolean } | null>(null);
   const finish = useRef(drop);
   finish.current = drop;
   const stop = useRef<() => void>(undefined);
   useEffect(() => () => stop.current?.(), []);
-  const grab = (event: React.PointerEvent, info: ComponentInfo) => {
+  const grab = (event: React.PointerEvent, info: StoreEntry) => {
     // A finger scrolls the list instead.
     if (event.button !== 0 || event.pointerType === "touch") return;
     event.preventDefault();
@@ -355,6 +440,8 @@ function ComponentEditor(props: {
   const [values, setValues] = useState(() => componentToForm(info.fields, item.component));
   const [refused, setRefused] = useState<FormErrors>({});
   const [status, setStatus] = useState("");
+  // The table of sections shows the breaks of a wing.
+  const shown = info.fields.filter((field) => field.name !== "breaks");
   const errors = { ...checkForm(info.fields, values), ...refused };
 
   // Valid edits are saved after a short pause, and at once when the editor closes.
@@ -401,7 +488,7 @@ function ComponentEditor(props: {
       </Head>
       {errors[""] && <p className="problem">{errors[""]}</p>}
       <form className="grid" onSubmit={(event) => event.preventDefault()}>
-        <Fields fields={info.fields} values={values} errors={errors} disabled={locked} onChange={change} />
+        <Fields fields={shown} values={values} errors={errors} disabled={locked} onChange={change} />
       </form>
     </section>
   );
