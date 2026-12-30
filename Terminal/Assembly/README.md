@@ -11,6 +11,7 @@ To keep the CLI completely decoupled from specific aerospace configurations, the
 
 - **Dynamic Context:** Field descriptions and constraints are read dynamically from Pydantic schema metadata (`field_info.description`).
 - **Baseline Values via Examples:** Default values are sourced directly from the schema definitions via `Field(..., examples=[...])`. The physics developers own and maintain realistic baseline numbers right in the schemas.
+- **Exception, airplane parts:** [`airplane_parts.py`](airplane_parts.py) sizes a wing, a tailplane and a fin to the body, because baseline examples of single parts do not make an airplane that flies.
 - **Strict Validation Intact:** Required fields remain strictly required during normal simulation validation; examples serve as templates without weakening schema validation.
 
 ## Interactive CLI Workflow Specification
@@ -41,6 +42,18 @@ Reflects on a Pydantic model class and instantiates it using values extracted fr
 
 ### 4. `get_field_example(component_class, field_name)`
 Retrieves the mandatory baseline example value for an individual field, facilitating granular per-field prompt fallback (Scenario 2.3). Raises `ValueError` if the field lacks schema examples.
+
+## Airplane Parts
+
+`starting_airplane(name)` returns a complete airplane as a start for a design, and `starting_parts(vehicle)` the wing, tailplane and fin that fit the body of an existing vehicle. The Hangar uses both.
+
+| Part | Sized by |
+| :--- | :--- |
+| Main wing | Aspect ratio 8, span 1.4 times the body length |
+| Tailplane | Tail volume 0.70 |
+| Fin | Tail volume 0.06 |
+
+The proportions are typical of light airplanes. They are a first guess to be changed, not a design.
 
 ## Usage
 
