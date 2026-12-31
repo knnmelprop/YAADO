@@ -36,10 +36,10 @@ WING = {"type": "wing", "aspect_ratio": 8.0, "sweep": 0.0, "taper_ratio": 1.0, "
         "control_surfaces": [{**ELEVATOR, "name": "aileron", "function": "aileron"}]}
 
 
-def _vehicle(**surfaces: dict) -> BaseVehicleConfig:
+def _vehicle(body: dict | None = None, **surfaces: dict) -> BaseVehicleConfig:
     return BaseVehicleConfig.model_validate(
         {"name": "Test Rocket", "mass_properties": {"type": "mass", "cg_from_nose": 1.1, "total_mass": 5.0},
-         "bodies": {"tube": BODY}, "aero_surfaces": surfaces}
+         "bodies": {"tube": body or BODY}, "aero_surfaces": surfaces}
     )
 
 
@@ -142,6 +142,19 @@ def test_the_body_profile_runs_round_from_the_base(tmp_path: Path) -> None:
     no_body = _model(_vehicle(tail=FINS), include_body=False)
     assert no_body.bodies == ()
     assert "BODY" not in format_avl_deck(no_body)
+
+
+def test_the_body_file_follows_a_raised_tail() -> None:
+    cone = {**BODY, "tail_length": 0.8, "tail_diameter": 0.1}
+    straight, raised, lowered = (
+        _model(_vehicle({**cone, "tail_rise": rise}, tail=FINS)) for rise in (0.0, 0.05, -0.05)
+    )
+    (body,) = raised.bodies
+    rows = [tuple(map(float, row.split())) for row in format_body_file(body).splitlines()[1:]]
+    assert (rows[0], rows[-1]) == ((2.0, 0.1), (2.0, 0.0))
+    assert not any("bends up" in note for note in straight.assumptions)
+    assert any("bends up, so the vehicle is too nose-down" in note for note in raised.assumptions)
+    assert any("bends down, so the vehicle is too nose-up" in note for note in lowered.assumptions)
 
 
 def test_a_body_alone_is_refused() -> None:

@@ -459,12 +459,12 @@ class AvlBodyOutline:
     Attributes:
         name: AVL body name.
         nose_tip: Position of its nose tip.
-        profile: (x, radius) from its own nose tip to the base.
+        profile: (x, radius, height of the center) from its own nose tip to the base.
     """
 
     name: str
     nose_tip: tuple[Meters, Meters, Meters]
-    profile: tuple[tuple[Meters, Meters], ...]
+    profile: tuple[tuple[Meters, Meters, Meters], ...]
 
 
 @dataclass(frozen=True)
@@ -553,7 +553,7 @@ class DragPart:
 
     Attributes:
         name: Component name, or what the drag comes from.
-        drag_area: Drag over dynamic pressure: friction, form, transition and base drag together.
+        drag_area: Drag over dynamic pressure: all of the below together.
         wetted_area: Surface in the airflow, 0 where the drag area is given.
         reynolds: Reynolds number over the length of the part.
         friction_coefficient: Mean friction coefficient of its surface.
@@ -561,6 +561,7 @@ class DragPart:
         base_drag_area: Part of the drag area that the flat base makes.
         transition_drag_area: Part of the drag area that the change of diameter behind the
             nose makes.
+        upsweep_drag_area: Part of the drag area that a rising tail makes.
     """
 
     name: str
@@ -571,6 +572,7 @@ class DragPart:
     form_factor: Dimensionless = 0.0
     base_drag_area: SquareMeters = 0.0
     transition_drag_area: SquareMeters = 0.0
+    upsweep_drag_area: SquareMeters = 0.0
 
 
 @dataclass(frozen=True)

@@ -21,10 +21,12 @@ The model is built from the same outer shape as the [Gmsh mesher](../../../airfr
 * **Fins:** each fin is an AVL surface of its own, at its roll angle around the body. Any fin count works. `fin_roll_deg` turns every set, as in the mesher; by default an even set is a cross. With `carry_through` (the default), each fin continues inside the body to the axis with its root chord, the way a wing is carried through a fuselage in AVL. This gives the lift the body carries between opposite fins. Without it, each fin stops at the body and sheds a vortex at its root, as if it were an isolated small wing: ALVRJ's lift slope then drops from 10.5 to 4.5 /rad.
 * **Wings:** a wing needs `root_le_from_nose`; without it, it is left out and the run says so. AVL gets the starboard half and mirrors it with `YDUPLICATE`. Every break of a wing is a section.
 * **Sections:** AVL takes only the camber line of each section. A cambered airfoil is written as a coordinate file. A symmetric airfoil, and a fin without one, is a flat plate.
-* **Body:** with `include_body` (the default), the body is an AVL body: a slender-body source and doublet line whose radius follows the body's profile. It gives the nose lift, the body's own pitching moment, and the upwash the body induces on the fins.
+* **Body:** with `include_body` (the default), the body is an AVL body: a slender-body source and doublet line whose radius follows the body's profile. It gives the nose lift, the body's own pitching moment, and the upwash the body induces on the fins. Its centerline follows a tail that rises (`tail_rise`).
 * **Control surfaces:** each control surface of the TOML becomes an AVL control variable, with a hinge at `1 - chord_fraction` and sections at its span fractions.
   * On a fin set, an `elevator` or `flap` pitches the vehicle: each fin deflects by the sine of its angle from up, so the fins pointing up and down do not move. A `rudder` yaws it, with the cosine. An `aileron` or `custom` control deflects every fin the same way, which rolls the vehicle.
   * On a wing, every control deflects the full amount, and the mirrored half of an aileron moves the other way.
+  * A `tab` turns the same way as the control surface that carries it.
+  * Control surfaces of one wing or fin set may touch but not overlap: AVL would add them up. The run refuses an overlap, and a surface that ends before it starts, and names the surfaces.
   * AVL matches control names of at most 15 characters, so longer names are shortened in the deck. The results use the TOML names.
 * **Vortices:** `chordwise_vortices` along every chord, cosine-spaced. `spanwise_vortices` along the longest fin or wing half; shorter ones get fewer, so the vortices are about the same width everywhere. They are shared out over the spans between sections and gather at the root, the tip and the control-surface edges.
 
@@ -96,6 +98,7 @@ Barrowman's $`1 + \tau`$ leaves out the lift the body carries between the fins, 
 * Attached, linear flow: no stall and no body vortices, so angles of attack beyond about 15° are not credible.
 * Inviscid: the drag is induced drag only. Add skin friction, base drag and the drag of thickness for total drag.
 * The body model is slender-body theory. It does not see the base, flow separation or the cross-flow lift of a body at higher angles.
+* A rising tail makes the vehicle too nose-down. AVL multiplies the slope of the centerline by the change of the cross-section, and leaves out the opposite force where the centerline bends. On the airplane template it finds a pitching moment coefficient of -0.067 from the rise, and slender-body theory -0.026, so the airplane trims about 2° too low. The static margin is hardly affected.
 * AVL needs at least one fin set or placed wing; it cannot solve a body alone.
 * Wakes are flat and leave along $`x`$. A wake that passes close to a surface behind it, as from a front fin set onto a tail fin set in line with it, gives a kink in that surface's loading.
 

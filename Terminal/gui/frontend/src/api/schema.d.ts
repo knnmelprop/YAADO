@@ -337,6 +337,12 @@ export interface components {
          *         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
          *         tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
          *         tail_diameter: Diameter of the base behind the tail cone in meters. (> 0)
+         *         tail_type: Shape of the tail cone: "conical" starts with a corner; "smooth" curves over
+         *             its first half and is straight behind it, as on most airplanes. Defaults to
+         *             "conical".
+         *         tail_rise: Height of the center of the base above the body axis in meters, for clearance
+         *             from the ground at takeoff. The top of the body stays level if it is half the
+         *             difference between diameter and tail_diameter. Defaults to 0. (At most tail_length)
          *         x_from_nose: Axial position of this body's own nose tip, measured from the vehicle's
          *             nose tip in meters. Defaults to 0, as for the main body. (>= 0)
          *         y: Lateral position of the body axis in meters, positive to starboard. Defaults to 0.
@@ -413,6 +419,21 @@ export interface components {
              * @example null
              */
             tail_length?: number | null;
+            /**
+             * Tail Rise
+             * @description Height of the center of the base above the body axis in meters, for clearance from the ground at takeoff. The top of the body stays level if it is half the difference between diameter and tail diameter. Defaults to 0. (At most the tail length)
+             * @default 0
+             * @example 0
+             */
+            tail_rise: number;
+            /**
+             * Tail Type
+             * @description Shape of the tail cone: conical starts with a corner; smooth curves over its first half and is straight behind it, as on most airplanes. Defaults to conical.
+             * @default conical
+             * @example conical
+             * @enum {string}
+             */
+            tail_type: "conical" | "smooth";
             /**
              * Total Length
              * @description Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
@@ -569,7 +590,8 @@ export interface components {
          *
          *     Attributes:
          *         name: Name of the control surface for identification.
-         *         function: Aerodynamic control function.
+         *         function: Aerodynamic control function. A "tab" is a small surface at the trailing edge
+         *             of another control surface, such as a trim tab.
          *         span_fraction_start: The inboard starting position as a fraction of the span. (Range: 0.0 to 1.0)
          *         span_fraction_end: The outboard ending position as a fraction of the span. (Range: 0.0 to 1.0)
          *         chord_fraction: The fraction of the chord taken up by the control surface. (Range: 0.0 to 1.0)
@@ -584,11 +606,11 @@ export interface components {
             chord_fraction: number;
             /**
              * Function
-             * @description Aerodynamic control function.
+             * @description Aerodynamic control function. A tab is a small surface at the trailing edge of another control surface, such as a trim tab.
              * @example elevator
              * @enum {string}
              */
-            function: "aileron" | "flap" | "elevator" | "rudder" | "custom";
+            function: "aileron" | "flap" | "elevator" | "rudder" | "tab" | "custom";
             /**
              * Max Deflection
              * @description Maximum physical deflection angle in degrees. (> 0)

@@ -38,6 +38,12 @@ class AxisymmetricBody(BaseModel):
         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
         tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
         tail_diameter: Diameter of the base behind the tail cone in meters. (> 0)
+        tail_type: Shape of the tail cone: "conical" starts with a corner; "smooth" curves over
+            its first half and is straight behind it, as on most airplanes. Defaults to
+            "conical".
+        tail_rise: Height of the center of the base above the body axis in meters, for clearance
+            from the ground at takeoff. The top of the body stays level if it is half the
+            difference between diameter and tail_diameter. Defaults to 0. (At most tail_length)
         x_from_nose: Axial position of this body's own nose tip, measured from the vehicle's
             nose tip in meters. Defaults to 0, as for the main body. (>= 0)
         y: Lateral position of the body axis in meters, positive to starboard. Defaults to 0.
@@ -59,6 +65,7 @@ class AxisymmetricBody(BaseModel):
         "max_diameter": "m",
         "tail_length": "m",
         "tail_diameter": "m",
+        "tail_rise": "m",
         "x_from_nose": "m",
         "y": "m",
         "z": "m",
@@ -134,6 +141,18 @@ class AxisymmetricBody(BaseModel):
         description='''Diameter of the base behind the tail cone in meters. (> 0)'''
     )
 
+    tail_type: Literal["conical", "smooth"] = Field(
+        default="conical",
+        examples=["conical"],
+        description='''Shape of the tail cone: conical starts with a corner; smooth curves over its first half and is straight behind it, as on most airplanes. Defaults to conical.'''
+    )
+
+    tail_rise: float = Field(
+        default=0.0,
+        examples=[0.0],
+        description='''Height of the center of the base above the body axis in meters, for clearance from the ground at takeoff. The top of the body stays level if it is half the difference between diameter and tail diameter. Defaults to 0. (At most the tail length)'''
+    )
+
     x_from_nose: float = Field(
         default=0.0,
         ge=0.0,
@@ -182,6 +201,10 @@ class AxisymmetricBody(BaseModel):
         """Require a complete tail cone that narrows and leaves room for the nose."""
         if (self.tail_length is None) != (self.tail_diameter is None):
             raise ValueError("a tail cone needs both tail_length and tail_diameter")
+        if self.tail_length is None and (self.tail_type != "conical" or self.tail_rise != 0.0):
+            raise ValueError("tail_type and tail_rise need tail_length and tail_diameter")
+        if self.tail_length is not None and abs(self.tail_rise) > self.tail_length:
+            raise ValueError("tail_rise is larger than tail_length")
         if self.tail_length is not None and self.tail_diameter is not None:
             if self.tail_diameter >= self.diameter:
                 raise ValueError("tail_diameter must be smaller than diameter")

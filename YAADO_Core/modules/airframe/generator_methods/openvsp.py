@@ -24,7 +24,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -51,9 +51,11 @@ from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
 )
 from YAADO_Core.modules.airframe.outer_shape import (
     BodyShape,
+    BodyStation,
     OuterShape,
     Panel,
     outer_shape_from_vehicle,
+    surface_stretch,
 )
 
 DEFAULT_REGISTRY.register(
@@ -194,27 +196,32 @@ def file_stem(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "vehicle"
 
 
-def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
-    """(x, radius) of the body's sections: along the nose, and at both ends of the rest."""
+def body_stations(body: BodyShape) -> tuple[BodyStation, ...]:
+    """The body's sections: along the nose and a curved tail, and at both ends of the rest."""
     nose = [
         body.nose_length * 0.5 * (1.0 - math.cos(math.pi * k / (NOSE_STATIONS - 1)))
         for k in range(NOSE_STATIONS)
     ]
-    stations = [(x, body.radius_at(x)) for x in nose[:-1]]
-    for x, radius in body.corners:
+    stations = [BodyStation(x, body.radius_at(x), 0.0) for x in nose[:-1]]
+    for station in body.stations_behind_nose():
         # Two sections in one place would leave out the flat ring between them.
-        stations.append((max(x, stations[-1][0] + _STEP * body.length), radius))
+        x = max(station.x, stations[-1].x + _STEP * body.length)
+        stations.append(replace(station, x=x))
     return tuple(stations)
 
 
 def body_area(body: BodyShape) -> float:
     """Surface of the cones between a body's sections, with its flat base [m^2]."""
     stations = body_stations(body)
-    sides = sum(
-        math.pi * (r0 + r1) * math.hypot(x1 - x0, r1 - r0)
-        for (x0, r0), (x1, r1) in itertools.pairwise(stations)
-    )
-    return sides + math.pi * stations[-1][1] ** 2
+    turn = 2.0 * math.pi * np.arange(BODY_TESSELLATION) / BODY_TESSELLATION
+    sides = 0.0
+    for front, aft in itertools.pairwise(stations):
+        dx = aft.x - front.x
+        slopes = (aft.radius - front.radius) / dx, (aft.height - front.height) / dx
+        sides += (
+            math.pi * (front.radius + aft.radius) * dx * float(surface_stretch(*slopes, turn).mean())
+        )
+    return sides + math.pi * stations[-1].radius ** 2
 
 
 def vsp_bodies(shape: OuterShape) -> tuple[tuple[str, BodyShape], ...]:
@@ -264,31 +271,24 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
             and not other.is_innermost
         ]
         root = root_section(panel, shape.body)
-        root_le, root_chord, root_offset = root.le, root.chord, root.offset
-        root_twist = panel.root_incidence
         _, sin_angle, cos_angle = panel.span_direction
         if panel.is_wing:
             name = panel.surface
-            inward = panel.root_extension / (panel.tip_offset - panel.root_offset)
-            root_offset -= panel.root_extension
-            root_le -= inward * (panel.tip_le - panel.root_le)
-            root_chord -= inward * (panel.tip_chord - panel.root_chord)
-            root_twist -= inward * (panel.tip_incidence - panel.root_incidence)
         else:
             numbers[panel.surface] = numbers.get(panel.surface, 0) + 1
             name = f"{panel.surface}_{numbers[panel.surface]}"
-        first = _vsp_span(panel, root_le, panel.tip_offset - root_offset, 0.0)
+        first = _vsp_span(panel, root.le, panel.tip_offset - root.offset, 0.0)
         panels.append(
             VspPanel(
                 name=file_stem(name),
                 component=panel.surface,
                 root_le=(
-                    root_le,
-                    panel.origin_y + root_offset * sin_angle,
-                    panel.origin_z + root_offset * cos_angle,
+                    root.le,
+                    panel.origin_y + root.offset * sin_angle,
+                    panel.origin_z + root.offset * cos_angle,
                 ),
                 rotation=_wrap(90.0 - panel.angle),
-                root_chord=root_chord,
+                root_chord=root.chord,
                 root_section=panel.root_section,
                 spans=(
                     first,
@@ -298,7 +298,7 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
                     ),
                 ),
                 mirrored=any(p.is_port and p.surface == panel.surface for p in shape.panels),
-                root_twist=root_twist,
+                root_twist=root.incidence,
             )
         )
     return tuple(panels)
@@ -409,9 +409,11 @@ void AddSpan( const string &in wing, int index, double length, double root_chord
 
 
 _ADD_BODY = """\
-// One body: circular sections along its profile, x over its length from its own nose tip.
+// One body: circular sections along its profile. Their places along x and the heights of their
+// centers are over its length, from its own nose tip.
 string AddBody( const string &in name, double x, double y, double z, double length,
-                array<double> &in station, array<double> &in diameter )
+                array<double> &in station, array<double> &in height,
+                array<double> &in diameter )
 {
     string body = AddGeom( "FUSELAGE", "" );
     SetGeomName( body, name );
@@ -434,7 +436,10 @@ string AddBody( const string &in name, double x, double y, double z, double leng
         { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "XLocPercent" ), station[i] ); }
     }
     for ( uint i = 1; i < station.length(); i++ )
-    { SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "Circle_Diameter" ), diameter[i] ); }
+    {
+        SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "ZLocPercent" ), height[i] );
+        SetParmVal( GetXSecParm( GetXSec( body_surf, i ), "Circle_Diameter" ), diameter[i] );
+    }
     // Straight lines between sections: a smooth fit overshoots along a long cylinder.
     for ( uint i = 0; i < station.length(); i++ )
     {
@@ -479,11 +484,12 @@ def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
         stations = body_stations(body)
         x, y, z = body.nose_tip
         lines += [
-            f"    array<double> station_{index} = {_numbers([s / body.length for s, _ in stations])};",
-            f"    array<double> diameter_{index} = {_numbers([2.0 * r for _, r in stations])};",
+            f"    array<double> station_{index} = {_numbers([s.x / body.length for s in stations])};",
+            f"    array<double> height_{index} = {_numbers([s.height / body.length for s in stations])};",
+            f"    array<double> diameter_{index} = {_numbers([2.0 * s.radius for s in stations])};",
             (
                 f'    AddBody( "{name}", {x:.8g}, {y:.8g}, {z:.8g}, {body.length:.8g}, '
-                f"station_{index}, diameter_{index} );"
+                f"station_{index}, height_{index}, diameter_{index} );"
             ),
         ]
     lines.append("")

@@ -3615,6 +3615,9 @@ def check_solver_compatibility(
         modeled = sorted({panel.surface for panel in shape.panels})
         if not modeled:
             return False, "AVL needs at least one fin set or a wing with root_le_from_nose"
+        wrong = next((p for p in vehicle.control_problems() if p.surface in modeled), None)
+        if wrong is not None:
+            return False, wrong.message
         listed = f"Ready ({', '.join([shape.body.name, *modeled])})"
         return True, f"{listed}; not placed: {', '.join(shape.left_out)}" if shape.left_out else listed
 

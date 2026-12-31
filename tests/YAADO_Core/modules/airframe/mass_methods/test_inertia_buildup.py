@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -71,10 +72,10 @@ def _build(vehicle: dict[str, Any], **settings: Any) -> InertiaBuildupAnalysis:
 
 def test_solid_cone_matches_closed_form() -> None:
     length, radius = 2.0, 0.3
-    centroid, ixx, iyy = body_per_unit_mass(_cone(length, radius), "solid")
-    assert centroid == pytest.approx(0.75 * length, rel=1e-6)
-    assert ixx == pytest.approx(0.3 * radius**2, rel=1e-6)
-    assert iyy == pytest.approx(3.0 * (4.0 * radius**2 + length**2) / 80.0, rel=1e-6)
+    cone = body_per_unit_mass(_cone(length, radius), "solid")
+    assert cone.cg == pytest.approx([0.75 * length, 0.0, 0.0], rel=1e-6)
+    assert cone.inertia[0, 0] == pytest.approx(0.3 * radius**2, rel=1e-6)
+    assert cone.inertia[1, 1] == pytest.approx(3.0 * (4.0 * radius**2 + length**2) / 80.0, rel=1e-6)
 
 
 def test_cone_cylinder_matches_composite_closed_form() -> None:
@@ -93,10 +94,9 @@ def test_cone_cylinder_matches_composite_closed_form() -> None:
         cylinder_inertia(cylinder_mass, tail, 2.0 * radius),
     )
     expected = combine([cone, cylinder])
-    centroid, ixx, iyy = body_per_unit_mass(_cone_cylinder(nose, tail, radius), "solid")
-    assert centroid == pytest.approx(expected.cg[0], rel=1e-5)
-    assert ixx == pytest.approx(expected.inertia[0, 0] / expected.mass, rel=1e-5)
-    assert iyy == pytest.approx(expected.inertia[1, 1] / expected.mass, rel=1e-5)
+    unit = body_per_unit_mass(_cone_cylinder(nose, tail, radius), "solid")
+    assert unit.cg == pytest.approx(expected.cg, rel=1e-5)
+    assert unit.inertia == pytest.approx(expected.inertia / expected.mass, rel=1e-5)
 
 
 def test_solid_cylinder_and_thin_rod_limits() -> None:
@@ -252,7 +252,7 @@ def test_only_a_given_lateral_position_moves_the_body_off_its_axis() -> None:
 
 def test_a_total_cg_that_the_body_cannot_reach_is_listed() -> None:
     build = _build(_vehicle(BODY, _motor(100.0, 1.9), (110.0, 0.5))).build
-    centroid, _, _ = body_per_unit_mass(_cone_cylinder(0.5, 1.5, 0.1), "solid")
+    centroid = body_per_unit_mass(_cone_cylinder(0.5, 1.5, 0.1), "solid").cg[0]
     reached = (100.0 * 1.9 + 10.0 * centroid) / 110.0
     assert build.launch.cg[0] == pytest.approx(reached, rel=1e-6)
     assert f"the total is {reached:.3g} m" in build.assumptions[0]
@@ -304,6 +304,9 @@ def test_a_list_of_parts_replaces_the_default_one() -> None:
         _build(vehicle, components="nope")
 
 
+TAIL_CONE = BodyShape("tail cone", 2.5, 0.2, "ogive", 0.8, 0.2, tail_length=0.9, tail_radius=0.05)
+
+
 @pytest.mark.skipif(gmsh_problem() is not None, reason="Gmsh is not available")
 @pytest.mark.parametrize(
     "body",
@@ -314,7 +317,11 @@ def test_a_list_of_parts_replaces_the_default_one() -> None:
         BodyShape("step", 2.5, 0.2, "ogive", 0.8, 0.15),
         BodyShape("transition", 2.5, 0.2, "ogive", 0.8, 0.15, transition_length=0.3),
         BodyShape("wider nose", 2.5, 0.2, "ogive", 0.8, 0.3, 0.9, 0.05, transition_length=0.3),
-        BodyShape("tail cone", 2.5, 0.2, "ogive", 0.8, 0.2, tail_length=0.9, tail_radius=0.05),
+        TAIL_CONE,
+        replace(TAIL_CONE, name="smooth tail", tail_type="smooth"),
+        replace(TAIL_CONE, name="raised cone", tail_rise=0.3),
+        replace(TAIL_CONE, name="raised smooth tail", tail_type="smooth", tail_rise=0.15),
+        replace(TAIL_CONE, name="lowered tail", tail_type="smooth", tail_rise=-0.1),
     ],
     ids=lambda body: body.name,
 )
@@ -332,10 +339,17 @@ def test_body_agrees_with_the_opencascade_kernel(body: BodyShape, fill: BodyFill
             for entity in occ.getEntities(dimension)
         ]
     expected = combine(pieces)
-    centroid, axial, transverse = body_per_unit_mass(body, fill)
-    assert centroid == pytest.approx(expected.cg[0], rel=1e-4)
-    assert axial == pytest.approx(expected.inertia[0, 0] / expected.mass, rel=1e-4)
-    assert transverse == pytest.approx(expected.inertia[1, 1] / expected.mass, rel=1e-4)
+    unit = body_per_unit_mass(body, fill)
+    assert unit.cg == pytest.approx(expected.cg, rel=1e-4, abs=1e-6)
+    assert unit.inertia == pytest.approx(expected.inertia / expected.mass, rel=1e-4, abs=2e-6)
+
+
+def test_a_raised_tail_lifts_the_center_of_gravity_of_the_body() -> None:
+    raised = {**BODY, "tail_length": 0.6, "tail_diameter": 0.05, "tail_rise": 0.1}
+    body = {**raised, "mass": {"type": "mass", "cg_from_nose": 1.0, "total_mass": 20.0}}
+    build = _build({"name": "Raised", "bodies": {"tube": body}}).build
+    assert 0.0 < build.launch.cg[2] < 0.05
+    assert build.launch.inertia[0, 2] < 0.0  # its mass is aft and high, or forward and low
 
 
 def _mass(total_mass: float, cg_from_nose: float, **data: Any) -> dict[str, Any]:

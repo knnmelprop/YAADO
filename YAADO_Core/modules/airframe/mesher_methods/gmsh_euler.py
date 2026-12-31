@@ -53,6 +53,7 @@ from YAADO_Core.modules.airframe.mesher_methods.prism_layers import (
     size_layers,
 )
 from YAADO_Core.modules.airframe.outer_shape import (
+    TAIL_CURVE,
     BodyShape,
     OuterShape,
     Panel,
@@ -68,6 +69,8 @@ AIRFRAME, BASE, FARFIELD, SYMMETRY = "airframe", "base", "farfield", "symmetry"
 _ROOT_DEPTH = 0.01
 #: A fin reaches into the body down to this fraction of the body radius.
 _ROOT_REACH = 0.8
+#: Sections that a curved tail is lofted through; they give its volume within 1e-8.
+_TAIL_SECTIONS = 8
 #: Cell size over the local surface size at the edges of fins and wings, at sharp body
 #: corners and at the nose tip.
 _EDGE_SIZE, _CORNER_SIZE, _TIP_SIZE = 1.0 / 3.0, 1.0 / 2.0, 1.0 / 6.0
@@ -152,10 +155,36 @@ class MeshedVehicle:
 # ---------------------------------------------------------------------------
 
 
-def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
-    """Revolve the body profile to both sides of the vertical plane through its axis.
+def _tail_half(gmsh: ModuleType, body: BodyShape, side: int) -> list[tuple[int, int]]:
+    """Starboard (1) or port (-1) half of a curved or rising tail."""
+    occ = gmsh.model.occ
+    x0, y0, z0 = body.nose_tip
 
-    A full revolution would have a seam, along which Gmsh repeats triangles at the nose tip.
+    def half_disk(share: float) -> int:
+        section = body.tail_station(share)
+        x, z, r = x0 + section.x, z0 + section.height, section.radius
+        top, bottom = occ.addPoint(x, y0, z + r), occ.addPoint(x, y0, z - r)
+        middle = occ.addPoint(x, y0 + side * r, z)
+        arc = occ.addCircleArc(top, middle, bottom, center=False)
+        return int(occ.addWire([arc, occ.addLine(bottom, top)], checkClosed=True))
+
+    if body.tail_type == "conical":
+        parts = [([0.0, 1.0], True)]
+    else:
+        curved = [TAIL_CURVE * k / _TAIL_SECTIONS for k in range(_TAIL_SECTIONS + 1)]
+        parts = [(curved, False), ([TAIL_CURVE, 1.0], True)]
+    solids = []
+    for shares, straight in parts:
+        wires = [half_disk(share) for share in shares]
+        solids += occ.addThruSections(wires, makeSolid=True, makeRuled=straight)
+    return [entity for entity in solids if entity[0] == 3]
+
+
+def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
+    """Solids of the body on both sides of the vertical plane through its axis.
+
+    They are its profile, revolved. A full revolution would have a seam, along which Gmsh
+    repeats triangles at the nose tip. A curved or rising tail is lofted instead.
     """
     occ = gmsh.model.occ
 
@@ -177,18 +206,24 @@ def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
         else:
             major = tip if body.nose_length > body.nose_radius else nose_base
             profile = [occ.addEllipseArc(tip, center, major, nose_base)]
+    corners = body.front_corners[1:]
+    lofted = body.tail_length > 0.0 and (body.tail_type != "conical" or body.tail_rise != 0.0)
+    if body.tail_length and not lofted:
+        corners = (*corners, (body.length, body.base_radius))
     previous = nose_base
-    for x, radius in body.corners[1:]:
+    for x, radius in corners:
         corner = point(x, radius)
         profile.append(occ.addLine(previous, corner))
         previous = corner
-    base_center = point(body.length, 0.0)
+    base_center = point(corners[-1][0], 0.0)
     profile += [occ.addLine(previous, base_center), occ.addLine(base_center, tip)]
     face = occ.addPlaneSurface([occ.addCurveLoop(profile)])
     halves = []
     for source, angle in (([(2, face)], math.pi), (occ.copy([(2, face)]), -math.pi)):
         revolved = occ.revolve(source, x0, y0, z0, 1, 0, 0, angle)
         halves += [entity for entity in revolved if entity[0] == 3]
+    if lofted:
+        halves += [*_tail_half(gmsh, body, 1), *_tail_half(gmsh, body, -1)]
     return halves
 
 
@@ -221,12 +256,14 @@ class _RootSection:
         inner_offset: Distance from the origin where the panel ends inside the body [m].
         le: Axial position of the leading edge [m].
         chord: Chord [m].
+        incidence: Angle of the chord to the axis [deg].
     """
 
     offset: float
     inner_offset: float
     le: float
     chord: float
+    incidence: float = 0.0
 
 
 def root_section(panel: Panel, body: BodyShape) -> _RootSection:
@@ -237,8 +274,16 @@ def root_section(panel: Panel, body: BodyShape) -> _RootSection:
     inward, except for a trailing edge that would come out of the base.
     """
     if panel.is_wing:
-        inner_offset = panel.root_offset - panel.root_extension
-        return _RootSection(panel.root_offset, inner_offset, panel.root_le, panel.root_chord)
+        # A root on the body's surface would touch it along a line, so there is no section there.
+        offset = panel.root_offset - panel.root_extension
+        inward = panel.root_extension / (panel.tip_offset - panel.root_offset)
+        return _RootSection(
+            offset=offset,
+            inner_offset=offset,
+            le=panel.root_le - inward * (panel.tip_le - panel.root_le),
+            chord=panel.root_chord - inward * (panel.tip_chord - panel.root_chord),
+            incidence=panel.root_incidence - inward * (panel.tip_incidence - panel.root_incidence),
+        )
     half_thickness = panel.root_thickness / 2.0
     offset = math.sqrt(max(body.radius**2 - half_thickness**2, 0.0)) - _ROOT_DEPTH * body.radius
     root_te, tip_te = panel.root_le + panel.root_chord, panel.tip_le + panel.tip_chord
@@ -247,7 +292,11 @@ def root_section(panel: Panel, body: BodyShape) -> _RootSection:
     te = root_te - inward * (tip_te - root_te)
     if te > body.length >= root_te - _LENGTH_TOLERANCE * body.length:
         te = root_te
-    narrowest = min(body.radius_at(max(panel.root_le, 0.0)), body.radius_at(min(root_te, body.length)))
+    # A rising tail moves away from the axis that the fins point at.
+    narrowest = min(
+        body.radius_at(x) - abs(body.height_at(x))
+        for x in (max(panel.root_le, 0.0), min(root_te, body.length))
+    )
     inner = max(min(_ROOT_REACH * narrowest - half_thickness, _ROOT_REACH * offset), 0.0)
     return _RootSection(offset, inner, le, te - le)
 
@@ -261,7 +310,7 @@ def root_points(
         leading_edge=root.le,
         offset=offset,
         chord=root.chord,
-        incidence=panel.root_incidence,
+        incidence=root.incidence,
         miter=panel.root_miter,
     )
     span = np.asarray(panel.span_direction)
@@ -355,7 +404,12 @@ def _classify_boundary(
     tolerance = _LENGTH_TOLERANCE * shape.body.length
     boundary = _Boundary([], [], [], [])
     bases = [
-        (body.nose_tip[0] + body.length, *body.nose_tip[1:], body.base_radius)
+        (
+            body.nose_tip[0] + body.length,
+            body.nose_tip[1],
+            body.nose_tip[2] + body.height_at(body.length),
+            body.base_radius,
+        )
         for body in shape.bodies
     ]
     for dim, tag in gmsh.model.getBoundary(domain, oriented=False):
@@ -394,7 +448,7 @@ def panel_of_point(shape: OuterShape, point: npt.NDArray[np.float64]) -> Panel |
     trailing edge, so that fin sets at the same roll angle keep their own faces.
     """
     on_body = any(
-        body.distance_from_axis(point) <= body.radius_at(float(point[0]) - body.nose_tip[0]) * 1.001
+        body.distance_from_center(point) <= body.radius_at(float(point[0]) - body.nose_tip[0]) * 1.001
         for body in shape.bodies
     )
     for panel in shape.panels:
@@ -473,7 +527,7 @@ def _on_body(gmsh: ModuleType, body: BodyShape, surface: int) -> bool:
     return bool(
         x0 > x - tolerance
         and x1 < x + body.length + tolerance
-        and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < body.max_radius + tolerance
+        and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < body.reach + tolerance
     )
 
 
@@ -567,7 +621,7 @@ def _refine_body(
         tag
         for tag, points in curve_points.items()
         if any(np.all(np.abs(points[:, 0] - nose_x - x) < tolerance) for x in corners)
-        and all(body.distance_from_axis(p) < body.max_radius + tolerance for p in points)
+        and all(body.distance_from_center(p) < body.max_radius + tolerance for p in points)
     ]
     corner_size = _CORNER_SIZE * size
     sampling = int(np.clip(4.0 * math.pi * body.max_radius / corner_size, 40, 2000))

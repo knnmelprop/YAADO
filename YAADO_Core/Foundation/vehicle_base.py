@@ -25,6 +25,7 @@ from YAADO_Core.ComponentStore import (
     AnyWingComponent,
     MassProperties,
 )
+from YAADO_Core.ComponentStore.aero_surfaces import ControlProblem, control_problems
 
 T = TypeVar("T")
 
@@ -93,6 +94,14 @@ class BaseVehicleConfig(BaseModel):
         if self.mass_properties is not None and self.mass_properties.total_mass is not None:
             return self.mass_properties.total_mass
         return None
+
+    def control_problems(self) -> tuple[ControlProblem, ...]:
+        """Control surfaces that overlap or end before they start, on every wing and fin set."""
+        return tuple(
+            problem
+            for name, component in self.aero_surfaces.items()
+            for problem in control_problems(name, component.control_surfaces)
+        )
 
     def all_components(self) -> dict[str, AnyComponent]:
         """Return a unified dictionary of the named components of every store.

@@ -3,7 +3,13 @@ import math
 import numpy as np
 import pytest
 
-from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface, Fins, Wings
+from YAADO_Core.ComponentStore.aero_surfaces import (
+    ControlSurface,
+    Fins,
+    Wings,
+    control_problems,
+)
+from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
 
 def test_fins_with_nested_control_surfaces():
@@ -49,6 +55,67 @@ def test_fins_with_nested_control_surfaces():
     assert elevon.function == "elevator"
     assert elevon.chord_fraction == 0.25
     assert elevon.max_deflection == 15.0
+
+def _control(name, start, end, chord=0.25, function="aileron"):
+    return ControlSurface(
+        name=name, function=function, span_fraction_start=start, span_fraction_end=end,
+        chord_fraction=chord, max_deflection=20.0,
+    )
+
+
+AILERON = _control("aileron", 0.6, 0.95)
+
+
+@pytest.mark.parametrize(
+    "controls",
+    [
+        [],
+        [AILERON],
+        [_control("flap", 0.1, 0.6, function="flap"), AILERON],  # they touch
+        [AILERON, _control("trim", 0.7, 0.8, 0.05, "tab")],
+        [_control("trim", 0.6, 0.95, 0.05, "tab"), AILERON],  # as long as the aileron, listed first
+        [AILERON, _control("trim", 0.6, 0.7, 0.05, "tab"), _control("servo", 0.7, 0.8, 0.05, "tab")],
+    ],
+)
+def test_control_surfaces_can_touch_and_carry_tabs(controls):
+    """Neighbors and tabs are normal parts of a wing."""
+    assert control_problems("wing", controls) == ()
+
+
+@pytest.mark.parametrize(
+    ("controls", "field", "message"),
+    [
+        ([AILERON, _control("second", 0.6, 0.7, 0.8)], "span_fraction_start",
+         "On 'wing', 'second' overlaps 'aileron' from 0.6 to 0.7 of the span"),
+        ([AILERON, _control("flap", 0.1, 0.65, function="flap")], "span_fraction_end",
+         "'flap' overlaps 'aileron' from 0.6 to 0.65"),
+        ([AILERON, _control("aileron", 0.6, 0.95)], "span_fraction_start", "'aileron' overlaps 'aileron'"),
+        ([AILERON, _control("back", 0.5, 0.2)], "span_fraction_end",
+         "'back' ends at 0.2 of the span, not beyond its start at 0.5"),
+        ([AILERON, _control("empty", 0.5, 0.5)], "span_fraction_end", "'empty' ends at 0.5"),
+        ([AILERON, _control("trim", 0.5, 0.7, 0.05, "tab")], "function", "the tab 'trim' must lie within"),
+        ([AILERON, _control("trim", 0.6, 0.7, 0.25, "tab")], "function", "a smaller chord_fraction"),
+        ([AILERON, _control("trim", 0.6, 0.8, 0.05, "tab"), _control("servo", 0.7, 0.9, 0.05, "tab")],
+         "span_fraction_start", "'servo' overlaps 'trim' from 0.7 to 0.8"),
+    ],
+)
+def test_impossible_control_surfaces_are_found(controls, field, message):
+    """The message names the surfaces, and the field is the one to change."""
+    (problem,) = control_problems("wing", controls)
+    assert message in problem.message
+    assert (problem.surface, problem.index, problem.field) == ("wing", len(controls) - 1, field)
+
+
+def test_a_wing_with_overlapping_controls_still_opens():
+    """Someone has to open the vehicle to repair it."""
+    controls = [AILERON, _control("second", 0.6, 0.7)]
+    wing = Wings(
+        aspect_ratio=8.0, sweep=0.0, taper_ratio=0.6, span=2.0, airfoil_root="NACA0010",
+        control_surfaces=controls,
+    )
+    vehicle = BaseVehicleConfig(name="Test", aero_surfaces={"main": wing})
+    assert [problem.surface for problem in vehicle.control_problems()] == ["main"]
+
 
 def test_fins_without_control_surfaces():
     """Test that omitting the list defaults to an empty list safely."""

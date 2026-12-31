@@ -43,6 +43,7 @@ from YAADO_Core.modules.airframe.outer_shape import (
     Panel,
     body_shape,
     outer_shape_from_vehicle,
+    surface_stretch,
 )
 
 BodyFill = Literal["solid", "shell"]
@@ -59,6 +60,8 @@ ROUNDING = 1e-12
 
 #: Cells per segment (nose, cylinder and tail cone) of the body integration.
 BODY_CELLS = 2000
+#: Points around each section of a shell.
+BODY_SECTORS = 32
 
 #: Fuel and propellant left in the loading cases, as fractions of what the vehicle starts with.
 FUEL_FRACTIONS: tuple[tuple[str, float], ...] = (("full", 1.0), ("half fuel", 0.5), ("no fuel", 0.0))
@@ -154,19 +157,55 @@ def cylinder_inertia(mass: float, length: float, diameter: float) -> np.ndarray:
     return np.diag([mass * radius_sq / 2.0, transverse, transverse])
 
 
-def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
-    """Elements of the body per unit density: x, mass, axial and transverse inertia.
+@dataclass(frozen=True)
+class _Slices:
+    """Thin slices of a body per unit density: their centers, masses and own inertia."""
+
+    x: np.ndarray
+    z: np.ndarray
+    mass: np.ndarray
+    ixx: np.ndarray
+    iyy: np.ndarray
+    izz: np.ndarray
+
+
+def _disks(
+    x: np.ndarray, z: np.ndarray, radius: np.ndarray, mass: np.ndarray, thickness: np.ndarray
+) -> _Slices:
+    """Uniform disks across the body."""
+    transverse = mass * (radius**2 / 4.0 + thickness**2 / 12.0)
+    return _Slices(x, z, mass, mass * radius**2 / 2.0, transverse, transverse)
+
+
+def _bands(
+    x: np.ndarray, z: np.ndarray, radius: np.ndarray, mass: np.ndarray, turn: np.ndarray
+) -> _Slices:
+    """Bands of the surface, with the mass of each around the section at the angles ``turn``."""
+    total = mass.sum(axis=1)
+    # A rising tail has more surface on one side of the section than on the other.
+    shift = radius * (mass * np.cos(turn)).sum(axis=1) / total
+    sideways = radius**2 * (mass * np.sin(turn) ** 2).sum(axis=1)
+    upward = radius**2 * (mass * np.cos(turn) ** 2).sum(axis=1) - total * shift**2
+    return _Slices(x, z + shift, total, sideways + upward, upward, sideways)
+
+
+def _flat_ring(x: float, z: float, outer: float, inner: float = 0.0) -> _Slices:
+    """Thin flat ring across the body, or a disk without an inner radius."""
+    mass = np.array([math.pi * (outer**2 - inner**2)])
+    transverse = mass * (outer**2 + inner**2) / 4.0
+    return _Slices(np.array([x]), np.array([z]), mass, 2.0 * transverse, transverse, transverse)
+
+
+def _body_slices(shape: BodyShape, fill: BodyFill) -> list[_Slices]:
+    """Slices of the body, one group for the nose, each cone and the cylinder.
 
     Solid: disks of the cross-section. Shell: bands of the surface, the flat base and,
-    where the nose ends in a step, the flat ring there. The midpoint rule runs inside the
-    nose, the cones and the cylinder separately, so the kinks at the joints are never
-    straddled.
+    where the nose ends in a step, the flat ring there. The midpoint rule runs inside each
+    group separately, so the kinks at the joints are never straddled.
     """
-    xs: list[float] = []
-    masses: list[float] = []
-    axials: list[float] = []
-    transverses: list[float] = []
-    stations = [0.0, *(x for x, _ in shape.corners)]
+    slices: list[_Slices] = []
+    turn = 2.0 * math.pi * np.arange(BODY_SECTORS) / BODY_SECTORS
+    stations = [0.0, *(x for x, _ in shape.front_corners), shape.length]
     for start, end in itertools.pairwise(stations):
         if start == end:
             continue
@@ -174,54 +213,43 @@ def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
         mids = 0.5 * (edges[:-1] + edges[1:])
         dx = np.diff(edges)
         radii = np.array([shape.radius_at(float(x)) for x in mids])
+        heights = np.array([shape.height_at(float(x)) for x in mids])
         if fill == "solid":
-            mass = math.pi * radii**2 * dx
-            axial = mass * radii**2 / 2.0
-            transverse = mass * (radii**2 / 4.0 + dx**2 / 12.0)
-        else:
-            step = dx * 1e-3
-            slope = np.array(
-                [
-                    (shape.radius_at(float(x + h)) - shape.radius_at(float(x - h))) / (2.0 * h)
-                    for x, h in zip(mids, step)
-                ]
-            )
-            mass = 2.0 * math.pi * radii * dx * np.sqrt(1.0 + slope**2)
-            axial = mass * radii**2
-            transverse = mass * radii**2 / 2.0
-        xs.extend(mids)
-        masses.extend(mass)
-        axials.extend(axial)
-        transverses.extend(transverse)
+            slices.append(_disks(mids, heights, radii, math.pi * radii**2 * dx, dx))
+            continue
+        step = dx * 1e-3
+        radius_slope, height_slope = (
+            np.array([(at(float(x + h)) - at(float(x - h))) / (2.0 * h) for x, h in zip(mids, step)])
+            for at in (shape.radius_at, shape.height_at)
+        )
+        stretch = surface_stretch(radius_slope[:, None], height_slope[:, None], turn)
+        band = 2.0 * math.pi * radii * dx / BODY_SECTORS
+        slices.append(_bands(mids, heights, radii, band[:, None] * stretch, turn))
     if fill == "shell":
-        radius, nose_radius = shape.radius, shape.nose_radius
-        base = math.pi * shape.base_radius**2
-        xs.append(shape.length)
-        masses.append(base)
-        axials.append(base * shape.base_radius**2 / 2.0)
-        transverses.append(base * shape.base_radius**2 / 4.0)
+        slices.append(_flat_ring(shape.length, shape.height_at(shape.length), shape.base_radius))
         if shape.transition_area > 0.0 and not shape.transition_length:
-            ring = math.pi * (radius**2 - nose_radius**2)
-            xs.append(shape.nose_length)
-            masses.append(ring)
-            axials.append(ring * (radius**2 + nose_radius**2) / 2.0)
-            transverses.append(ring * (radius**2 + nose_radius**2) / 4.0)
-    return tuple(np.array(values) for values in (xs, masses, axials, transverses))
+            slices.append(_flat_ring(shape.nose_length, 0.0, shape.radius, shape.nose_radius))
+    return slices
 
 
-def body_per_unit_mass(shape: BodyShape, fill: BodyFill) -> tuple[float, float, float]:
-    """Centroid and inertia per unit mass of the body.
-
-    Returns:
-        The centroid x from the nose tip [m], the moment about x and the moment about a
-        transverse axis through the centroid [m^2].
-    """
-    x, mass, axial, transverse = _body_elements(shape, fill)
-    total = float(mass.sum())
-    centroid = float((mass * x).sum() / total)
-    ixx = float(axial.sum() / total)
-    iyy = float((transverse + mass * (x - centroid) ** 2).sum() / total)
-    return centroid, ixx, iyy
+def body_per_unit_mass(shape: BodyShape, fill: BodyFill) -> Piece:
+    """The body as a piece of 1 kg, with its center of gravity measured from its nose tip."""
+    slices = _body_slices(shape, fill)
+    total = sum(float(item.mass.sum()) for item in slices)
+    x = sum(float((item.mass * item.x).sum()) for item in slices) / total
+    z = sum(float((item.mass * item.z).sum()) for item in slices) / total
+    inertia = np.zeros((3, 3))
+    for item in slices:
+        dx, dz = item.x - x, item.z - z
+        product = -float((item.mass * dx * dz).sum())
+        inertia += np.array(
+            [
+                [float((item.ixx + item.mass * dz**2).sum()), 0.0, product],
+                [0.0, float((item.iyy + item.mass * (dx**2 + dz**2)).sum()), 0.0],
+                [product, 0.0, float((item.izz + item.mass * dx**2).sum())],
+            ]
+        )
+    return Piece(1.0, np.array([x, 0.0, z]), inertia / total)
 
 
 def polygon_moments(points: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
@@ -298,9 +326,8 @@ def bodies_piece(shapes: Sequence[BodyShape], mass: float, fill: BodyFill) -> Pi
     share = mass / len(shapes)
     pieces: list[Piece] = []
     for shape in shapes:
-        centroid, axial, transverse = body_per_unit_mass(shape, fill)
-        cg = np.array(shape.nose_tip) + np.array([centroid, 0.0, 0.0])
-        pieces.append(Piece(share, cg, share * np.diag([axial, transverse, transverse])))
+        unit = body_per_unit_mass(shape, fill)
+        pieces.append(Piece(share, np.array(shape.nose_tip) + unit.cg, share * unit.inertia))
     return combine(pieces)
 
 
@@ -584,17 +611,17 @@ def _body_piece(
     target, total = vehicle.mass_properties, vehicle.total_mass
     own_mass = None if data is None else data.total_mass
     parts_mass = sum(part.piece.mass for part in parts)
-    centroid, axial, transverse = body_per_unit_mass(shape, fill)
-    unit = np.diag([axial, transverse, transverse])
+    unit = body_per_unit_mass(shape, fill)
+    centroid = float(unit.cg[0])
     name = "uniform solid of revolution" if fill == "solid" else "thin shell of revolution"
 
     if data is not None and own_mass is not None and (
         total is None or abs(parts_mass + own_mass - total) <= BALANCE_TOLERANCE * total
     ):
         if data.inertia is not None:
-            piece, name = Piece(own_mass, np.zeros(3), data.inertia.matrix), "given inertia"
+            piece, name = Piece(own_mass, unit.cg, data.inertia.matrix), "given inertia"
         else:
-            piece = Piece(own_mass, np.zeros(3), own_mass * unit)
+            piece = Piece(own_mass, unit.cg, own_mass * unit.inertia)
         body = NamedPiece(shape.name, name, _placed(piece, data))
         reached = float(combine([part.piece for part in (body, *parts)]).cg[0])
         if target is not None and abs(reached - target.cg_from_nose) > CG_AGREEMENT:
@@ -615,7 +642,7 @@ def _body_piece(
         )
     # The body holds the moment that the parts leave of the total one, along each given axis.
     offsets = [(part.piece.mass, part.piece.cg) for part in parts]
-    cg = np.zeros(3)
+    cg = unit.cg.copy()
     for axis, wanted in enumerate((target.cg_from_nose, target.cg_y, target.cg_z)):
         if wanted is not None:
             cg[axis] = (total * wanted - sum(m * position[axis] for m, position in offsets)) / mass
@@ -638,7 +665,7 @@ def _body_piece(
     if data is not None and data.inertia is not None:
         note += " Its given inertia belongs to another mass, so its shape is used."
     assumptions.append(note)
-    return NamedPiece(shape.name, name, Piece(mass, cg, mass * unit))
+    return NamedPiece(shape.name, name, Piece(mass, cg, mass * unit.inertia))
 
 
 def _part_row(item: NamedPiece) -> PartInertia:
@@ -795,16 +822,16 @@ def plot_breakdown(results: InertiaBuildupResults) -> Figure:
     import matplotlib.pyplot as plt
     from matplotlib.collections import PathCollection
 
-    body = results.body
-    x = np.linspace(0.0, body.length, 400)
-    radius = np.array([body.radius_at(float(v)) for v in x])
     fig, ax = plt.subplots(figsize=(9.0, 3.6))
-    ax.fill_between(x, -radius, radius, color="0.88", edgecolor="0.4", lw=1.0)
-    for other in results.attached:
-        x = np.linspace(0.0, other.length, 200)
-        radius = np.array([other.radius_at(float(v)) for v in x])
-        x0, _, z0 = other.nose_tip
-        ax.fill_between(x0 + x, z0 - radius, z0 + radius, color="0.93", edgecolor="0.6", lw=0.8)
+    for body in (results.body, *results.attached):
+        x0, _, z0 = body.nose_tip
+        x = np.linspace(0.0, body.length, 400)
+        radius = np.array([body.radius_at(float(v)) for v in x])
+        center = z0 + np.array([body.height_at(float(v)) for v in x])
+        colors = ("0.88", "0.4") if body is results.body else ("0.93", "0.6")
+        ax.fill_between(
+            x0 + x, center - radius, center + radius, color=colors[0], edgecolor=colors[1], lw=1.0
+        )
     largest = max(part.mass for part in results.parts)
     for part in results.parts:
         label = f"{part.name.replace('_', ' ')}, {part.mass:.4g} kg"

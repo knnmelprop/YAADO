@@ -16,10 +16,16 @@ from pathlib import Path
 import numpy as np
 
 from YAADO_Core.ComponentStore import AERO_COMPONENTS
+from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface
 from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import Section
-from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyShape,
+    BodyStation,
+    OuterShape,
+    Panel,
+)
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import References
 
 #: Compiled array limits of OptVL 2.5.
@@ -120,13 +126,13 @@ class AvlBody:
     Attributes:
         name: AVL body name.
         file: Profile file name.
-        profile: (x, radius) stations from its own nose tip to the base.
+        profile: Stations from its own nose tip to the base.
         nose_tip: Position of its nose tip.
     """
 
     name: str
     file: str
-    profile: tuple[tuple[Meters, Meters], ...]
+    profile: tuple[BodyStation, ...]
     nose_tip: tuple[Meters, Meters, Meters]
 
 
@@ -221,6 +227,12 @@ def _control_gain(function: str, panel: Panel) -> float:
     return math.cos(angle) if function == "rudder" else math.sin(angle)
 
 
+def _acting_function(control: ControlSurface, controls: list[ControlSurface]) -> str:
+    """Function of a control surface. A tab turns the same way as the surface that carries it."""
+    carrier = control.carrier(controls) if control.function == "tab" else None
+    return control.function if carrier is None else carrier.function
+
+
 def _control_names(names: list[str], assumptions: list[str]) -> dict[str, str]:
     """AVL names of the control variables: unique, and short enough for AVL to keep."""
     avl_names: dict[str, str] = {}
@@ -269,6 +281,7 @@ def _sections(
     first = panels[0]
     component = vehicle.get_component(first.surface, expected_type=AERO_COMPONENTS)
     controls = component.control_surfaces
+    acting = [(control, _acting_function(control, controls)) for control in controls]
     joints = {0.0, *(panel.outer_fraction for panel in panels)}
     ends = {
         end for control in controls for end in (control.span_fraction_start, control.span_fraction_end)
@@ -299,16 +312,15 @@ def _sections(
         on_section = tuple(
             AvlControl(
                 name=control_names[control.name],
-                gain=round(_control_gain(control.function, panel), 9),
+                gain=round(_control_gain(function, panel), 9),
                 hinge=1.0 - control.chord_fraction,
                 # The mirrored half of an elevator moves up with the other, but that of an
                 # aileron moves down and that of a rudder to the same side.
-                mirror_sign=-1.0 if control.function in ("aileron", "rudder") else 1.0,
+                mirror_sign=-1.0 if function in ("aileron", "rudder") else 1.0,
             )
-            for control in controls
+            for control, function in acting
             if control.span_fraction_start <= along <= control.span_fraction_end
-            and control.span_fraction_start < control.span_fraction_end
-            and abs(_control_gain(control.function, panel)) > _ZERO_GAIN
+            and abs(_control_gain(function, panel)) > _ZERO_GAIN
         )
         section = panel.root_section if fraction < 0.5 else panel.tip_section
         sections.append(
@@ -336,13 +348,13 @@ def _share_vortices(sections: tuple[AvlSection, ...], n_span: int) -> tuple[AvlS
     )
 
 
-def _body_profile(body: BodyShape) -> tuple[tuple[float, float], ...]:
-    """(x, radius) stations clustered at the nose and the base."""
+def _body_profile(body: BodyShape) -> tuple[BodyStation, ...]:
+    """Stations clustered at the nose and the base."""
     stations = (
         body.length * 0.5 * (1.0 - math.cos(math.pi * k / (BODY_STATIONS - 1)))
         for k in range(BODY_STATIONS)
     )
-    return tuple((x, body.radius_at(x)) for x in stations)
+    return tuple(BodyStation(x, body.radius_at(x), body.height_at(x)) for x in stations)
 
 
 def avl_model_from_shape(
@@ -400,6 +412,10 @@ def avl_model_from_shape(
 
     longest = max((span_of(half) for half in halves), default=0.0)
 
+    modeled = {panel.surface for panel in panels}
+    problem = next((p for p in vehicle.control_problems() if p.surface in modeled), None)
+    if problem is not None:
+        raise ValueError(f"{problem.message}.")
     control_names = _control_names(
         [
             control.name
@@ -454,6 +470,19 @@ def avl_model_from_shape(
             "The body is a slender-body source line: it gives the nose lift, the body's "
             "pitching moment and its upwash on the fins, but no flow separation."
         )
+        # Slender-body theory has the force d(S w)/dx for a cross-section S and a cross-flow w.
+        # AVL has only w dS/dx, so it leaves out the force where the centerline bends.
+        for name, rise in {body.name: body.tail_rise for body in shape.bodies}.items():
+            if rise:
+                force, bend, pitch, angle = (
+                    ("downward", "up", "nose-down", "small")
+                    if rise > 0.0
+                    else ("upward", "down", "nose-up", "large")
+                )
+                assumptions.append(
+                    f"AVL leaves out the {force} force where the tail of '{name}' bends {bend}, so "
+                    f"the vehicle is too {pitch} and trims at too {angle} an angle."
+                )
     if not surfaces:
         raise ValueError(
             "AVL needs at least one fin set or placed wing: it cannot solve a body alone."
@@ -561,9 +590,12 @@ def format_airfoil_file(section: Section) -> str:
 
 
 def format_body_file(body: AvlBody) -> str:
-    """Side view of the body from the base over the top to the nose and back below."""
-    top = [(x, r) for x, r in reversed(body.profile)]
-    bottom = [(x, -r) for x, r in body.profile[1:]]
+    """Side view of the body from the base over the top to the nose and back below.
+
+    AVL puts the centerline halfway between the two, so it follows a rising tail.
+    """
+    top = [(s.x, s.height + s.radius) for s in reversed(body.profile)]
+    bottom = [(s.x, s.height - s.radius) for s in body.profile[1:]]
     rows = [f"{x:.6f} {z:.6f}" for x, z in top + bottom]
     return "\n".join([body.name, *rows]) + "\n"
 

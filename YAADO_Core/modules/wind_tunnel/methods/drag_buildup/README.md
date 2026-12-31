@@ -20,7 +20,7 @@ The performance solver uses the same drag model at every speed and altitude.
 
 ## Method
 
-**Exposed surface:** a grid on every part finds what lies outside the others, from the same outer shape as the mesher and the 3D view. It agrees with the surface of the solid model within 1 % on six aircraft layouts and on both rocket examples.
+**Exposed surface:** a grid on every part finds what lies outside the others, from the same outer shape as the mesher and the 3D view. It agrees with the surface of the solid model within 1 % on eight aircraft layouts and on both rocket examples.
 
 **Friction:** every part is a flat plate with its exposed surface $`S_w`$ and the Reynolds number over its length, or over its mean chord. The first part of the length $`x_t`$ is laminar. It ends at the Reynolds number `transition_reynolds`, and at `max_laminar_fraction` of the length at the latest. With $`Re_t = x_t Re`$:
 
@@ -52,6 +52,12 @@ Where it narrows, the flow separates if the transition is steep:
 \Delta S_D = (0.12 + 0.13 M^2) \, |\Delta S| \, \min\left(1, \max\left(0, \frac{3 - \gamma}{2}\right)\right) \qquad \gamma = \frac{L_t}{d_n - d}
 ```
 
+**Rising tail:** the flow under an upswept tail makes vortices. With the angle $`u`$ in radians between the body axis and the line from the start of the tail to the center of its end, and the frontal area $`S_{max}`$, Raymer gives (equation 12.36):
+
+```math
+\Delta S_D = 3.83 \, u^{2.5} \, S_{max}
+```
+
 **Interference, gaps and leaks:** `excrescence_fraction` of the drag of all bodies and surfaces.
 
 **Drag that grows with lift:** the span efficiency of the wing after Nita and Scholz, a factor for the fuselage, and 38 % of the zero-lift drag as the viscous share:
@@ -78,7 +84,7 @@ A given `oswald_efficiency` replaces $`e`$. The published formula for the effect
 
 * `drag_breakdown.png`: zero-lift drag of every part, in counts.
 * `drag_polar.png`: the polar and the lift-to-drag ratio, with the points of level flight and of the best glide.
-* `drag_parts.csv`: surface, Reynolds number, friction, form factor, and the drag areas of the base, the transition and the whole of every part.
+* `drag_parts.csv`: surface, Reynolds number, friction, form factor, and the drag areas of the base, the transition, the rising tail and the whole of every part.
 
 ## How Close It Is
 

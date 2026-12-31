@@ -13,6 +13,7 @@ from tests.YAADO_Core.modules.aircraft_layouts import (
     BOOM,
     FUSELAGE,
     LAYOUTS,
+    RAISED,
     TAILPLANE,
     VERTICAL,
     WING,
@@ -62,7 +63,7 @@ def test_the_solid_fills_the_same_box_as_the_3d_view(layout: str) -> None:
 
 @needs_gmsh
 @needs_openvsp
-@pytest.mark.parametrize("layout", ["twin_boom", "canard", "cranked"])
+@pytest.mark.parametrize("layout", ["twin_boom", "canard", "cranked", "raised_tail"])
 def test_gmsh_and_openvsp_agree_on_the_wetted_area(layout: str) -> None:
     vehicle = aircraft(layout)
     mesh, model = GmshMeshAnalysis(), OpenVSPExporter()
@@ -143,6 +144,37 @@ def test_the_tail_cone_narrows_the_body_and_its_volume() -> None:
     x = np.linspace(0.0, 1.6, 20001)
     radii = np.array([body.radius_at(float(v)) for v in x])
     assert body.volume == pytest.approx(float(np.trapezoid(math.pi * radii**2, x)), rel=1e-4)
+
+
+def test_a_smooth_tail_has_no_corner_and_can_rise() -> None:
+    body = _shape(bodies={"fuselage": RAISED}).body
+    x = np.linspace(0.0, body.length, 20001)
+    radii = np.array([body.radius_at(float(v)) for v in x])
+    heights = np.array([body.height_at(float(v)) for v in x])
+    assert body.volume == pytest.approx(float(np.trapezoid(math.pi * radii**2, x)), rel=1e-4)
+
+    # Behind the nose the slope changes gradually, up to 4/3 of the mean one of the tail.
+    slopes = np.gradient(radii, x)[x > 0.3][:-1]
+    assert np.abs(np.diff(slopes)).max() < 1e-3
+    assert slopes.min() == pytest.approx(-4.0 / 3.0 * 0.075 / 0.7, rel=1e-3)
+    assert (radii[-1], heights[-1]) == (pytest.approx(0.025), pytest.approx(0.075))
+    assert (heights + radii)[x > 0.25] == pytest.approx(0.1)  # the top stays level
+    assert body.upsweep == pytest.approx(math.degrees(math.atan2(0.075, 0.7)))
+
+
+def test_a_steep_tail_reaches_farther_than_the_body_is_wide() -> None:
+    body = _shape(bodies={"fuselage": {**RAISED, "tail_rise": 0.3}}).body
+    assert body.reach == pytest.approx(0.325)
+    assert body.max_radius == pytest.approx(0.1)
+
+
+def test_a_fin_on_top_of_a_raised_tail_stands_on_it() -> None:
+    fin = {"fin": {**VERTICAL, "root_z": 0.098}}
+    raised = _shape(bodies={"fuselage": RAISED}, aero_surfaces=fin)
+    straight = _shape(aero_surfaces=fin)
+    assert not any("off the surface" in note for note in raised.assumptions)
+    assert raised.panels[0].root_extension > 0.0
+    assert straight.panels[0].root_extension == 0.0  # in the air, far above the cone
 
 
 def test_the_body_of_the_vehicle_is_the_one_at_the_origin() -> None:

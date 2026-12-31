@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from tests.YAADO_Core.modules.aircraft_layouts import LAYOUTS, aircraft
@@ -44,6 +46,17 @@ def test_a_lone_cone_cylinder_matches_its_closed_form() -> None:
     tail = math.pi * 0.14 * math.hypot(0.6, 0.06)
     assert part.wetted_area == pytest.approx(nose + 2.0 * math.pi * 0.1 * 1.9 + tail, rel=1e-3)
     assert part.base_area == pytest.approx(math.pi * 0.04**2)
+
+
+def test_a_raised_cone_has_the_surface_of_an_oblique_one() -> None:
+    straight = BodyShape("body", 3.0, 0.1, "conical", 0.5, 0.1, tail_length=0.6, tail_radius=0.04)
+    raised = replace(straight, tail_rise=0.3)
+    (before,), (after,) = (exposed_parts(OuterShape("lone", b, (), (), ())) for b in (straight, raised))
+    angle = np.linspace(0.0, 2.0 * math.pi, 3601)[:-1]
+    slope = (-0.06 + 0.3 * np.cos(angle)) / 0.6
+    expected = math.pi * 0.14 * (0.6 * np.hypot(1.0, slope).mean() - math.hypot(0.6, 0.06))
+    assert after.wetted_area - before.wetted_area == pytest.approx(expected, rel=0.01)
+    assert (before.upsweep, after.upsweep) == (0.0, pytest.approx(math.degrees(math.atan(0.5))))
 
 
 @pytest.mark.parametrize("nose_radius", [0.06, 0.15])

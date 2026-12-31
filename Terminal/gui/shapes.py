@@ -7,6 +7,7 @@ what those solvers will see, with the same assumptions.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -14,6 +15,7 @@ from Terminal.gui.models import ShapePart, VehicleShape
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.outer_shape import (
     BodyShape,
+    BodyStation,
     Panel,
     outer_shape_from_vehicle,
 )
@@ -56,16 +58,21 @@ def vehicle_shape(vehicle: BaseVehicleConfig) -> VehicleShape:
 
 
 def _body_part(name: str, bodies: list[BodyShape]) -> ShapePart:
-    """A body of revolution closed at the base, or both of a mirrored pair."""
+    """A body with round sections, closed at the base, or both of a mirrored pair."""
     vertices: list[np.ndarray] = []
     triangles: list[np.ndarray] = []
     angles = np.linspace(0.0, 2.0 * math.pi, _SECTORS, endpoint=False)
     for number, body in enumerate(bodies):
         # Cosine spacing resolves the blunt tip of an ogive or hemisphere.
         along = body.nose_length * (1.0 - np.cos(np.linspace(0.0, math.pi / 2.0, _NOSE_STATIONS)))
-        nose = [(x, body.radius_at(x)) for x in along[:-1].tolist()]
-        stations = [*nose, *body.corners, (body.length, 0.0)]
-        rings = [(x, r * math.sin(a), r * math.cos(a)) for x, r in stations for a in angles]
+        nose = [BodyStation(x, body.radius_at(x), 0.0) for x in along[:-1].tolist()]
+        behind = body.stations_behind_nose()
+        stations = [*nose, *behind, replace(behind[-1], radius=0.0)]
+        rings = [
+            (s.x, s.radius * math.sin(a), s.height + s.radius * math.cos(a))
+            for s in stations
+            for a in angles
+        ]
         vertices.append(np.array(rings) + np.array(body.nose_tip))
         triangles.append(_strip_triangles(len(stations), _SECTORS) + number * len(rings))
     position = bodies[0].nose_tip[0] if any(bodies[0].nose_tip) else None

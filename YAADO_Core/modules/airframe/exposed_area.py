@@ -14,7 +14,12 @@ import numpy.typing as npt
 
 from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.modules.airframe.airfoil_sections import Section
-from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyShape,
+    OuterShape,
+    Panel,
+    surface_stretch,
+)
 
 _STRIPS = 240
 _CHORD_CELLS = 40
@@ -39,6 +44,7 @@ class ExposedPart:
         transition_area: Growth of the cross-section behind the nose of the bodies, negative
             where they narrow.
         transition_angle: Angle of that transition to the axis, 90 for a flat ring.
+        upsweep: Angle at which the centerline of the tail rises, negative where it drops.
     """
 
     name: str
@@ -50,6 +56,7 @@ class ExposedPart:
     base_area: SquareMeters = 0.0
     transition_area: SquareMeters = 0.0
     transition_angle: Degrees = 0.0
+    upsweep: Degrees = 0.0
 
 
 @dataclass(frozen=True)
@@ -79,9 +86,12 @@ def _inside(points: FloatArray, body: BodyShape) -> npt.NDArray[np.bool_]:
     """Which points (..., 3) lie inside a body."""
     stations = np.linspace(0.0, body.length, _BODY_STATIONS)
     radii = np.array([body.radius_at(float(x)) for x in stations])
+    heights = np.array([body.height_at(float(x)) for x in stations])
     x0, y0, z0 = body.nose_tip
-    radius = np.interp(points[..., 0] - x0, stations, radii, left=-1.0, right=-1.0)
-    return np.asarray(np.hypot(points[..., 1] - y0, points[..., 2] - z0) < radius)
+    along = points[..., 0] - x0
+    radius = np.interp(along, stations, radii, left=-1.0, right=-1.0)
+    height = np.interp(along, stations, heights)
+    return np.asarray(np.hypot(points[..., 1] - y0, points[..., 2] - z0 - height) < radius)
 
 
 def _strips(panel: Panel) -> _Strips:
@@ -150,15 +160,17 @@ def _body_part(name: str, shapes: list[BodyShape], shape: OuterShape) -> Exposed
         # Finer at the nose, where the radius changes fastest.
         edges = body.length * edges**2
         radii = np.array([body.radius_at(float(x)) for x in edges])
-        slant = np.hypot(np.diff(edges), np.diff(radii))
+        heights = np.array([body.height_at(float(x)) for x in edges])
+        step = np.diff(edges)
         radius = 0.5 * (radii[1:] + radii[:-1])
+        height = 0.5 * (heights[1:] + heights[:-1])
         middles = 0.5 * (edges[1:] + edges[:-1])
         angles = 2.0 * math.pi * np.arange(_BODY_SECTORS) / _BODY_SECTORS
         points = np.stack(
             [
                 np.repeat(middles[:, None], _BODY_SECTORS, axis=1),
                 radius[:, None] * np.sin(angles),
-                radius[:, None] * np.cos(angles),
+                height[:, None] + radius[:, None] * np.cos(angles),
             ],
             axis=-1,
         ) + np.array(body.nose_tip)
@@ -166,7 +178,10 @@ def _body_part(name: str, shapes: list[BodyShape], shape: OuterShape) -> Exposed
         for other in shape.bodies:
             if other is not body:
                 covered |= _inside(points, other)
-        rings = 2.0 * math.pi * radius * slant * (1.0 - covered.mean(axis=1))
+        stretch = surface_stretch(
+            (np.diff(radii) / step)[:, None], (np.diff(heights) / step)[:, None], angles
+        )
+        rings = 2.0 * math.pi * radius * step * np.where(covered, 0.0, stretch).mean(axis=1)
         wetted += max(float(rings.sum()) - _covered_by_panels(body, shape.panels), 0.0)
     first = shapes[0]
     return ExposedPart(
@@ -179,6 +194,7 @@ def _body_part(name: str, shapes: list[BodyShape], shape: OuterShape) -> Exposed
         base_area=len(shapes) * math.pi * first.base_radius**2,
         transition_area=len(shapes) * first.transition_area,
         transition_angle=first.transition_angle,
+        upsweep=first.upsweep,
     )
 
 

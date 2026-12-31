@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from YAADO_Core.modules.wind_tunnel.methods.drag_buildup.drag_buildup import (
     skin_friction,
     theoretical_span_efficiency,
     transition_drag_area,
+    upsweep_drag_area,
 )
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
@@ -132,6 +134,23 @@ def test_a_cone_behind_the_nose_saves_the_drag_of_the_step() -> None:
     assert step.transition_drag_area == pytest.approx(0.8 * ring)
     assert 0.0 < cone.transition_drag_area < 0.1 * step.transition_drag_area
     assert step.drag_area > even.drag_area
+
+
+def test_a_rising_tail_adds_drag() -> None:
+    part = ExposedPart("body", True, 1.0, 1.0, 0.1, frontal_area=0.5, upsweep=10.0)
+    expected = 3.83 * math.radians(10.0) ** 2.5 * 0.5
+    assert upsweep_drag_area(part) == pytest.approx(expected)
+    assert upsweep_drag_area(replace(part, upsweep=-10.0)) == pytest.approx(expected)
+    assert upsweep_drag_area(replace(part, upsweep=0.0)) == 0.0
+
+    straight, raised = (
+        _run(velocity=20.0, parts={"bodies": {"fuselage": {**FUSELAGE, "tail_rise": rise}}})
+        for rise in (0.0, 0.075)
+    )
+    added = raised.parts[0].drag_area - straight.parts[0].drag_area
+    assert raised.parts[0].upsweep_drag_area > 0.0 == straight.parts[0].upsweep_drag_area
+    # The rest is the slightly larger surface.
+    assert added == pytest.approx(raised.parts[0].upsweep_drag_area, rel=0.1)
 
 
 def test_a_turbulent_surface_has_more_drag() -> None:

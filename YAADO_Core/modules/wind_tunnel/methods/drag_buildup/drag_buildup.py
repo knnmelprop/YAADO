@@ -1,12 +1,14 @@
 """Subsonic drag of an aircraft from the friction and shape of its parts.
 
 Every part is a flat plate with its exposed surface and a form factor. Flat bases, a change of
-diameter behind a nose, parts in the airflow and a share for interference and gaps are added, and the induced drag follows
-from the reference wing. The result is the parabolic polar C_D = C_D0 + K C_L^2.
+diameter behind a nose, a rising tail, parts in the airflow and a share for interference and gaps
+are added, and the induced drag follows from the reference wing. The result is the parabolic polar
+C_D = C_D0 + K C_L^2.
 
 References:
     Hoerner, S.F., "Fluid-Dynamic Drag", 1965 (form factors and base drag).
     Schlichting, H., "Boundary-Layer Theory" (flat plate friction).
+    Raymer, D., "Aircraft Design: A Conceptual Approach" (rising tails, equation 12.36).
     Niskanen, S., "OpenRocket Technical Documentation", 2013 (transitions of a body).
     Nita, M., and Scholz, D., "Estimating the Oswald Factor from Basic Aircraft Geometrical
     Parameters", DLRK 2012.
@@ -92,6 +94,11 @@ def transition_drag_area(part: ExposedPart, mach: float) -> float:
     return (0.12 + 0.13 * mach**2) * separated * abs(part.transition_area)
 
 
+def upsweep_drag_area(part: ExposedPart) -> float:
+    """Pressure drag of the rising tail of a body, over dynamic pressure [m^2] (Raymer)."""
+    return 3.83 * abs(math.radians(part.upsweep)) ** 2.5 * part.frontal_area
+
+
 def theoretical_span_efficiency(aspect_ratio: float, taper_ratio: float, sweep: float) -> float:
     """Span efficiency of a plain trapezoidal wing (Nita and Scholz, after Hoerner).
 
@@ -134,7 +141,7 @@ class DragModel:
     excrescence_fraction: float = DEFAULT_EXCRESCENCE_FRACTION
 
     def part_drag(self, part: ExposedPart, velocity: float, air: AtmosphereState) -> DragPart:
-        """Friction, form, transition and base drag of one part."""
+        """Friction, form, transition, upsweep and base drag of one part."""
         mach = velocity / air.speed_of_sound
         reynolds = air.density * velocity * part.length / air.dynamic_viscosity
         laminar = min(self.max_laminar_fraction, self.transition_reynolds / reynolds)
@@ -146,7 +153,7 @@ class DragModel:
             # Hoerner: the boundary layer shields the base, more so with more friction.
             width_ratio = math.sqrt(part.base_area / part.frontal_area)
             base = 0.029 * width_ratio**3 / math.sqrt(plate / part.frontal_area) * part.frontal_area
-        transition = transition_drag_area(part, mach)
+        transition, upsweep = transition_drag_area(part, mach), upsweep_drag_area(part)
         return DragPart(
             name=part.name,
             wetted_area=part.wetted_area,
@@ -155,7 +162,8 @@ class DragModel:
             form_factor=factor,
             base_drag_area=base,
             transition_drag_area=transition,
-            drag_area=plate * factor + base + transition,
+            upsweep_drag_area=upsweep,
+            drag_area=plate * factor + base + transition + upsweep,
         )
 
     def breakdown(self, velocity: float, air: AtmosphereState) -> tuple[DragPart, ...]:
@@ -394,13 +402,13 @@ def format_parts_csv(results: DragBuildupResults) -> str:
     """CSV text of the drag of every part."""
     header = (
         "part,wetted_area_m2,reynolds,friction_coefficient,form_factor,base_drag_area_m2,"
-        "transition_drag_area_m2,drag_area_m2,cd0"
+        "transition_drag_area_m2,upsweep_drag_area_m2,drag_area_m2,cd0"
     )
     lines = [header]
     for part in results.parts:
         numbers = (
             part.wetted_area, part.reynolds, part.friction_coefficient, part.form_factor,
-            part.base_drag_area, part.transition_drag_area, part.drag_area,
+            part.base_drag_area, part.transition_drag_area, part.upsweep_drag_area, part.drag_area,
             part.drag_area / results.ref_area,
         )
         lines.append(",".join([f'"{part.name}"', *(f"{value:.6g}" for value in numbers)]))

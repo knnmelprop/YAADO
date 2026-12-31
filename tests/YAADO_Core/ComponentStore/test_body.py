@@ -62,6 +62,26 @@ def test_impossible_tail_cones_and_pairs_are_refused(change, message):
         AxisymmetricBody.model_validate({"length": 2.0, "diameter": 0.3, **change})
 
 
+TAIL = {"length": 2.0, "diameter": 0.3, "tail_length": 0.5, "tail_diameter": 0.1}
+
+
+@pytest.mark.parametrize("change", [{"tail_type": "smooth"}, {"tail_rise": 0.1}])
+def test_a_tail_shape_needs_a_tail_cone(change):
+    """The shape and the rise belong to a tail cone that has a length and an end."""
+    with pytest.raises(ValidationError, match="need tail_length and tail_diameter"):
+        AxisymmetricBody.model_validate({"length": 2.0, "diameter": 0.3, **change})
+    assert AxisymmetricBody.model_validate({**TAIL, **change})
+
+
+def test_a_tail_can_be_smooth_and_rise():
+    """A tail is a straight cone on the axis unless the file says otherwise."""
+    plain = AxisymmetricBody.model_validate(TAIL)
+    assert (plain.tail_type, plain.tail_rise) == ("conical", 0.0)
+    assert AxisymmetricBody.model_validate({**TAIL, "tail_rise": -0.1}).tail_rise == -0.1
+    with pytest.raises(ValidationError, match="tail_rise is larger than tail_length"):
+        AxisymmetricBody.model_validate({**TAIL, "tail_rise": 0.6})
+
+
 def test_the_main_body_is_at_the_origin():
     """A body with a position is a pod or a boom."""
     assert AxisymmetricBody(length=2.0, diameter=0.3).is_at_origin

@@ -129,7 +129,7 @@ def test_a_transition_is_a_cone_between_the_nose_and_the_body(nose_diameter: flo
     assert body.radius_at(0.5) == pytest.approx(nose)
     assert body.radius_at(0.7) == pytest.approx((nose + 0.1) / 2.0)
     assert body.radius_at(0.9) == body.radius_at(1.5) == pytest.approx(0.1)
-    assert body.corners == ((0.5, nose), (0.9, 0.1), (2.0, 0.1))
+    assert body.front_corners == ((0.5, nose), (0.9, 0.1), (2.0, 0.1))
     assert shape.max_radius == body.max_radius == max(nose, 0.1)
     assert body.transition_angle == pytest.approx(math.degrees(math.atan(abs(nose - 0.1) / 0.4)))
     x = np.linspace(0.0, 2.0, 40001)
@@ -143,7 +143,7 @@ def test_a_nose_without_a_diameter_is_as_wide_as_the_body() -> None:
     assert body.has_even_radius
     assert body.nose_radius == body.max_radius == 0.25
     assert (body.transition_area, body.transition_angle) == (0.0, 0.0)
-    assert body.corners == ((0.5, 0.25), (2.0, 0.25))
+    assert body.front_corners == ((0.5, 0.25), (2.0, 0.25))
 
 
 def test_fins_on_the_transition_are_reported() -> None:

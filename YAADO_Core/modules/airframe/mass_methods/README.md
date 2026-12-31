@@ -41,7 +41,7 @@ An `inertia` table always wins. Otherwise the part gets a simple shape of unifor
 
 | Part | Shape |
 | :--- | :--- |
-| Bodies | The nose, cylinder and tail cone that the mesher uses, as a solid (`body_fill = solid`) or as a thin shell with a flat base (`body_fill = shell`). The mass of a mirrored pair is shared by both |
+| Bodies | The nose, cylinder and tail cone that the mesher uses, as a solid (`body_fill = solid`) or as a thin shell with a flat base (`body_fill = shell`). A rising tail lifts the center of gravity and adds a product `ixz`. The mass of a mirrored pair is shared by both |
 | Fuel in a tank | Cylinder `length` x `diameter` at the tank's `cg_from_nose`, `cg_y` and `cg_z`; the `mass` of the tank is that of the empty one |
 | Solid motor | Cylinder `casing_length` x `casing_diameter` |
 | Turbojet | Cylinder `length` x `diameter` |

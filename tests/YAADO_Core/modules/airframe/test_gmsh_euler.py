@@ -12,6 +12,7 @@ import pytest
 
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import GmshMeshResults
+from YAADO_Core.modules.airframe.exposed_area import exposed_parts
 from YAADO_Core.modules.airframe.gmsh_process import gmsh_problem, run_gmsh
 from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
     GmshMeshAnalysis,
@@ -152,6 +153,24 @@ def test_a_transition_matches_its_closed_form(nose_radius: float) -> None:
 
 
 @needs_gmsh
+@pytest.mark.parametrize(
+    "shape", [{"tail_type": "smooth"}, {"tail_rise": 0.2}, {"tail_type": "smooth", "tail_rise": 0.075}],
+    ids=["smooth", "raised", "smooth-raised"],
+)
+@pytest.mark.parametrize("settings", [{}, {"boundary_layers": True}], ids=["euler", "layers"])
+def test_a_curved_or_raised_tail_matches_its_shape(shape: dict, settings: dict) -> None:
+    vehicle = _vehicle({"tail_length": 0.4, "tail_diameter": 0.05, **shape})
+    results = _run(vehicle, **settings)
+    body = outer_shape_from_vehicle(vehicle).body
+    (part,) = exposed_parts(outer_shape_from_vehicle(vehicle))
+    assert results.is_half
+    assert results.volume == pytest.approx(body.volume, rel=1e-5)
+    assert results.wetted_area == pytest.approx(part.wetted_area, rel=2e-3)
+    assert results.base_area == pytest.approx(math.pi * 0.025**2, rel=1e-6)
+    assert results.min_quality > 0.01
+
+
+@needs_gmsh
 def test_fins_add_their_volume_in_half_and_full_domains() -> None:
     vehicle = _vehicle(fins=FINS)
     half = _run(vehicle)
@@ -190,18 +209,32 @@ def test_more_cells_per_diameter_refine_the_whole_mesh() -> None:
             {},
         ),
         (
+            {"tail_length": 0.4, "tail_diameter": 0.05, "tail_type": "smooth", "tail_rise": 0.075},
+            {"fins": {**FINS, "count": 3}},
+            {},
+        ),
+        (
+            # The root lies on the surface along its whole length.
+            {},
+            {"fin": {"type": "wing", "mirrored": False, "dihedral": 90.0, "aspect_ratio": 1.5, "sweep": 15.0,
+                     "taper_ratio": 0.7, "span": 0.3, "airfoil_root": "NACA0010",
+                     "root_le_from_nose": 0.6, "root_z": 0.1}},
+            {},
+        ),
+        (
             {},
             {"wing": {"type": "wing", "aspect_ratio": 6.0, "sweep": 20.0, "taper_ratio": 0.5, "span": 1.2,
                       "airfoil_root": "NACA2412", "root_le_from_nose": 0.4, "dihedral": 3.0}},
             {},
         ),
     ],
-    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wider-nose", "fins-on-transition", "wing"],
+    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wider-nose", "fins-on-transition", "fins-on-raised-tail", "fin-on-top", "wing"],
 )
 def test_a_range_of_vehicles_meshes(body: dict, surfaces: dict, settings: dict) -> None:
     results = _run(_vehicle(body, **surfaces), **settings)
     assert results.n_tetrahedra > 10_000
     assert results.n_poor <= 0.001 * results.n_tetrahedra
+    assert results.min_quality > 0.01
     assert results.is_half is not (settings.get("fin_roll_deg") == 20.0)
 
 

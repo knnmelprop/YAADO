@@ -112,6 +112,9 @@ def starting_airplane(name: str) -> BaseVehicleConfig:
         nose_length=1.4,
         tail_length=3.6,
         tail_diameter=0.2,
+        # The top of the fuselage stays level.
+        tail_type="smooth",
+        tail_rise=0.5,
     )
     bare = BaseVehicleConfig(
         name=name,
@@ -161,7 +164,7 @@ def _wing(body: BodyShape, *, is_reference: bool) -> Wings:
 
 
 def _tailplane(body: BodyShape, wing: AnyWingComponent) -> Wings:
-    """Horizontal tail with its trailing edge at the end of the body."""
+    """Horizontal tail on the centerline of the body, with its trailing edge at the end."""
 
     def of_area(area: float) -> Wings:
         return Wings(
@@ -173,7 +176,9 @@ def _tailplane(body: BodyShape, wing: AnyWingComponent) -> Wings:
             control_surfaces=[_control("elevator", (0.0, 1.0), chord=0.35, limit=25.0)],
         )
 
-    return _at_the_end(of_area, body, wing, TAILPLANE_VOLUME * wing.area * wing.mean_aerodynamic_chord)
+    tail = _at_the_end(of_area, body, wing, TAILPLANE_VOLUME * wing.area * wing.mean_aerodynamic_chord)
+    middle = body.length - 0.5 * tail.chord_root
+    return tail.model_copy(update={"root_z": _rounded(body.height_at(middle))})
 
 
 def _fin(body: BodyShape, wing: AnyWingComponent) -> Wings:
@@ -188,11 +193,15 @@ def _fin(body: BodyShape, wing: AnyWingComponent) -> Wings:
             mirrored=False,
             dihedral=90.0,
             airfoil_root="NACA0010",
-            root_z=_rounded(body.base_radius),
             control_surfaces=[_control("rudder", (0.0, 0.95), chord=0.35, limit=25.0)],
         )
 
-    return _at_the_end(of_area, body, wing, FIN_VOLUME * wing.area * wing.span)
+    fin = _at_the_end(of_area, body, wing, FIN_VOLUME * wing.area * wing.span)
+    # The lower one of the body's top at both ends of the root, so that the root has no gap.
+    top = min(
+        body.height_at(x) + body.radius_at(x) for x in (body.length - fin.chord_root, body.length)
+    )
+    return fin.model_copy(update={"root_z": _rounded(top)})
 
 
 def _at_the_end(
