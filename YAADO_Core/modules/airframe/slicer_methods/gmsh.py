@@ -290,7 +290,10 @@ def expected_max_radius(vehicle: BaseVehicleConfig) -> float | None:
     radii = [
         (
             math.hypot(body.y, body.z),
-            max(body.diameter, body.nose_diameter or 0.0, body.max_diameter or 0.0) / 2.0,
+            max(
+                max(body.diameter, body.nose_diameter or 0.0, body.max_diameter or 0.0) / 2.0,
+                abs(body.tail_rise) + (body.tail_diameter or 0.0) / 2.0,
+            ),
         )
         for body in bodies
     ]

@@ -8,6 +8,7 @@ import pytest
 from Terminal.gui.models import ShapePart
 from Terminal.gui.shapes import vehicle_shape
 from tests.Terminal.gui.conftest import ALVRJ, HARPOON, REPO
+from tests.YAADO_Core.modules.aircraft_layouts import aircraft
 from YAADO_Core.ComponentStore import Fins
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
@@ -51,6 +52,15 @@ def test_the_drawing_follows_the_transition(change: dict[str, float]) -> None:
     assert _volume(part) == pytest.approx(core.volume, rel=0.01)
     widest = np.hypot(*np.array(part.vertices).reshape(-1, 3)[:, 1:].T).max()
     assert widest == pytest.approx(core.max_radius, abs=1e-5)
+
+
+def test_the_drawing_follows_a_raised_tail() -> None:
+    drawing = vehicle_shape(aircraft("raised_tail"))
+    fuselage = next(part for part in drawing.parts if part.name == "fuselage")
+    points = np.array(fuselage.vertices).reshape(-1, 3)
+    end = points[points[:, 0] > 1.6 - 1e-6][:, 2]
+    assert (end.min(), end.max()) == (pytest.approx(0.05, abs=1e-5), pytest.approx(0.1, abs=1e-5))
+    assert points[:, 2].max() == pytest.approx(0.1, abs=1e-5)
 
 
 def test_every_fin_triangle_belongs_to_a_fin() -> None:

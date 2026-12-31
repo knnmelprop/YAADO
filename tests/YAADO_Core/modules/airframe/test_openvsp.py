@@ -31,7 +31,10 @@ from YAADO_Core.modules.airframe.generator_methods.openvsp import (
     section_area,
     vsp_panels,
 )
-from YAADO_Core.modules.airframe.outer_shape import outer_shape_from_vehicle
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyStation,
+    outer_shape_from_vehicle,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HARPOON = REPO_ROOT / "Hangar/examples/AGM-84_HARPOON/AGM-84_HARPOON.toml"
@@ -59,22 +62,37 @@ def _vehicle(**surfaces: dict[str, Any]) -> BaseVehicleConfig:
 def test_the_body_sections_follow_the_profile_with_a_ring_at_a_narrower_nose() -> None:
     body = outer_shape_from_vehicle(_vehicle()).body
     stations = body_stations(body)
-    assert stations[0] == (0.0, 0.0)
+    assert stations[0] == BodyStation(0.0, 0.0, 0.0)
     assert len(stations) == NOSE_STATIONS + 2
-    assert stations[NOSE_STATIONS - 1] == (0.08, pytest.approx(0.08))  # nose base
-    assert stations[NOSE_STATIONS][1] == 0.1  # the ring, just behind it
-    assert stations[-1] == (2.0, 0.1)
-    assert all(b[0] > a[0] for a, b in itertools.pairwise(stations))
+    nose_base = stations[NOSE_STATIONS - 1]
+    assert (nose_base.x, nose_base.radius) == (0.08, pytest.approx(0.08))
+    assert stations[NOSE_STATIONS].radius == 0.1  # the ring, just behind it
+    assert stations[-1] == BodyStation(2.0, 0.1, 0.0)
+    assert all(b.x > a.x for a, b in itertools.pairwise(stations))
 
 
 def test_the_body_sections_follow_a_transition_to_a_wider_nose() -> None:
     cone = {**BODY, "nose_length": 0.3, "nose_diameter": 0.3, "transition_length": 0.4}
     vehicle = BaseVehicleConfig.model_validate({"name": "Wide", "bodies": {"tube": cone}})
     stations = body_stations(outer_shape_from_vehicle(vehicle).body)
-    assert stations[NOSE_STATIONS - 1 :] == (
+    assert [(s.x, s.radius) for s in stations[NOSE_STATIONS - 1 :]] == [
         pytest.approx((0.3, 0.15)), pytest.approx((0.7, 0.1)), pytest.approx((2.0, 0.1))
-    )
-    assert all(b[0] > a[0] for a, b in itertools.pairwise(stations))
+    ]
+    assert all(b.x > a.x for a, b in itertools.pairwise(stations))
+
+
+def test_the_body_sections_follow_a_raised_tail_in_the_script() -> None:
+    tail = {**BODY, "tail_length": 0.8, "tail_diameter": 0.05, "tail_type": "smooth", "tail_rise": 0.075}
+    vehicle = BaseVehicleConfig.model_validate({"name": "Raised", "bodies": {"tube": tail}})
+    shape = outer_shape_from_vehicle(vehicle)
+    stations = body_stations(shape.body)
+    end = stations[-1]
+    assert (end.x, end.radius, end.height) == (2.0, pytest.approx(0.025), pytest.approx(0.075))
+    top = [s.height + s.radius for s in stations if s.x >= 0.1]
+    assert top == pytest.approx([0.1] * len(top))  # level
+    script = build_vspscript(shape, ())
+    heights = next(line for line in script.splitlines() if "height_0 =" in line)
+    assert heights.rstrip("}; ").endswith(" 0.0375")  # over the length of the body
 
 
 def test_every_fin_is_a_geom_turned_to_its_angle_with_its_root_inside_the_body() -> None:

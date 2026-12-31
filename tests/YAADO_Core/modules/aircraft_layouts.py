@@ -1,4 +1,4 @@
-"""Small made-up aircraft of seven layouts, so that no solver fits one of them only."""
+"""Small made-up aircraft of eight layouts, so that no solver fits one of them only."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ FUSELAGE = {
     "type": "axisymmetric_body", "length": 1.6, "diameter": 0.2, "nose_type": "hemispherical",
     "nose_length": 0.25, "tail_length": 0.7, "tail_diameter": 0.05,
 }
+#: The top of this fuselage is level and its underside rises.
+RAISED = {**FUSELAGE, "tail_type": "smooth", "tail_rise": 0.075}
 POD = {**FUSELAGE, "length": 0.9, "tail_length": 0.2, "tail_diameter": 0.12}
 WING = {
     "type": "wing", "aspect_ratio": 8.0, "sweep": 0.0, "taper_ratio": 0.6, "span": 2.4,
@@ -35,6 +37,14 @@ LAYOUTS: dict[str, dict[str, dict[str, Any]]] = {
     "conventional": {
         "bodies": {"fuselage": FUSELAGE},
         "aero_surfaces": {"wing": WING, "tailplane": TAILPLANE, "fin": VERTICAL},
+    },
+    "raised_tail": {
+        "bodies": {"fuselage": RAISED},
+        "aero_surfaces": {
+            "wing": {**WING, "root_z": -0.05},
+            "tailplane": {**TAILPLANE, "root_z": 0.07},
+            "fin": {**VERTICAL, "root_z": 0.1},
+        },
     },
     "t_tail": {
         "bodies": {"fuselage": FUSELAGE},

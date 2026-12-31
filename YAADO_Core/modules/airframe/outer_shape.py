@@ -31,11 +31,16 @@ from YAADO_Core.modules.airframe.airfoil_sections import (
 )
 
 NoseType = Literal["ogive", "conical", "hemispherical"]
+TailType = Literal["conical", "smooth"]
 
 #: Smallest tip chord over root chord; a pointed tip is cut off there.
 MIN_TIP_CHORD_RATIO = 0.02
 _ANGLE_TOLERANCE = 1e-6
 _LENGTH_TOLERANCE = 1e-9
+#: Share of a smooth tail that is curved; the rest is straight, as on most airplanes.
+TAIL_CURVE = 0.5
+#: Lines along the curved part of a smooth tail, where a solver needs straight ones.
+_TAIL_CELLS = 16
 #: A wing or fin root that starts on a body goes in to this fraction of its radius.
 _ROOT_CORE = 0.5
 #: Largest gap between a root and the body below it that is closed, over the body radius.
@@ -43,10 +48,26 @@ _ROOT_GAP = 0.5
 
 
 @dataclass(frozen=True)
-class BodyShape:
-    """Axisymmetric body with a flat base, along x.
+class BodyStation:
+    """Circular section of a body.
 
-    Its stations are measured from its own nose tip.
+    Attributes:
+        x: Distance from the nose tip of the body.
+        radius: Radius.
+        height: Height of its center above the axis of the body.
+    """
+
+    x: Meters
+    radius: Meters
+    height: Meters
+
+
+@dataclass(frozen=True)
+class BodyShape:
+    """Body with circular sections and a flat base, along x.
+
+    Its stations are measured from its own nose tip. The centers of the sections are on one
+    axis, except where the tail rises.
 
     Attributes:
         name: Component name.
@@ -57,6 +78,8 @@ class BodyShape:
         nose_radius: Radius at the base of the nose.
         tail_length: Length of the tail cone, 0 without one.
         tail_radius: Radius of the base behind the tail cone.
+        tail_type: Straight or smooth taper of the tail cone.
+        tail_rise: Height of the center of the base above the axis.
         transition_length: Length of the cone from the base of the nose to the body radius.
             At 0, a nose narrower than the body ends in a flat ring.
         nose_tip: Position of the nose tip on the vehicle; the origin for the main body.
@@ -70,6 +93,8 @@ class BodyShape:
     nose_radius: Meters
     tail_length: Meters = 0.0
     tail_radius: Meters = 0.0
+    tail_type: TailType = "conical"
+    tail_rise: Meters = 0.0
     transition_length: Meters = 0.0
     nose_tip: tuple[Meters, Meters, Meters] = (0.0, 0.0, 0.0)
 
@@ -94,6 +119,17 @@ class BodyShape:
         return max(self.radius, self.nose_radius)
 
     @property
+    def reach(self) -> float:
+        """Largest distance of the surface from the axis [m]."""
+        # The rise and the taper grow together, so the farthest point is at an end of the tail.
+        return max(self.max_radius, abs(self.tail_rise) + self.base_radius)
+
+    @property
+    def upsweep(self) -> float:
+        """Angle of the line through the centers of both ends of the tail to the axis [deg]."""
+        return math.degrees(math.atan2(self.tail_rise, self.tail_length)) if self.tail_length else 0.0
+
+    @property
     def has_even_radius(self) -> bool:
         """Whether the base of the nose is as wide as the body."""
         return math.isclose(self.nose_radius, self.radius, rel_tol=_LENGTH_TOLERANCE)
@@ -111,19 +147,54 @@ class BodyShape:
         return math.degrees(math.atan2(abs(self.radius - self.nose_radius), self.transition_length))
 
     @property
-    def corners(self) -> tuple[tuple[float, float], ...]:
-        """(x, radius) from the base of the nose to the flat base, joined by straight lines."""
+    def front_corners(self) -> tuple[tuple[float, float], ...]:
+        """(x, radius) from the base of the nose to the tail or the base, joined by straight lines."""
         points = [(self.nose_length, self.nose_radius)]
         if not self.has_even_radius:
             points.append((self.cylinder_start, self.radius))
-        if self.tail_length:
-            points.append((self.tail_start, self.radius))
-        return (*points, (self.length, self.base_radius))
+        return (*points, (self.tail_start, self.radius))
 
-    def distance_from_axis(self, point: npt.NDArray[np.float64]) -> float:
-        """Distance of a point of the vehicle from the axis of the body [m]."""
-        _, y, z = self.nose_tip
-        return math.hypot(point[1] - y, point[2] - z)
+    def stations_behind_nose(self) -> tuple[BodyStation, ...]:
+        """Sections from the base of the nose to the flat base, joined by straight lines.
+
+        They are exact, except along the curved part of a smooth tail.
+        """
+        stations = [BodyStation(x, radius, 0.0) for x, radius in self.front_corners]
+        if self.tail_length:
+            shares = [1.0]
+            if self.tail_type == "smooth":
+                shares = [TAIL_CURVE * k / _TAIL_CELLS for k in range(1, _TAIL_CELLS + 1)] + [1.0]
+            stations += [self.tail_station(share) for share in shares]
+        return tuple(stations)
+
+    def tail_station(self, share: float) -> BodyStation:
+        """Section at a share of the length of the tail, 0 at its start and 1 at the base."""
+        done = self._tail_progress(share)
+        return BodyStation(
+            x=self.tail_start + share * self.tail_length,
+            radius=self.radius + done * (self.tail_radius - self.radius),
+            height=done * self.tail_rise,
+        )
+
+    def _tail_progress(self, share: float) -> float:
+        """Share of the taper and of the rise that is done at a share of the tail length."""
+        if self.tail_type == "conical":
+            return share
+        slope = 1.0 / (1.0 - TAIL_CURVE / 2.0)
+        if share < TAIL_CURVE:
+            return slope * share**2 / (2.0 * TAIL_CURVE)
+        return slope * (share - TAIL_CURVE / 2.0)
+
+    def height_at(self, x: float) -> float:
+        """Height of the center of the section at a station above the axis [m]."""
+        if x <= self.tail_start or not self.tail_length:
+            return 0.0
+        return self.tail_station(min((x - self.tail_start) / self.tail_length, 1.0)).height
+
+    def distance_from_center(self, point: npt.NDArray[np.float64]) -> float:
+        """Distance of a point of the vehicle from the center of the body's section there [m]."""
+        x, y, z = self.nose_tip
+        return math.hypot(point[1] - y, point[2] - z - self.height_at(float(point[0]) - x))
 
     @property
     def ogive_radius(self) -> float:
@@ -135,8 +206,7 @@ class BodyShape:
         if not 0.0 <= x <= self.length:
             return 0.0
         if x > self.tail_start:
-            fraction = (x - self.tail_start) / self.tail_length
-            return self.radius + fraction * (self.tail_radius - self.radius)
+            return self.tail_station((x - self.tail_start) / self.tail_length).radius
         if x >= self.cylinder_start:
             return self.radius
         if x >= self.nose_length:
@@ -156,7 +226,7 @@ class BodyShape:
         n, r, length = self.nose_radius, self.radius, self.nose_length
         cylinder = math.pi * r**2 * (self.tail_start - self.cylinder_start)
         cylinder += math.pi * self.transition_length * (n**2 + n * r + r**2) / 3.0
-        cylinder += math.pi * self.tail_length * (r**2 + r * self.tail_radius + self.tail_radius**2) / 3.0
+        cylinder += self._tail_volume
         if self.nose_type == "conical":
             return cylinder + math.pi * n**2 * length / 3.0
         if self.nose_type == "hemispherical":
@@ -170,6 +240,34 @@ class BodyShape:
             - offset * (length * math.sqrt(rho**2 - length**2) + rho**2 * math.asin(length / rho))
         )
         return cylinder + math.pi * integral
+
+    @property
+    def _tail_volume(self) -> float:
+        """Volume of the tail cone, which its rise does not change [m^3]."""
+        # Means of the taper and of its square over the length of the tail.
+        first, second = 1.0 / 2.0, 1.0 / 3.0
+        if self.tail_type == "smooth":
+            c = TAIL_CURVE
+            slope = 1.0 / (1.0 - c / 2.0)
+            first = slope * (c**2 / 6.0 + (1.0 - c) / 2.0)
+            second = slope**2 * (c**3 / 20.0 + ((1.0 - c / 2.0) ** 3 - (c / 2.0) ** 3) / 3.0)
+        taper = self.radius - self.tail_radius
+        mean_square = self.radius**2 - 2.0 * self.radius * taper * first + taper**2 * second
+        return math.pi * self.tail_length * mean_square
+
+
+def surface_stretch(
+    radius_slope: npt.ArrayLike, height_slope: npt.ArrayLike, angle: npt.ArrayLike
+) -> npt.NDArray[np.float64]:
+    """Surface of a body per unit of its length and of its circumference.
+
+    Args:
+        radius_slope: Growth of the radius per length.
+        height_slope: Rise of the center per length.
+        angle: Position around the section, from its top [rad].
+    """
+    slope = np.asarray(radius_slope) + np.asarray(height_slope) * np.cos(np.asarray(angle))
+    return np.sqrt(1.0 + slope**2)
 
 
 @dataclass(frozen=True)
@@ -394,7 +492,7 @@ class OuterShape:
             for panel in self.panels
             for offset in (panel.root_offset, panel.tip_offset)
         ]
-        return max([math.hypot(*body.nose_tip[1:]) + body.max_radius for body in self.bodies] + ends)
+        return max([math.hypot(*body.nose_tip[1:]) + body.reach for body in self.bodies] + ends)
 
 
 def default_fin_roll(count: int) -> float:
@@ -462,6 +560,8 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
         nose_radius,
         tail_length=tail_length,
         tail_radius=(body.tail_diameter or 0.0) / 2.0,
+        tail_type=body.tail_type,
+        tail_rise=body.tail_rise,
         transition_length=transition_length,
         nose_tip=(body.x_from_nose, body.y, body.z),
     )
@@ -535,6 +635,10 @@ def _fin_panels(
             f"Fin set '{name}' reaches over the tail cone: its span is measured from the full "
             "body radius, and its root is extended straight to the surface."
         )
+        if body.tail_rise:
+            assumptions.append(
+                f"The fins of '{name}' stand around the body axis, not around the raised tail."
+            )
     overhang = root_le + fins.chord_root - body.length
     if overhang > 1e-6:
         assumptions.append(f"The roots of '{name}' reach {overhang:.3g} m behind the base.")
@@ -626,12 +730,13 @@ def _root_extension(panel: Panel, bodies: tuple[BodyShape, ...]) -> tuple[float,
     middle = panel.root_points([[0.5, 0.0]])[0]
     inward = -np.array(panel.span_direction)
     for body in bodies:
-        radius = body.radius_at(float(middle[0]) - body.nose_tip[0])
-        distance = body.distance_from_axis(middle)
+        x0, y0, z0 = body.nose_tip
+        radius = body.radius_at(float(middle[0]) - x0)
+        center = np.array([middle[0], y0, z0 + body.height_at(float(middle[0]) - x0)])
+        distance = float(np.linalg.norm(middle - center))
         if not _ROOT_CORE * radius < distance <= (1.0 + _ROOT_GAP) * radius:
             continue
-        to_axis = np.array([0.0, *body.nose_tip[1:]]) - np.array([0.0, *middle[1:]])
-        nearest = float(to_axis @ inward)
+        nearest = float((center - middle) @ inward)
         missed = math.sqrt(max(distance**2 - nearest**2, 0.0))
         if nearest <= 0.0 or missed >= _ROOT_CORE * radius:
             continue

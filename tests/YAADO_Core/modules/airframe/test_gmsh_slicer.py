@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from tests.YAADO_Core.modules.aircraft_layouts import aircraft
+from tests.YAADO_Core.modules.aircraft_layouts import RAISED, aircraft
 from YAADO_Core.ComponentStore import Wings
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.containers import GmshSliceResults, StationSection
@@ -287,6 +287,9 @@ def test_the_size_of_an_aircraft_counts_offset_wings_and_booms() -> None:
     assert expected_max_radius(twin) == pytest.approx(math.hypot(1.2, 0.02))
     booms_only = aircraft("twin_boom", aero_surfaces={})
     assert expected_max_radius(booms_only) == pytest.approx(math.hypot(0.35, 0.02) + 0.02)
+    steep = {**RAISED, "tail_rise": 0.3}
+    raised = aircraft("conventional", bodies={"fuselage": steep}, aero_surfaces={})
+    assert expected_max_radius(raised) == pytest.approx(0.325)
     checks = {check.metric: check for check in check_envelope(_model(1.8, 0.05), twin, 0.05)}
     assert set(checks) == {"length", "max radius"}
     assert checks["length"].expected == pytest.approx(1.8)

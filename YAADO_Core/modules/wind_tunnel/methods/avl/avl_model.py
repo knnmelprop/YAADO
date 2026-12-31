@@ -454,6 +454,13 @@ def avl_model_from_shape(
             "The body is a slender-body source line: it gives the nose lift, the body's "
             "pitching moment and its upwash on the fins, but no flow separation."
         )
+        # On a bent centerline AVL has the force of the slope times the change of cross-section,
+        # but not the opposite one of the bend: twice the moment and the lift the wrong way.
+        assumptions += [
+            f"The tail of '{name}' rises, but AVL gets it straight: it counts only a part of the "
+            "forces on a curved body. The wings and tails keep their true heights."
+            for name in dict.fromkeys(body.name for body in shape.bodies if body.tail_rise)
+        ]
     if not surfaces:
         raise ValueError(
             "AVL needs at least one fin set or placed wing: it cannot solve a body alone."
