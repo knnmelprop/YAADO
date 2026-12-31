@@ -190,18 +190,27 @@ def test_more_cells_per_diameter_refine_the_whole_mesh() -> None:
             {},
         ),
         (
+            # The root lies on the surface along its whole length.
+            {},
+            {"fin": {"type": "wing", "mirrored": False, "dihedral": 90.0, "aspect_ratio": 1.5, "sweep": 15.0,
+                     "taper_ratio": 0.7, "span": 0.3, "airfoil_root": "NACA0010",
+                     "root_le_from_nose": 0.6, "root_z": 0.1}},
+            {},
+        ),
+        (
             {},
             {"wing": {"type": "wing", "aspect_ratio": 6.0, "sweep": 20.0, "taper_ratio": 0.5, "span": 1.2,
                       "airfoil_root": "NACA2412", "root_le_from_nose": 0.4, "dihedral": 3.0}},
             {},
         ),
     ],
-    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wider-nose", "fins-on-transition", "wing"],
+    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wider-nose", "fins-on-transition", "fin-on-top", "wing"],
 )
 def test_a_range_of_vehicles_meshes(body: dict, surfaces: dict, settings: dict) -> None:
     results = _run(_vehicle(body, **surfaces), **settings)
     assert results.n_tetrahedra > 10_000
     assert results.n_poor <= 0.001 * results.n_tetrahedra
+    assert results.min_quality > 0.01
     assert results.is_half is not (settings.get("fin_roll_deg") == 20.0)
 
 

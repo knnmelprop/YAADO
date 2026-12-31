@@ -221,12 +221,14 @@ class _RootSection:
         inner_offset: Distance from the origin where the panel ends inside the body [m].
         le: Axial position of the leading edge [m].
         chord: Chord [m].
+        incidence: Angle of the chord to the axis [deg].
     """
 
     offset: float
     inner_offset: float
     le: float
     chord: float
+    incidence: float = 0.0
 
 
 def root_section(panel: Panel, body: BodyShape) -> _RootSection:
@@ -237,8 +239,16 @@ def root_section(panel: Panel, body: BodyShape) -> _RootSection:
     inward, except for a trailing edge that would come out of the base.
     """
     if panel.is_wing:
-        inner_offset = panel.root_offset - panel.root_extension
-        return _RootSection(panel.root_offset, inner_offset, panel.root_le, panel.root_chord)
+        # A root on the body's surface would touch it along a line, so there is no section there.
+        offset = panel.root_offset - panel.root_extension
+        inward = panel.root_extension / (panel.tip_offset - panel.root_offset)
+        return _RootSection(
+            offset=offset,
+            inner_offset=offset,
+            le=panel.root_le - inward * (panel.tip_le - panel.root_le),
+            chord=panel.root_chord - inward * (panel.tip_chord - panel.root_chord),
+            incidence=panel.root_incidence - inward * (panel.tip_incidence - panel.root_incidence),
+        )
     half_thickness = panel.root_thickness / 2.0
     offset = math.sqrt(max(body.radius**2 - half_thickness**2, 0.0)) - _ROOT_DEPTH * body.radius
     root_te, tip_te = panel.root_le + panel.root_chord, panel.tip_le + panel.tip_chord
@@ -261,7 +271,7 @@ def root_points(
         leading_edge=root.le,
         offset=offset,
         chord=root.chord,
-        incidence=panel.root_incidence,
+        incidence=root.incidence,
         miter=panel.root_miter,
     )
     span = np.asarray(panel.span_direction)

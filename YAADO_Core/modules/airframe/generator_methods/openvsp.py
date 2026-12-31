@@ -264,31 +264,24 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
             and not other.is_innermost
         ]
         root = root_section(panel, shape.body)
-        root_le, root_chord, root_offset = root.le, root.chord, root.offset
-        root_twist = panel.root_incidence
         _, sin_angle, cos_angle = panel.span_direction
         if panel.is_wing:
             name = panel.surface
-            inward = panel.root_extension / (panel.tip_offset - panel.root_offset)
-            root_offset -= panel.root_extension
-            root_le -= inward * (panel.tip_le - panel.root_le)
-            root_chord -= inward * (panel.tip_chord - panel.root_chord)
-            root_twist -= inward * (panel.tip_incidence - panel.root_incidence)
         else:
             numbers[panel.surface] = numbers.get(panel.surface, 0) + 1
             name = f"{panel.surface}_{numbers[panel.surface]}"
-        first = _vsp_span(panel, root_le, panel.tip_offset - root_offset, 0.0)
+        first = _vsp_span(panel, root.le, panel.tip_offset - root.offset, 0.0)
         panels.append(
             VspPanel(
                 name=file_stem(name),
                 component=panel.surface,
                 root_le=(
-                    root_le,
-                    panel.origin_y + root_offset * sin_angle,
-                    panel.origin_z + root_offset * cos_angle,
+                    root.le,
+                    panel.origin_y + root.offset * sin_angle,
+                    panel.origin_z + root.offset * cos_angle,
                 ),
                 rotation=_wrap(90.0 - panel.angle),
-                root_chord=root_chord,
+                root_chord=root.chord,
                 root_section=panel.root_section,
                 spans=(
                     first,
@@ -298,7 +291,7 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
                     ),
                 ),
                 mirrored=any(p.is_port and p.surface == panel.surface for p in shape.panels),
-                root_twist=root_twist,
+                root_twist=root.incidence,
             )
         )
     return tuple(panels)
