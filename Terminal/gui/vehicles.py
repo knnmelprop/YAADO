@@ -10,7 +10,13 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from Terminal.Assembly import starting_airplane
-from Terminal.gui.errors import ConflictError, GuiError, NotFoundError, ReadOnlyError
+from Terminal.gui.errors import (
+    ConflictError,
+    FieldError,
+    GuiError,
+    NotFoundError,
+    ReadOnlyError,
+)
 from Terminal.gui.models import VehicleSummary, VehicleTemplate
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 
@@ -67,8 +73,18 @@ class VehicleLibrary:
 
         Raises:
             ReadOnlyError: If the vehicle is a reference example.
+            FieldError: If the change makes control surfaces overlap. A file that already has
+                some can be saved, so that they can be repaired one at a time.
         """
-        config.to_toml(self._writable_path(vehicle_id))
+        path = self._writable_path(vehicle_id)
+        problems = config.control_problems()
+        known = self.load(vehicle_id).control_problems() if problems else ()
+        if len(problems) > len(known):
+            problem = next(item for item in problems if item not in known)
+            component = config.aero_surfaces[problem.surface]
+            place = ("aero_surfaces", problem.surface, component.type, "control_surfaces")
+            raise FieldError(("body", *place, problem.index, problem.field), problem.message)
+        config.to_toml(path)
 
     def create(
         self, name: str, copy_of: str | None = None, template: VehicleTemplate = "empty"

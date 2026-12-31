@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -91,6 +93,40 @@ def test_inertia_of_a_part_is_saved_and_checked(client: TestClient, workspace: P
     response = client.put("/api/vehicle", params={"id": vehicle_id}, json=config)
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"][-1] == "inertia"
+
+
+def test_overlapping_control_surfaces_can_be_repaired_but_not_made(
+    client: TestClient, workspace: Path
+) -> None:
+    created = client.post("/api/vehicles", json={"name": "Plane", "template": "airplane"}).json()
+    url, config = f"/api/vehicle?id={created['id']}", created["config"]
+    aileron = config["aero_surfaces"]["wing"]["control_surfaces"][0]
+    elevator = config["aero_surfaces"]["tailplane"]["control_surfaces"][0]
+
+    def with_seconds(*surfaces: str) -> dict[str, Any]:
+        changed = copy.deepcopy(config)
+        for name in surfaces:
+            original = aileron if name == "wing" else elevator
+            changed["aero_surfaces"][name]["control_surfaces"].append({**original, "name": "second"})
+        return changed
+
+    refused = client.put(url, json=with_seconds("wing"))
+    assert refused.status_code == 422
+    (problem,) = refused.json()["detail"]
+    assert problem["loc"] == [
+        "body", "aero_surfaces", "wing", "wing", "control_surfaces", 1, "span_fraction_start"
+    ]
+    assert "'second' overlaps 'aileron'" in problem["msg"]
+
+    # A file from before the rule opens, says why AVL cannot run, and is repaired step by step.
+    file = workspace / "Hangar" / created["id"]
+    BaseVehicleConfig.model_validate(with_seconds("wing", "tailplane")).to_toml(file)
+    opened = client.get(url).json()
+    avl = next(s for s in opened["solvers"] if s["solver_id"] == "avl_vortex_lattice")
+    assert not avl["ready"] and "overlaps" in avl["message"]
+    assert client.put(url, json=with_seconds("tailplane")).status_code == 200
+    assert client.put(url, json=with_seconds("tailplane", "wing")).status_code == 422
+    assert client.put(url, json=config).status_code == 200
 
 
 def test_a_broken_file_is_listed_with_its_problem(client: TestClient, workspace: Path) -> None:

@@ -25,6 +25,7 @@ FLAT = {**WING, "dihedral": 0.0, "incidence": 0.0, "twist": 0.0, "airfoil_root":
 RUDDER = {"name": "rudder", "function": "rudder", "span_fraction_start": 0.0,
           "span_fraction_end": 1.0, "chord_fraction": 0.3, "max_deflection": 20.0}
 ELEVATOR = {**RUDDER, "name": "elevator", "function": "elevator"}
+AILERON = {**RUDDER, "name": "aileron", "function": "aileron"}
 
 
 def _solve(layout: str, *, alpha: float = 4.0, include_body: bool = True, **parts: object) -> AvlResults:
@@ -107,6 +108,24 @@ def test_an_elevator_on_a_v_tail_pitches_and_does_not_yaw() -> None:
     (control,) = results.controls
     assert control.pitch_moment < 0.0 < control.lift
     assert control.yaw_moment == pytest.approx(0.0, abs=1e-3 * abs(control.pitch_moment))
+
+
+@pytest.mark.parametrize(("carrier", "turns"), [(ELEVATOR, "pitch_moment"), (AILERON, "roll_moment")])
+def test_a_tab_turns_the_vehicle_the_way_of_its_carrier(carrier: dict, turns: str) -> None:
+    tab = {**carrier, "name": "trim", "function": "tab", "chord_fraction": 0.08,
+           "span_fraction_start": 0.4, "span_fraction_end": 0.6}
+    tail = {**TAILPLANE, "control_surfaces": [carrier, tab]}
+    results = _solve("conventional", include_body=False, aero_surfaces={"wing": FLAT, "tail": tail})
+    main, trim = (getattr(control, turns) for control in results.controls)
+    assert 0.02 < trim / main < 0.5
+    assert [control.name for control in results.controls] == [carrier["name"], "trim"]
+
+
+def test_overlapping_control_surfaces_are_refused_by_avl() -> None:
+    second = {**AILERON, "name": "second", "span_fraction_start": 0.5}
+    wing = {**FLAT, "control_surfaces": [AILERON, second]}
+    with pytest.raises(ValueError, match="'second' overlaps 'aileron' from 0.5 to 1 of the span"):
+        _solve("conventional", aero_surfaces={"wing": wing})
 
 
 def test_the_references_come_from_the_reference_wing() -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 
@@ -17,6 +18,8 @@ from .mass import MassProperties
 MAX_REFERENCE_DIHEDRAL = 45.0
 #: Largest mean aerodynamic chord over mean chord of a trapezoid: that of a pointed one.
 _POINTED_CHORD_RATIO = 4.0 / 3.0
+#: Overlap of control surfaces that is only rounding, over the span.
+_SPAN_TOLERANCE = 1e-6
 
 
 class ControlSurface(BaseModel):
@@ -27,7 +30,8 @@ class ControlSurface(BaseModel):
 
     Attributes:
         name: Name of the control surface for identification.
-        function: Aerodynamic control function.
+        function: Aerodynamic control function. A "tab" is a small surface at the trailing edge
+            of another control surface, such as a trim tab.
         span_fraction_start: The inboard starting position as a fraction of the span. (Range: 0.0 to 1.0)
         span_fraction_end: The outboard ending position as a fraction of the span. (Range: 0.0 to 1.0)
         chord_fraction: The fraction of the chord taken up by the control surface. (Range: 0.0 to 1.0)
@@ -44,9 +48,9 @@ class ControlSurface(BaseModel):
         examples=["aft_fin_actuator_tab"],
         description='''Name of the control surface for identification.'''
     )
-    function: Literal["aileron", "flap", "elevator", "rudder", "custom"] = Field(
+    function: Literal["aileron", "flap", "elevator", "rudder", "tab", "custom"] = Field(
         examples=["elevator"],
-        description='''Aerodynamic control function.'''
+        description='''Aerodynamic control function. A tab is a small surface at the trailing edge of another control surface, such as a trim tab.'''
     )
     span_fraction_start: float = Field(
         ge=0.0,
@@ -71,6 +75,84 @@ class ControlSurface(BaseModel):
         examples=[30.0],
         description='''Maximum physical deflection angle in degrees. (> 0)'''
     )
+
+    def carrier(self, controls: Sequence[ControlSurface]) -> ControlSurface | None:
+        """The control surface of the same wing that this tab is a part of, if there is one."""
+        return next(
+            (
+                other
+                for other in controls
+                if other.function != "tab"
+                and other.span_fraction_start <= self.span_fraction_start + _SPAN_TOLERANCE
+                and self.span_fraction_end <= other.span_fraction_end + _SPAN_TOLERANCE
+                and self.chord_fraction < other.chord_fraction
+            ),
+            None,
+        )
+
+
+@dataclass(frozen=True)
+class ControlProblem:
+    """A control surface that cannot be built as it is described.
+
+    Attributes:
+        surface: Component name of the wing or fin set.
+        index: Place of the control surface in its list.
+        field: Name of the value to change.
+        message: What is wrong with it.
+    """
+
+    surface: str
+    index: int
+    field: str
+    message: str
+
+
+def control_problems(surface: str, controls: Sequence[ControlSurface]) -> tuple[ControlProblem, ...]:
+    """Control surfaces of a wing or fin set that end before they start or overlap.
+
+    They may touch. A tab must lie on another control surface instead. This is not part of the
+    schema, so that a vehicle with such a surface still opens and can be repaired.
+
+    Args:
+        surface: Component name of the wing or fin set.
+        controls: Its control surfaces.
+    """
+    problems: list[ControlProblem] = []
+
+    def report(index: int, field: str, message: str) -> None:
+        problems.append(ControlProblem(surface, index, field, f"On '{surface}', {message}"))
+
+    for index, control in enumerate(controls):
+        start, end = control.span_fraction_start, control.span_fraction_end
+        if end <= start:
+            report(
+                index,
+                "span_fraction_end",
+                f"'{control.name}' ends at {end:g} of the span, not beyond its start at {start:g}",
+            )
+            continue
+        if control.function == "tab" and control.carrier(controls) is None:
+            report(
+                index,
+                "function",
+                f"the tab '{control.name}' must lie within the span of one other control surface "
+                "and have a smaller chord_fraction",
+            )
+        for other in controls[:index]:
+            low = max(start, other.span_fraction_start)
+            high = min(end, other.span_fraction_end)
+            if (control.function == "tab") != (other.function == "tab") or high - low <= _SPAN_TOLERANCE:
+                continue
+            report(
+                index,
+                "span_fraction_start" if start >= other.span_fraction_start else "span_fraction_end",
+                f"'{control.name}' overlaps '{other.name}' from {low:g} to {high:g} of the span. They "
+                "can touch, and a trim tab on another surface has the function \"tab\"",
+            )
+            break
+    return tuple(problems)
+
 
 class WingBreak(BaseModel):
     """Station between the root and the tip of a wing where its shape changes.

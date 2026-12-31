@@ -1078,6 +1078,14 @@ def test_avl_compatibility_lists_the_model(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert not is_ready and "at least one fin set" in msg
 
+    overlapping = tomllib.loads(HARPOON_PATH.read_text(encoding="utf-8"))
+    overlapping["aero_surfaces"]["aft_control_fins"]["control_surfaces"] *= 2
+    is_ready, msg = check_solver_compatibility(
+        _avl_descriptor(), BaseVehicleConfig.model_validate(overlapping)
+    )
+    assert not is_ready
+    assert msg.startswith("On 'aft_control_fins', 'aft_fin_actuator_tab' overlaps")
+
     monkeypatch.setattr(avl_runner, "avl_problem", lambda: "OptVL does not load: boom")
     is_ready, msg = check_solver_compatibility(
         _avl_descriptor(), BaseVehicleConfig.from_toml(HARPOON_PATH)

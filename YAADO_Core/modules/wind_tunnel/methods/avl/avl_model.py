@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from YAADO_Core.ComponentStore import AERO_COMPONENTS
+from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface
 from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import Section
@@ -221,6 +222,12 @@ def _control_gain(function: str, panel: Panel) -> float:
     return math.cos(angle) if function == "rudder" else math.sin(angle)
 
 
+def _acting_function(control: ControlSurface, controls: list[ControlSurface]) -> str:
+    """Function of a control surface. A tab turns the same way as the surface that carries it."""
+    carrier = control.carrier(controls) if control.function == "tab" else None
+    return control.function if carrier is None else carrier.function
+
+
 def _control_names(names: list[str], assumptions: list[str]) -> dict[str, str]:
     """AVL names of the control variables: unique, and short enough for AVL to keep."""
     avl_names: dict[str, str] = {}
@@ -269,6 +276,7 @@ def _sections(
     first = panels[0]
     component = vehicle.get_component(first.surface, expected_type=AERO_COMPONENTS)
     controls = component.control_surfaces
+    acting = [(control, _acting_function(control, controls)) for control in controls]
     joints = {0.0, *(panel.outer_fraction for panel in panels)}
     ends = {
         end for control in controls for end in (control.span_fraction_start, control.span_fraction_end)
@@ -299,16 +307,15 @@ def _sections(
         on_section = tuple(
             AvlControl(
                 name=control_names[control.name],
-                gain=round(_control_gain(control.function, panel), 9),
+                gain=round(_control_gain(function, panel), 9),
                 hinge=1.0 - control.chord_fraction,
                 # The mirrored half of an elevator moves up with the other, but that of an
                 # aileron moves down and that of a rudder to the same side.
-                mirror_sign=-1.0 if control.function in ("aileron", "rudder") else 1.0,
+                mirror_sign=-1.0 if function in ("aileron", "rudder") else 1.0,
             )
-            for control in controls
+            for control, function in acting
             if control.span_fraction_start <= along <= control.span_fraction_end
-            and control.span_fraction_start < control.span_fraction_end
-            and abs(_control_gain(control.function, panel)) > _ZERO_GAIN
+            and abs(_control_gain(function, panel)) > _ZERO_GAIN
         )
         section = panel.root_section if fraction < 0.5 else panel.tip_section
         sections.append(
@@ -400,6 +407,10 @@ def avl_model_from_shape(
 
     longest = max((span_of(half) for half in halves), default=0.0)
 
+    modeled = {panel.surface for panel in panels}
+    problem = next((p for p in vehicle.control_problems() if p.surface in modeled), None)
+    if problem is not None:
+        raise ValueError(f"{problem.message}.")
     control_names = _control_names(
         [
             control.name
