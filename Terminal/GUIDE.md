@@ -30,6 +30,8 @@ In the Hangar:
 - To move selected fins, wings or the center of gravity, drag them along the body.
 - Values are saved as you type. A wrong value is marked and not saved.
 - The nose of a body is as wide as the body. For a narrower or wider nose, set **Nose diameter** and **Transition length**, the length of the cone between the two.
+- The tail of a body is a straight cone from **Tail length** and **Tail diameter**. Set **Tail type** to `smooth` for a tail without a corner, and **Tail rise** to lift its end, as airplanes need for takeoff.
+- Control surfaces of one wing can touch but not overlap. For a trim tab on an aileron, elevator or rudder, choose the function `tab`.
 - **Undo** and **Redo** step through every change of the vehicle since you opened it.
 
 ### Building an Airplane

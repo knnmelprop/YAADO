@@ -573,7 +573,10 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             n_vortices=solution.n_vortices,
             n_surfaces=len(model.surface_names),
             bodies=tuple(
-                AvlBodyOutline(body.name, body.nose_tip, body.profile) for body in model.bodies
+                AvlBodyOutline(
+                    body.name, body.nose_tip, tuple((s.x, s.radius, s.height) for s in body.profile)
+                )
+                for body in model.bodies
             ),
             sweep=solution.sweep,
             controls=controls,
@@ -625,16 +628,22 @@ def _corners(surface: AvlLatticeSurface) -> np.ndarray:
 
 def _body_rings(body: AvlBodyOutline, n_rings: int = 9, n_points: int = 48) -> list[np.ndarray]:
     """Circles of a body at stations along it, and four lines along it, in 3-D."""
-    x, radius = np.array(body.profile).T
+    x, radius, height = np.array(body.profile).T
     turn = np.linspace(0.0, 2.0 * np.pi, n_points)
     stations = np.linspace(0, len(x) - 1, n_rings).astype(int)
     rings = [
-        np.column_stack([np.full(n_points, x[i]), radius[i] * np.sin(turn), radius[i] * np.cos(turn)])
+        np.column_stack(
+            [
+                np.full(n_points, x[i]),
+                radius[i] * np.sin(turn),
+                height[i] + radius[i] * np.cos(turn),
+            ]
+        )
         for i in stations
         if radius[i] > 0.0
     ]
     lines = [
-        np.column_stack([x, radius * np.sin(angle), radius * np.cos(angle)])
+        np.column_stack([x, radius * np.sin(angle), height + radius * np.cos(angle)])
         for angle in (0.0, 0.5 * np.pi, np.pi, 1.5 * np.pi)
     ]
     return [curve + np.array(body.nose_tip) for curve in rings + lines]
@@ -698,12 +707,13 @@ def plot_model(results: AvlResults) -> Figure:
         ax_3d.add_collection3d(Line3DCollection(lines, colors=color, linewidths=0.5))
 
     for body in results.bodies:
-        x, radius = np.array(body.profile).T
+        x, radius, height = np.array(body.profile).T
         for ax, first, second, *_ in views:
             across = body.nose_tip[second]
             if first == 0:
-                ax.plot(body.nose_tip[0] + x, across + radius, color=_BODY_COLOR, lw=1.0)
-                ax.plot(body.nose_tip[0] + x, across - radius, color=_BODY_COLOR, lw=1.0)
+                center = across + height if second == 2 else np.full(len(x), across)
+                ax.plot(body.nose_tip[0] + x, center + radius, color=_BODY_COLOR, lw=1.0)
+                ax.plot(body.nose_tip[0] + x, center - radius, color=_BODY_COLOR, lw=1.0)
             else:
                 turn = np.linspace(0.0, 2.0 * np.pi, 97)
                 ax.plot(

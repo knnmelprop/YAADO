@@ -459,12 +459,12 @@ class AvlBodyOutline:
     Attributes:
         name: AVL body name.
         nose_tip: Position of its nose tip.
-        profile: (x, radius) from its own nose tip to the base.
+        profile: (x, radius, height of the center) from its own nose tip to the base.
     """
 
     name: str
     nose_tip: tuple[Meters, Meters, Meters]
-    profile: tuple[tuple[Meters, Meters], ...]
+    profile: tuple[tuple[Meters, Meters, Meters], ...]
 
 
 @dataclass(frozen=True)

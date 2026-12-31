@@ -20,7 +20,12 @@ from YAADO_Core.ComponentStore.aero_surfaces import ControlSurface
 from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import Section
-from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
+from YAADO_Core.modules.airframe.outer_shape import (
+    BodyShape,
+    BodyStation,
+    OuterShape,
+    Panel,
+)
 from YAADO_Core.modules.wind_tunnel.methods.su2.su2_config_template import References
 
 #: Compiled array limits of OptVL 2.5.
@@ -121,13 +126,13 @@ class AvlBody:
     Attributes:
         name: AVL body name.
         file: Profile file name.
-        profile: (x, radius) stations from its own nose tip to the base.
+        profile: Stations from its own nose tip to the base.
         nose_tip: Position of its nose tip.
     """
 
     name: str
     file: str
-    profile: tuple[tuple[Meters, Meters], ...]
+    profile: tuple[BodyStation, ...]
     nose_tip: tuple[Meters, Meters, Meters]
 
 
@@ -343,13 +348,13 @@ def _share_vortices(sections: tuple[AvlSection, ...], n_span: int) -> tuple[AvlS
     )
 
 
-def _body_profile(body: BodyShape) -> tuple[tuple[float, float], ...]:
-    """(x, radius) stations clustered at the nose and the base."""
+def _body_profile(body: BodyShape) -> tuple[BodyStation, ...]:
+    """Stations clustered at the nose and the base."""
     stations = (
         body.length * 0.5 * (1.0 - math.cos(math.pi * k / (BODY_STATIONS - 1)))
         for k in range(BODY_STATIONS)
     )
-    return tuple((x, body.radius_at(x)) for x in stations)
+    return tuple(BodyStation(x, body.radius_at(x), body.height_at(x)) for x in stations)
 
 
 def avl_model_from_shape(
@@ -465,11 +470,11 @@ def avl_model_from_shape(
             "The body is a slender-body source line: it gives the nose lift, the body's "
             "pitching moment and its upwash on the fins, but no flow separation."
         )
-        # On a bent centerline AVL has the force of the slope times the change of cross-section,
-        # but not the opposite one of the bend: twice the moment and the lift the wrong way.
+        # Slender-body theory has the force d(S w)/dx for a cross-section S and a cross-flow w.
+        # AVL has only w dS/dx, so it leaves out the force where the centerline bends.
         assumptions += [
-            f"The tail of '{name}' rises, but AVL gets it straight: it counts only a part of the "
-            "forces on a curved body. The wings and tails keep their true heights."
+            f"AVL leaves out the downward force where the tail of '{name}' bends up, so the "
+            "vehicle is too nose-down and trims at too small an angle."
             for name in dict.fromkeys(body.name for body in shape.bodies if body.tail_rise)
         ]
     if not surfaces:
@@ -579,9 +584,12 @@ def format_airfoil_file(section: Section) -> str:
 
 
 def format_body_file(body: AvlBody) -> str:
-    """Side view of the body from the base over the top to the nose and back below."""
-    top = [(x, r) for x, r in reversed(body.profile)]
-    bottom = [(x, -r) for x, r in body.profile[1:]]
+    """Side view of the body from the base over the top to the nose and back below.
+
+    AVL puts the centerline halfway between the two, so it follows a rising tail.
+    """
+    top = [(s.x, s.height + s.radius) for s in reversed(body.profile)]
+    bottom = [(s.x, s.height - s.radius) for s in body.profile[1:]]
     rows = [f"{x:.6f} {z:.6f}" for x, z in top + bottom]
     return "\n".join([body.name, *rows]) + "\n"
 

@@ -58,6 +58,9 @@ All positions are from the nose tip of the main body: `x` aft, `y` to starboard,
 | Two vertical fins | `Wings` with `dihedral = 90` and `root_y`; `span` is twice the height of one fin |
 | V-tail | `Wings` with a `dihedral` such as 35 |
 | Nose narrower or wider than the body | `AxisymmetricBody` with `nose_diameter`, and `transition_length` for the cone behind the nose |
+| Smooth tail without a corner | `AxisymmetricBody` with `tail_length`, `tail_diameter` and `tail_type = "smooth"` |
+| Tail that rises for takeoff | `tail_rise` of the body; half of `diameter - tail_diameter` keeps its top level |
+| Trim tab | `ControlSurface` with `function = "tab"`, within the span of the surface that carries it and with a smaller `chord_fraction` |
 | Twin booms, nacelle pair | `AxisymmetricBody` with `x_from_nose`, `y` and `mirrored = true` |
 | Fuel | `FuelTank`: its fuel is separate from the mass of the empty tank |
 | Landing gear, antenna | `Equipment` with a `drag_area` |

@@ -144,14 +144,16 @@ def test_the_body_profile_runs_round_from_the_base(tmp_path: Path) -> None:
     assert "BODY" not in format_avl_deck(no_body)
 
 
-def test_a_raised_tail_is_straight_in_avl_and_listed() -> None:
+def test_the_body_file_follows_a_raised_tail() -> None:
     cone = {**BODY, "tail_length": 0.8, "tail_diameter": 0.1}
     straight, raised = (
         _model(_vehicle({**cone, "tail_rise": rise}, tail=FINS)) for rise in (0.0, 0.05)
     )
-    assert raised.bodies == straight.bodies
-    assert not any("rises" in note for note in straight.assumptions)
-    assert any("tail of 'tube' rises" in note for note in raised.assumptions)
+    (body,) = raised.bodies
+    rows = [tuple(map(float, row.split())) for row in format_body_file(body).splitlines()[1:]]
+    assert (rows[0], rows[-1]) == ((2.0, 0.1), (2.0, 0.0))
+    assert not any("bends up" in note for note in straight.assumptions)
+    assert any("tail of 'tube' bends up" in note for note in raised.assumptions)
 
 
 def test_a_body_alone_is_refused() -> None:
