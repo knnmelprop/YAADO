@@ -372,7 +372,7 @@ class AircraftPerformanceAnalysis(BaseAnalysis[AircraftPerformanceResults]):
         assumptions = [*notes, *propulsion.assumptions]
         if cl_max is None:
             assert vehicle.reference_wing is not None
-            sweep = math.radians(vehicle.reference_wing[1].sweep)
+            sweep = math.radians(vehicle.reference_wing[1].mean_sweep)
             cl_max = 0.9 * TYPICAL_SECTION_CL_MAX * math.cos(sweep)
             assumptions.append(
                 f"cl_max is a typical {cl_max:.2f} for a plain wing without flaps: the stall speed "

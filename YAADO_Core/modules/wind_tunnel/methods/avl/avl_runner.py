@@ -225,6 +225,12 @@ def _lattice(solver: Any, job: AvlJob) -> tuple[AvlLatticeSurface, ...]:
     return tuple(surfaces)
 
 
+def _per_radian(per_degree: float) -> float:
+    """Derivative per radian, without the round-off that AVL leaves where symmetry makes it zero."""
+    value = float(per_degree) * _PER_DEGREE
+    return 0.0 if abs(value) < 1e-12 else value
+
+
 def solve_avl(job: AvlJob) -> AvlSolution:
     """Load the deck from the working folder, sweep the angle of attack and read the lattice.
 
@@ -272,11 +278,11 @@ def solve_avl(job: AvlJob) -> AvlSolution:
     controls = tuple(
         AvlControlDerivatives(
             name=name,
-            lift=float(per_degree[f"dCL/d{name}"]) * _PER_DEGREE,
-            side_force=float(per_degree[f"dCY/d{name}"]) * _PER_DEGREE,
-            roll_moment=float(per_degree[f"dCl'/d{name}"]) * _PER_DEGREE,
-            pitch_moment=float(per_degree[f"dCm/d{name}"]) * _PER_DEGREE,
-            yaw_moment=float(per_degree[f"dCn'/d{name}"]) * _PER_DEGREE,
+            lift=_per_radian(per_degree[f"dCL/d{name}"]),
+            side_force=_per_radian(per_degree[f"dCY/d{name}"]),
+            roll_moment=_per_radian(per_degree[f"dCl'/d{name}"]),
+            pitch_moment=_per_radian(per_degree[f"dCm/d{name}"]),
+            yaw_moment=_per_radian(per_degree[f"dCn'/d{name}"]),
         )
         for name in solver.get_control_names()
     )
@@ -460,6 +466,22 @@ class AVLAnalysis(BaseAnalysis[AvlResults]):
             self._model.n_vortices,
             mach,
         )
+
+    def export(self, folder: Path) -> Path:
+        """Write the input files of the model without solving it, for AVL outside YAADO.
+
+        Args:
+            folder: Existing folder.
+
+        Returns:
+            The deck. It names the airfoil and body files beside it.
+
+        Raises:
+            RuntimeError: If :meth:`setup` has not been called.
+        """
+        if self._model is None:
+            raise RuntimeError("Call setup() before export()")
+        return write_avl_files(self._model, folder)
 
     def _compute(self) -> AvlResults:
         """Write the deck and run AVL on it in the run folder, or a temporary one."""

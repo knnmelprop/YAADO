@@ -3,7 +3,7 @@
 An in-house build-up in the style of Missile DATCOM, not a wrapper around the
 USAF Digital DATCOM program. All slopes refer to ``A_ref = pi d^2 / 4``.
 
-Body: slender-body nose and shoulder terms, which do not depend on Mach number
+Body: slender-body nose and transition terms, which do not depend on Mach number
 (nose ``CN_alpha = 2 (d_base/d)^2`` with the CP for its shape). The viscous
 cross-flow term grows with ``alpha^2`` and adds nothing to the slope at
 ``alpha = 0``.
@@ -50,13 +50,13 @@ from YAADO_Core.modules.stability_control.containers import (
 )
 from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
     BarrowmanStabilityAnalysis,
+    body_components,
     fin_body_factor,
     geometry_assumptions,
     geometry_from_vehicle,
-    nose_cn_alpha_and_cp,
     supersonic_fin_cn_alpha,
     supersonic_tip_loss,
-    transition_cn_alpha_and_cp,
+    total_is_physical,
 )
 from YAADO_Core.modules.stability_control.methods.datcom.wing_tail_interference import (
     vortex_lateral_fraction,
@@ -202,11 +202,7 @@ def datcom_build_up(
         datcom_fin_set(f, mach, geometry.body_radius, geometry.reference_area)
         for f in geometry.fin_sets
     )
-    cn_nose, x_nose = nose_cn_alpha_and_cp(geometry)
-    components = [ComponentContribution("nose", cn_nose, x_nose)]
-    cn_shoulder, x_shoulder = transition_cn_alpha_and_cp(geometry)
-    if cn_shoulder > 0.0:
-        components.append(ComponentContribution("shoulder", cn_shoulder, x_shoulder))
+    components = body_components(geometry)
     components.extend(ComponentContribution(f.name, f.cn_alpha, f.x_cp) for f in fin_sets)
     components.extend(wing_vortex_contributions(geometry, fin_sets))
     return fin_sets, tuple(components)
@@ -445,10 +441,7 @@ class DatcomStabilityAnalysis(BaseAnalysis[DatcomStabilityResults]):
         """
         if not all(math.isfinite(value) for value in results.scalars().values()):
             return False
-        if any(f.cn_alpha < 0.0 for f in results.fin_sets) or results.cn_alpha <= 0.0:
-            return False
-        aft_end = max(
-            results.geometry.total_length,
-            *(f.root_le_x + f.sweep_length + f.tip_chord for f in results.geometry.fin_sets),
+        slopes = [f.cn_alpha for f in results.fin_sets]
+        return min(slopes) >= 0.0 and total_is_physical(
+            results.geometry, results.cn_alpha, results.cp
         )
-        return 0.0 <= results.cp <= aft_end

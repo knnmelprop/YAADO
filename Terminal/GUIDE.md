@@ -26,9 +26,27 @@ Change the vehicle with its name at the top. Point at a solver or a component to
 In the Hangar:
 
 - To add a component, click **Add** or drag it from the Component Store onto the vehicle. Fins and wings land where you drop them.
-- To select a component, click it in the 3D view or in the list. `Ctrl`+click selects several, to remove them together. **Undo** brings them back.
+- To select a component, click it in the drawing, in the 3D view or in the list. `Ctrl`+click selects several, to remove them together.
 - To move selected fins, wings or the center of gravity, drag them along the body.
 - Values are saved as you type. A wrong value is marked and not saved.
+- The nose of a body is as wide as the body. For a narrower or wider nose, set **Nose diameter** and **Transition length**, the length of the cone between the two.
+- **Undo** and **Redo** step through every change of the vehicle since you opened it.
+
+### Building an Airplane
+
+![An airplane in the Hangar: three views, its stability, and the sections of the wing](gui/images/hangar-builder.png)
+
+1. Click **New** and choose **Airplane** to start from a body, a wing, a tailplane and a fin that fit each other. In an empty vehicle, add the **Airplane parts** from the Component Store: they are sized to the body that is there.
+2. Click a wing in the drawing and drag its points. Squares move the leading edge, circles the trailing edge, and diamonds the height. The size is shown while you drag. Hold `Shift` to keep to one direction, and press `Esc` to cancel. The arrow keys move the point that has the focus.
+3. For exact sizes, type them in the table of **sections**. **Add section** splits the longest part of the wing. Move the new section to make a cranked wing, or give it a dihedral of 80 for a winglet.
+4. Read **Stability** beside the drawing. AVL runs again after every change and gives the neutral point, the static margin and the derivatives. Values that make the airplane unstable are marked.
+5. Click **Run and save in Flight Deck** for the full AVL run with its plots and files. **Export AVL files** downloads the `.avl` file with its airfoils and bodies, to use in AVL outside YAADO.
+
+To zoom into the drawing, click it first and use the wheel. **Whole sheet** goes back.
+
+The stability values are for Mach 0.3 and hold for small angles. AVL has no viscous drag and no stall, see its [README](../YAADO_Core/modules/wind_tunnel/methods/avl/README.md).
+
+### Reading the Results
 
 The results of a run have a slider: move it to read every quantity at that time, Mach number or angle of attack, or drag the line in any plot. A click in a plot moves it there. Drag beside the line to zoom. Double-click the plot or press `Space` to go back. Meshes open in 3D, and an SU2 run colors the surface by its pressure coefficient. In 3D, drag to turn; click the view first to zoom with the wheel.
 
@@ -49,6 +67,7 @@ Runs go on in the background, one at a time. **Cancel** stops XFOIL, Gmsh and SU
 | `p` | Play or pause a flight |
 | `Space` | Show all data again in zoomed plots |
 | `Delete` | Remove the selected components in the Hangar, or the open stage of the pipeline |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo and redo a change of the vehicle |
 | `Esc` | Clear the selection, or close the open stage |
 | `d` | Switch between dark and light mode |
 

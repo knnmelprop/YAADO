@@ -16,7 +16,7 @@ C_{N\alpha} = K_{fb} \, \frac{N}{2} \, \frac{4}{\sqrt{M^2 - 1}} \, \frac{A_p}{A_
 
 * $`N/2`$ is the number of loaded panels at any roll angle ($`\sum \sin^2 \varphi_i = N/2`$ for $`N \ge 3`$).
 * The CP is the centroid of the trapezoidal planform, because the supersonic loading is uniform.
-* The nose and shoulder use the slender-body terms of the Barrowman build-up.
+* The nose and transition use the slender-body terms of the Barrowman build-up.
 
 Without tip loss, this slope is an upper bound on linear theory. Above Mach 1.5, the Barrowman build-up uses the same slope times the Puckett tip-loss factor, and it keeps the subsonic fin CP. The gap between the two results shows how far these two effects move the static margin.
 

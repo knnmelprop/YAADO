@@ -125,6 +125,14 @@ def test_envelope_checks_flag_only_the_dimension_that_differs() -> None:
     assert checks["body diameter"].matches
 
 
+def test_the_envelope_reaches_a_nose_wider_than_the_body() -> None:
+    vehicle = _vehicle(nose_diameter=0.3, transition_length=0.4)
+    assert expected_max_radius(vehicle) == pytest.approx(0.15)
+    checks = {c.metric: c for c in check_envelope(_model(2.0, 0.1), vehicle, 0.05)}
+    assert checks["body diameter"].matches  # from the cylinder only
+    assert not checks["max radius"].matches
+
+
 def test_there_is_nothing_to_check_without_a_body() -> None:
     assert check_envelope(_model(2.0, 0.1), BaseVehicleConfig(name="Empty"), 0.05) == ()
 

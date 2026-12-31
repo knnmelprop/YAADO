@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from .aero_surfaces import AnyAeroComponent, AnyWingComponent, Fins, Wings
+from .aero_surfaces import AnyAeroComponent, AnyWingComponent, Fins, Wings, WingStation
 from .body import AnyBodyComponent, AxisymmetricBody
 from .equipment import (
     AnyEquipmentComponent,
@@ -92,5 +92,6 @@ __all__ = [
     "ElectricPropeller",
     "InletGeometry",
     "MassProperties",
+    "WingStation",
     "Wings",
 ]

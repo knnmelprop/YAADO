@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+from Terminal.Assembly import starting_parts
 from Terminal.gui.catalog import (
     SOLVERS_BY_ID,
     component_catalog,
@@ -33,10 +34,12 @@ from Terminal.gui.models import (
     FlightLogGroup,
     Message,
     NewVehicle,
+    PartPreset,
     RecordTable,
     RunRequest,
     RunStatus,
     SolverInfo,
+    Stability,
     SurfaceMesh,
     VehicleDetail,
     VehicleName,
@@ -45,6 +48,7 @@ from Terminal.gui.models import (
 from Terminal.gui.runs import RunManager
 from Terminal.gui.security import LocalAccessMiddleware, cookie_name
 from Terminal.gui.shapes import vehicle_shape
+from Terminal.gui.stability import StabilityDesk, export_avl
 from Terminal.gui.surfaces import read_surface
 from Terminal.gui.vehicles import VehicleLibrary
 from Terminal.solvers import PipelineStage, SolverParam
@@ -206,6 +210,8 @@ def _add_catalog(app: FastAPI) -> None:
 
 
 def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
+    stability = StabilityDesk()
+
     def detail(vehicle_id: str) -> VehicleDetail:
         config = vehicles.load(vehicle_id)
         return VehicleDetail(
@@ -215,6 +221,16 @@ def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
             config=config,
             shape=vehicle_shape(config),
             solvers=solver_readiness(config),
+            presets=[
+                PartPreset(
+                    name=part.name,
+                    label=part.label,
+                    description=part.description,
+                    store="aero_surfaces",
+                    component=part.component,
+                )
+                for part in starting_parts(config)
+            ],
         )
 
     @app.get("/api/vehicles")
@@ -224,13 +240,28 @@ def _add_vehicles(app: FastAPI, vehicles: VehicleLibrary) -> None:
 
     @app.post("/api/vehicles", status_code=201)
     def create_vehicle(request: NewVehicle) -> VehicleDetail:
-        """Create a blank vehicle, or copy one."""
-        return detail(vehicles.create(request.name, request.copy_of))
+        """Create a vehicle from a template, or copy one."""
+        return detail(vehicles.create(request.name, request.copy_of, request.template))
 
     @app.get("/api/vehicle")
     def get_vehicle(id: str) -> VehicleDetail:
         """A vehicle, with the solvers that can run on it."""
         return detail(id)
+
+    @app.get("/api/vehicle/stability")
+    def get_stability(id: str) -> Stability:
+        """Neutral point, static margin and derivatives of a vehicle, from a quick AVL run."""
+        return stability.look_at(id, vehicles.load(id))
+
+    @app.get("/api/vehicle/avl", response_class=Response)
+    def get_avl_files(id: str) -> Response:
+        """The AVL input files of a vehicle as a ZIP archive."""
+        archive = export_avl(vehicles.load(id))
+        return Response(
+            archive.content,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{archive.name}"'},
+        )
 
     @app.put("/api/vehicle")
     def save_vehicle(id: str, config: BaseVehicleConfig) -> VehicleDetail:

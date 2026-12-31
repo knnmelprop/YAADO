@@ -8,7 +8,7 @@ Builds the vehicle from its components as one solid, cuts it out of a sphere, an
 
 * **Bodies**: a tangent ogive, cone, or half ellipsoid nose on a cylinder, with a flat base or a tail cone (`tail_length`, `tail_diameter`). Pods, booms and nacelles are further bodies with `x_from_nose`, `y` and `z`; `mirrored` adds one on the other side. Axes: $`x`$ aft from the nose tip, $`z`$ up, $`y`$ to starboard.
 * **Fins**: every fin set at its `root_le_from_nose`; one set without it sits flush with the aft end. The section is the fin's `airfoil`, or a double wedge of its `thickness_ratio`. A fin with neither gets `fin_thickness_ratio`, and the run says so.
-* **Wings**: placed by the root leading edge at `root_le_from_nose`, `root_y` and `root_z`, with `dihedral`, `incidence` and `twist`. With `mirrored = false` it is a single panel, such as a vertical fin with a `dihedral` of 90. A wing without `root_le_from_nose` is left out, and the run says so.
+* **Wings**: placed by the root leading edge at `root_le_from_nose`, `root_y` and `root_z`, with `dihedral`, `incidence`, `twist` and `breaks`. With `mirrored = false` it is a single panel, such as a vertical fin with a `dihedral` of 90. A wing without `root_le_from_nose` is left out, and the run says so.
 
 A vehicle that is symmetric about $`y = 0`$ is meshed as half a model. Fins roll to a symmetric position unless `fin_roll_deg` is set: four fins form a cross, three have one fin up. A rolled or cambered fin set needs the full model, which `domain=auto` picks by itself.
 
@@ -56,7 +56,7 @@ Every wall node moves along one straight line into the flow, and every wall tria
 * The layers need a wall that every node can leave in one straight line. A fin without thickness is refused.
 * No wake refinement: the base flow behind the vehicle is resolved only roughly.
 * Closed bodies only: inlets, nozzles and control-surface deflections are not modeled.
-* Bodies of revolution only. All parts must touch each other: the run refuses a tail without the boom that carries it. Transitions (`max_diameter`) and protrusions (`total_length`) have no position in the schema and are left out, and the run says so.
+* Bodies of revolution only. All parts must touch each other: the run refuses a tail without the boom that carries it. The nose, the transition behind it (`transition_length`) and the tail cone are the only changes of diameter: `max_diameter` and `total_length` have no position in the schema and are left out, and the run says so.
 
 **Gmsh:** see [Installing Gmsh](../slicer_methods/README.md#installing-gmsh).
 

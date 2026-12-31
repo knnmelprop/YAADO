@@ -2,11 +2,13 @@
 
 x runs aft from the nose tip of the main body, z up and y to starboard. Fins and wing halves
 become panels: a root and a tip section joined by straight lines, at an angle around x
-measured from up (0 deg) toward starboard (90 deg).
+measured from up (0 deg) toward starboard (90 deg). A wing with breaks is a chain of panels
+that share their sections.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -20,7 +22,7 @@ from YAADO_Core.ComponentStore import (
     AnyAeroComponent,
     AnyBodyComponent,
 )
-from YAADO_Core.Foundation.units import Degrees, Meters
+from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.airframe.airfoil_sections import (
     Section,
@@ -55,6 +57,8 @@ class BodyShape:
         nose_radius: Radius at the base of the nose.
         tail_length: Length of the tail cone, 0 without one.
         tail_radius: Radius of the base behind the tail cone.
+        transition_length: Length of the cone from the base of the nose to the body radius.
+            At 0, a nose narrower than the body ends in a flat ring.
         nose_tip: Position of the nose tip on the vehicle; the origin for the main body.
     """
 
@@ -66,6 +70,7 @@ class BodyShape:
     nose_radius: Meters
     tail_length: Meters = 0.0
     tail_radius: Meters = 0.0
+    transition_length: Meters = 0.0
     nose_tip: tuple[Meters, Meters, Meters] = (0.0, 0.0, 0.0)
 
     @property
@@ -77,6 +82,43 @@ class BodyShape:
     def tail_start(self) -> float:
         """Station where the tail cone starts, or the base without one [m]."""
         return self.length - self.tail_length
+
+    @property
+    def cylinder_start(self) -> float:
+        """Station from which the body has its full radius [m]."""
+        return self.nose_length + self.transition_length
+
+    @property
+    def max_radius(self) -> float:
+        """Largest radius: of the body, or of a nose wider than it [m]."""
+        return max(self.radius, self.nose_radius)
+
+    @property
+    def has_even_radius(self) -> bool:
+        """Whether the base of the nose is as wide as the body."""
+        return math.isclose(self.nose_radius, self.radius, rel_tol=_LENGTH_TOLERANCE)
+
+    @property
+    def transition_area(self) -> float:
+        """Growth of the cross-section behind the nose, negative where the body narrows [m^2]."""
+        return 0.0 if self.has_even_radius else math.pi * (self.radius**2 - self.nose_radius**2)
+
+    @property
+    def transition_angle(self) -> float:
+        """Angle of the transition to the axis: 90 for a flat ring, 0 without a transition [deg]."""
+        if self.has_even_radius:
+            return 0.0
+        return math.degrees(math.atan2(abs(self.radius - self.nose_radius), self.transition_length))
+
+    @property
+    def corners(self) -> tuple[tuple[float, float], ...]:
+        """(x, radius) from the base of the nose to the flat base, joined by straight lines."""
+        points = [(self.nose_length, self.nose_radius)]
+        if not self.has_even_radius:
+            points.append((self.cylinder_start, self.radius))
+        if self.tail_length:
+            points.append((self.tail_start, self.radius))
+        return (*points, (self.length, self.base_radius))
 
     def distance_from_axis(self, point: npt.NDArray[np.float64]) -> float:
         """Distance of a point of the vehicle from the axis of the body [m]."""
@@ -95,8 +137,11 @@ class BodyShape:
         if x > self.tail_start:
             fraction = (x - self.tail_start) / self.tail_length
             return self.radius + fraction * (self.tail_radius - self.radius)
-        if x >= self.nose_length:
+        if x >= self.cylinder_start:
             return self.radius
+        if x >= self.nose_length:
+            fraction = (x - self.nose_length) / self.transition_length
+            return self.nose_radius + fraction * (self.radius - self.nose_radius)
         if self.nose_type == "conical":
             return self.nose_radius * x / self.nose_length
         if self.nose_type == "ogive":
@@ -109,7 +154,8 @@ class BodyShape:
     def volume(self) -> float:
         """Enclosed volume [m^3]."""
         n, r, length = self.nose_radius, self.radius, self.nose_length
-        cylinder = math.pi * r**2 * (self.tail_start - length)
+        cylinder = math.pi * r**2 * (self.tail_start - self.cylinder_start)
+        cylinder += math.pi * self.transition_length * (n**2 + n * r + r**2) / 3.0
         cylinder += math.pi * self.tail_length * (r**2 + r * self.tail_radius + self.tail_radius**2) / 3.0
         if self.nose_type == "conical":
             return cylinder + math.pi * n**2 * length / 3.0
@@ -128,7 +174,7 @@ class BodyShape:
 
 @dataclass(frozen=True)
 class Panel:
-    """One fin or one wing half.
+    """One fin, or a wing half between two of its stations.
 
     Attributes:
         surface: Component name.
@@ -150,6 +196,11 @@ class Panel:
             the upper side.
         tip_incidence: Angle of the tip chord to x.
         root_extension: Length by which the root goes on straight into the body it stands on.
+        inner_fraction: Position of the root over the length of the whole wing half.
+        outer_fraction: Position of the tip over the length of the whole wing half.
+        root_miter: Angle by which the root section leans toward the tip on the upper side,
+            so that it meets the panel inboard of it at another dihedral.
+        tip_miter: The same angle at the tip, for the panel outboard of it.
     """
 
     surface: str
@@ -169,11 +220,30 @@ class Panel:
     root_incidence: Degrees = 0.0
     tip_incidence: Degrees = 0.0
     root_extension: Meters = 0.0
+    inner_fraction: Dimensionless = 0.0
+    outer_fraction: Dimensionless = 1.0
+    root_miter: Degrees = 0.0
+    tip_miter: Degrees = 0.0
+
+    @property
+    def is_innermost(self) -> bool:
+        """Whether its root is that of the wing or fin."""
+        return self.inner_fraction == 0.0
+
+    @property
+    def is_outermost(self) -> bool:
+        """Whether its tip is that of the wing or fin."""
+        return self.outer_fraction == 1.0
 
     @property
     def starts_on_centerline(self) -> bool:
         """Whether its root meets that of the other half in the symmetry plane."""
-        return self.is_wing and self.origin_y == 0.0 and abs(self.span_direction[1]) > _ANGLE_TOLERANCE
+        return (
+            self.is_wing
+            and self.is_innermost
+            and self.origin_y == 0.0
+            and abs(self.span_direction[1]) > _ANGLE_TOLERANCE
+        )
 
     def place(
         self,
@@ -183,6 +253,7 @@ class Panel:
         offset: float,
         chord: float,
         incidence: float,
+        miter: float = 0.0,
     ) -> npt.NDArray[np.float64]:
         """Points of a section of the panel on the vehicle.
 
@@ -192,12 +263,15 @@ class Panel:
             offset: Distance of the section along the span from the panel's origin [m].
             chord: Chord [m].
             incidence: Angle of the chord to x, about the leading edge [deg].
+            miter: Angle by which the section leans toward the tip on the upper side [deg].
 
         Returns:
             The points (n, 3) [m].
         """
         aft, up = np.asarray(outline, dtype=float).T[:, :, None] * chord
         angle = math.radians(incidence)
+        height = up * math.cos(angle) - aft * math.sin(angle)
+        offset = offset + height * math.tan(math.radians(miter))
         axis, normal = np.array([1.0, 0.0, 0.0]), np.array(self.normal)
         start = np.array([leading_edge, self.origin_y, self.origin_z])
         return np.asarray(
@@ -215,6 +289,7 @@ class Panel:
             offset=self.root_offset,
             chord=self.root_chord,
             incidence=self.root_incidence,
+            miter=self.root_miter,
         )
 
     def tip_points(self, outline: npt.ArrayLike) -> npt.NDArray[np.float64]:
@@ -225,6 +300,7 @@ class Panel:
             offset=self.tip_offset,
             chord=self.tip_chord,
             incidence=self.tip_incidence,
+            miter=self.tip_miter,
         )
 
     @property
@@ -318,7 +394,7 @@ class OuterShape:
             for panel in self.panels
             for offset in (panel.root_offset, panel.tip_offset)
         ]
-        return max([math.hypot(*body.nose_tip[1:]) + body.radius for body in self.bodies] + ends)
+        return max([math.hypot(*body.nose_tip[1:]) + body.max_radius for body in self.bodies] + ends)
 
 
 def default_fin_roll(count: int) -> float:
@@ -351,24 +427,20 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
         if body.nose_type != "hemispherical":
             raise ValueError(f"Set nose_length on body '{name}': an {body.nose_type} nose needs it.")
         nose_length = nose_radius
-    if nose_radius > radius * (1.0 + 1e-9):
-        raise ValueError(
-            f"Body '{name}': nose_diameter {2.0 * nose_radius:g} m is wider than the body "
-            f"({body.diameter:g} m); a flare is not modeled."
-        )
-    tail_length = body.tail_length or 0.0
-    if nose_length + tail_length >= body.length and tail_length > 0.0:
-        raise ValueError(f"Body '{name}': the nose and the tail cone leave no room between them.")
+    tail_length, transition_length = body.tail_length or 0.0, body.transition_length or 0.0
     if nose_length >= body.length:
         raise ValueError(f"Body '{name}': the nose ({nose_length:g} m) is as long as the body.")
+    if nose_length + transition_length + tail_length >= body.length:
+        raise ValueError(f"Body '{name}': the nose and the cones leave no room for the body.")
     if body.nose_type == "ogive" and nose_length < nose_radius:
         raise ValueError(
             f"Body '{name}': an ogive nose cannot be shorter than its base radius; use hemispherical."
         )
-    if nose_radius < radius * (1.0 - 1e-9):
+    if nose_radius < radius * (1.0 - _LENGTH_TOLERANCE) and not transition_length:
         assumptions.append(
-            f"The nose base is {2.0 * nose_radius:g} m wide and the body {body.diameter:g} m: "
-            "the step between them is a flat ring."
+            f"The nose of '{name}' is {2.0 * nose_radius:g} m wide at its base and the body "
+            f"{body.diameter:g} m: the step between them is a flat ring. Set transition_length for "
+            "a cone, or leave nose_diameter empty for a smooth body."
         )
     if body.nose_type == "hemispherical" and not math.isclose(nose_length, nose_radius, rel_tol=0.01):
         assumptions.append(f"The hemispherical nose is a half ellipsoid {nose_length:g} m long.")
@@ -390,6 +462,7 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
         nose_radius,
         tail_length=tail_length,
         tail_radius=(body.tail_diameter or 0.0) / 2.0,
+        transition_length=transition_length,
         nose_tip=(body.x_from_nose, body.y, body.z),
     )
     return shape, assumptions
@@ -452,6 +525,11 @@ def _fin_panels(
         assumptions.append(
             f"Fin set '{name}' starts on the nose: its root is extended straight to the nose surface."
         )
+    elif root_le < body.cylinder_start and not body.has_even_radius:
+        assumptions.append(
+            f"Fin set '{name}' starts on the transition behind the nose: its span is measured from "
+            "the full body radius, and its root is extended straight to the surface."
+        )
     if root_le + fins.chord_root > body.tail_start + 1e-6 and body.tail_length:
         assumptions.append(
             f"Fin set '{name}' reaches over the tail cone: its span is measured from the full "
@@ -494,38 +572,44 @@ def _fin_panels(
 def _wing_panels(
     name: str, wing: AnyAeroComponent, assumptions: list[str]
 ) -> list[Panel]:
-    """Panels of the two halves of a wing, or the only panel of an unmirrored one."""
+    """Panels of the two halves of a wing, or of the only half of an unmirrored one."""
     assert not isinstance(wing, FIN_COMPONENTS)
     assert wing.root_le_from_nose is not None
-    root_chord = wing.chord_root
-    tip_chord = _tip_chord(name, root_chord, root_chord * wing.taper_ratio, assumptions)
+    *inner, tip = wing.stations
+    tip_chord = _tip_chord(name, inner[0].chord, tip.chord, assumptions)
     # A cut-off tip keeps the quarter-chord line.
-    tip_le = wing.root_le_from_nose + wing.tip_le_offset
-    tip_le -= 0.25 * (tip_chord - root_chord * wing.taper_ratio)
-    if wing.mirrored and wing.root_z == wing.incidence == wing.twist == 0.0:
+    tip = replace(tip, chord=tip_chord, le_offset=tip.le_offset - 0.25 * (tip_chord - tip.chord))
+    stations = (*inner, tip)
+    if wing.mirrored and wing.root_z == wing.incidence == 0.0 and not any(s.twist for s in stations):
         assumptions.append(f"Wing '{name}' is mounted at mid-height without twist or incidence.")
-    root_section = section_from_airfoil(wing.airfoil_root)
-    tip_section = section_from_airfoil(wing.airfoil_tip or wing.airfoil_root)
+    sections = [section_from_airfoil(station.airfoil) for station in stations]
+    # Half of the change of dihedral at every station, so that both panels end in one plane.
+    miters = [0.0, *((b.dihedral - a.dihedral) / 2.0 for a, b in itertools.pairwise(inner)), 0.0]
     return [
         Panel(
             surface=name,
             is_wing=True,
-            angle=-(90.0 - wing.dihedral) if is_port else 90.0 - wing.dihedral,
-            root_le=wing.root_le_from_nose,
+            angle=-(90.0 - start.dihedral) if is_port else 90.0 - start.dihedral,
+            root_le=wing.root_le_from_nose + start.le_offset,
             root_offset=0.0,
-            root_chord=root_chord,
-            tip_le=tip_le,
-            tip_offset=wing.panel_span,
-            tip_chord=tip_chord,
-            root_section=root_section,
-            tip_section=tip_section,
+            root_chord=start.chord,
+            tip_le=wing.root_le_from_nose + end.le_offset,
+            tip_offset=(end.span_fraction - start.span_fraction) * wing.panel_span,
+            tip_chord=end.chord,
+            root_section=sections[index],
+            tip_section=sections[index + 1],
             is_port=is_port,
-            origin_y=-wing.root_y if is_port else wing.root_y,
-            origin_z=wing.root_z,
-            root_incidence=wing.incidence,
-            tip_incidence=wing.incidence + wing.twist,
+            origin_y=(-1.0 if is_port else 1.0) * (wing.root_y + start.y_offset),
+            origin_z=wing.root_z + start.z_offset,
+            root_incidence=wing.incidence + start.twist,
+            tip_incidence=wing.incidence + end.twist,
+            inner_fraction=start.span_fraction,
+            outer_fraction=end.span_fraction,
+            root_miter=miters[index],
+            tip_miter=-miters[index + 1],
         )
         for is_port in ((False, True) if wing.mirrored else (False,))
+        for index, (start, end) in enumerate(itertools.pairwise(stations))
     ]
 
 
@@ -537,7 +621,7 @@ def _root_extension(panel: Panel, bodies: tuple[BodyShape, ...]) -> tuple[float,
     Returns:
         The length [m], and the body if there is a gap between it and the root.
     """
-    if panel.starts_on_centerline:
+    if panel.starts_on_centerline or not panel.is_innermost:
         return 0.0, None
     middle = panel.root_points([[0.5, 0.0]])[0]
     inward = -np.array(panel.span_direction)

@@ -21,6 +21,7 @@ ComponentStoreName = Literal[
 FileKind = Literal["image", "table", "text", "surface", "other"]
 RunState = Literal["running", "finished", "failed", "cancelled"]
 StageState = Literal["waiting", "running", "finished", "failed", "cancelled", "skipped"]
+VehicleTemplate = Literal["empty", "airplane"]
 
 
 class ApiModel(BaseModel):
@@ -141,10 +142,21 @@ class VehicleShape(ApiModel):
     problem: str | None = None
 
 
+class PartPreset(ApiModel):
+    """A component sized to the vehicle at hand, to add under ``name``."""
+
+    name: str
+    label: str
+    description: str
+    store: ComponentStoreName
+    component: AnyComponent
+
+
 class VehicleDetail(ApiModel):
     """A loaded vehicle, its geometry, and what each solver makes of it.
 
-    ``path`` is the full path of its file on this computer.
+    ``path`` is the full path of its file on this computer. ``presets`` are wings and tails
+    sized to its body; there are none without a body.
     """
 
     id: str
@@ -153,12 +165,14 @@ class VehicleDetail(ApiModel):
     config: BaseVehicleConfig
     shape: VehicleShape
     solvers: list[SolverReadiness]
+    presets: list[PartPreset] = Field(default_factory=list)
 
 
 class NewVehicle(ApiModel):
-    """Request for a new vehicle: blank, or a copy of an existing one."""
+    """Request for a new vehicle: from a template, or a copy of an existing one."""
 
     name: str = Field(min_length=1)
+    template: VehicleTemplate = "empty"
     copy_of: str | None = None
 
 
@@ -166,6 +180,46 @@ class VehicleName(ApiModel):
     """Request to rename a vehicle."""
 
     name: str = Field(min_length=1)
+
+
+class ControlEffect(ApiModel):
+    """Moments of a control variable per radian of its deflection, in stability axes."""
+
+    name: str
+    roll_moment: float
+    pitch_moment: float
+    yaw_moment: float
+
+
+class Stability(ApiModel):
+    """What AVL says about a vehicle while it is being built.
+
+    Lengths are in meters, angles in degrees and derivatives per radian. ``static_margin`` is a
+    share of the mean chord with a reference wing, and calibers without one. The chord places
+    say how far a point is along the mean chord of the reference wing.
+    """
+
+    mach: float
+    alpha: float
+    reference_wing: str | None
+    ref_area: float
+    ref_length: float
+    ref_span: float
+    cg: float | None
+    neutral_point: float
+    static_margin: float | None
+    cg_on_chord: float | None
+    neutral_point_on_chord: float | None
+    cl_alpha: float
+    cm_alpha: float | None
+    yaw_beta: float | None
+    roll_beta: float
+    alpha_trim: float | None
+    cl: float
+    cd_induced: float
+    span_efficiency: float | None
+    controls: list[ControlEffect]
+    assumptions: list[str]
 
 
 # -------------------------------------------------------------------------------- runs

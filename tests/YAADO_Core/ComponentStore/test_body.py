@@ -66,3 +66,34 @@ def test_the_main_body_is_at_the_origin():
     """A body with a position is a pod or a boom."""
     assert AxisymmetricBody(length=2.0, diameter=0.3).is_at_origin
     assert not AxisymmetricBody(length=2.0, diameter=0.3, y=0.4, mirrored=True).is_at_origin
+
+
+SIZE = {"length": 2.0, "diameter": 0.2, "nose_length": 0.5}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"nose_diameter": 0.3}, "set transition_length"),
+        ({"transition_length": 0.2}, "needs nose_diameter"),
+        ({"nose_diameter": 0.3, "transition_length": 1.6}, "longer than the body"),
+        (
+            {"nose_diameter": 0.3, "transition_length": 1.0, "tail_length": 0.6, "tail_diameter": 0.1},
+            "longer than the body",
+        ),
+    ],
+)
+def test_impossible_transitions_are_refused(change, message):
+    """A wider nose needs a cone behind it, and the cone needs a nose diameter and room."""
+    with pytest.raises(ValidationError, match=message):
+        AxisymmetricBody.model_validate({**SIZE, **change})
+
+
+@pytest.mark.parametrize("nose_diameter", [0.12, 0.3])
+def test_a_transition_joins_a_nose_of_any_diameter(nose_diameter):
+    """The nose can be narrower or wider than the body."""
+    body = AxisymmetricBody.model_validate(
+        {**SIZE, "nose_diameter": nose_diameter, "transition_length": 0.3}
+    )
+    assert body.transition_length == 0.3
+    assert AxisymmetricBody.model_validate(SIZE).nose_diameter is None

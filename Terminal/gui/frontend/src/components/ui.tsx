@@ -77,23 +77,32 @@ function Dialog({ label, onClose, children }: { label: string; onClose: () => vo
   );
 }
 
-/** Ask for a name. `submit` may throw; its message is then shown below the input. */
-export function NameDialog(props: {
+/** One of a few ways to do something, with what it means. */
+export interface Choice<T extends string> {
+  value: T;
+  label: string;
+  text: string;
+}
+
+/** Ask for a name, and for one of `choices` if there are any. `submit` may throw; its message is then shown below the input. */
+export function NameDialog<T extends string = never>(props: {
   title: string;
   initial: string;
   action: string;
-  submit: (name: string) => Promise<unknown>;
+  choices?: Choice<T>[];
+  submit: (name: string, choice: T) => Promise<unknown>;
   onClose: () => void;
 }) {
-  const { title, initial, action, submit, onClose } = props;
+  const { title, initial, action, choices = [], submit, onClose } = props;
   const [name, setName] = useState(initial);
+  const [chosen, setChosen] = useState(choices[0]?.value);
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <Dialog label={title} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          submit(name.trim()).then(onClose, (error: Error) => setProblem(error.message));
+          submit(name.trim(), chosen!).then(onClose, (error: Error) => setProblem(error.message));
         }}
       >
         <h2>{title}</h2>
@@ -105,6 +114,16 @@ export function NameDialog(props: {
           onFocus={(event) => event.target.select()}
           onChange={(event) => setName(event.target.value)}
         />
+        {choices.length > 0 && (
+          <div className="choices" role="radiogroup" aria-label="Start from">
+            {choices.map(({ value, label, text }) => (
+              <label key={value} className="row">
+                <input type="radio" name="choice" checked={value === chosen} onChange={() => setChosen(value)} />
+                <span>{label}<small>{text}</small></span>
+              </label>
+            ))}
+          </div>
+        )}
         {problem && <p className="problem" role="alert">{problem}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>Cancel</button>

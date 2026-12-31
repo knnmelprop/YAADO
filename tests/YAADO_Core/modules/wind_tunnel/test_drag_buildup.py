@@ -11,7 +11,7 @@ from tests.YAADO_Core.modules.aircraft_layouts import FUSELAGE, LAYOUTS, WING, a
 from YAADO_Core.Foundation.atmosphere import isa_atmosphere
 from YAADO_Core.Foundation.constants import G0
 from YAADO_Core.modules.airframe.exposed_area import ExposedPart
-from YAADO_Core.modules.wind_tunnel.containers import DragBuildupResults
+from YAADO_Core.modules.wind_tunnel.containers import DragBuildupResults, DragPart
 from YAADO_Core.modules.wind_tunnel.methods.avl.avl_runner import (
     AVLAnalysis,
     avl_problem,
@@ -23,6 +23,7 @@ from YAADO_Core.modules.wind_tunnel.methods.drag_buildup.drag_buildup import (
     format_parts_csv,
     skin_friction,
     theoretical_span_efficiency,
+    transition_drag_area,
 )
 from YAADO_Core.modules.wind_tunnel.methods.xfoil import xfoil_runner
 
@@ -95,6 +96,42 @@ def test_a_tail_cone_saves_base_drag() -> None:
         part for part in _run(velocity=20.0, parts={"bodies": blunt}).parts if part.name == "fuselage"
     )
     assert flat.base_drag_area > 10.0 * cone.base_drag_area > 0.0
+
+
+@pytest.mark.parametrize(
+    ("angle", "area", "expected"),
+    [
+        (90.0, 0.01, 0.8 * 0.01),  # flat ring facing the flow
+        (30.0, 0.01, 0.8 * 0.25 * 0.01),
+        (0.0, 0.0, 0.0),
+        (90.0, -0.01, 0.12 * 0.01),  # step backward: a flat base
+        (math.degrees(math.atan(0.25)), -0.01, 0.12 * 0.5 * 0.01),  # length twice the change
+        (5.0, -0.01, 0.0),
+    ],
+)
+def test_the_drag_of_a_change_of_diameter(angle: float, area: float, expected: float) -> None:
+    part = ExposedPart(
+        "body", True, 1.0, 1.0, 0.1, transition_area=area, transition_angle=angle
+    )
+    assert transition_drag_area(part, 0.0) == pytest.approx(expected)
+
+
+def test_a_cone_behind_the_nose_saves_the_drag_of_the_step() -> None:
+    def fuselage(**change: float) -> DragPart:
+        bodies = {"fuselage": {**FUSELAGE, **change}}
+        results = _run(velocity=20.0, parts={"bodies": bodies})
+        return next(part for part in results.parts if part.name == "fuselage")
+
+    diameter = 0.2
+    assert FUSELAGE["diameter"] == diameter
+    narrow = 0.7 * diameter
+    even, step = fuselage(), fuselage(nose_diameter=narrow)
+    cone = fuselage(nose_diameter=narrow, transition_length=0.2)
+    assert even.transition_drag_area == 0.0
+    ring = math.pi / 4.0 * (diameter**2 - narrow**2)
+    assert step.transition_drag_area == pytest.approx(0.8 * ring)
+    assert 0.0 < cone.transition_drag_area < 0.1 * step.transition_drag_area
+    assert step.drag_area > even.drag_area
 
 
 def test_a_turbulent_surface_has_more_drag() -> None:

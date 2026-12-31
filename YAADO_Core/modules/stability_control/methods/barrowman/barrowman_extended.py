@@ -43,10 +43,12 @@ from YAADO_Core.modules.stability_control.containers import (
     RocketGeometry,
 )
 from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
+    TRANSITION,
     BarrowmanStabilityAnalysis,
     compute_stability_at_mach,
     geometry_assumptions,
     geometry_from_vehicle,
+    total_is_physical,
 )
 
 
@@ -69,20 +71,25 @@ def nose_radius(geometry: RocketGeometry, x: np.ndarray) -> np.ndarray:
 def body_planform(geometry: RocketGeometry) -> tuple[float, float]:
     """Side-projected area [m^2] of the body and its centroid [m from the nose tip].
 
-    The nose profile is integrated numerically; the rest of the body is a cylinder
-    of the reference diameter.
+    The nose profile is integrated numerically; a trapezoid for the transition and a
+    cylinder of the reference diameter follow.
     """
     x = np.linspace(0.0, geometry.nose_length, BarrowmanExtendedAnalysis.NOSE_PROFILE_POINTS)
     width = 2.0 * nose_radius(geometry, x)
+    front, aft, cone = geometry.nose_base_diameter, geometry.d_ref, geometry.transition_length
     nose_area = float(np.trapezoid(width, x))
     nose_moment = float(np.trapezoid(width * x, x))
 
-    cylinder_length = geometry.total_length - geometry.nose_length
-    cylinder_area = geometry.d_ref * cylinder_length
-    cylinder_moment = cylinder_area * (geometry.nose_length + 0.5 * cylinder_length)
+    cone_area = 0.5 * (front + aft) * cone
+    cone_centroid = geometry.nose_length + cone * (front + 2.0 * aft) / (3.0 * (front + aft))
 
-    area = nose_area + cylinder_area
-    return area, (nose_moment + cylinder_moment) / area
+    cylinder_start = geometry.nose_length + cone
+    cylinder_area = aft * (geometry.total_length - cylinder_start)
+    cylinder_centroid = 0.5 * (cylinder_start + geometry.total_length)
+
+    area = nose_area + cone_area + cylinder_area
+    moment = nose_moment + cone_area * cone_centroid + cylinder_area * cylinder_centroid
+    return area, moment / area
 
 
 def galejs_body_lift(geometry: RocketGeometry, alpha_deg: float) -> ComponentContribution:
@@ -402,11 +409,8 @@ class BarrowmanExtendedAnalysis(BaseAnalysis[BarrowmanExtendedResults]):
         """
         if not all(math.isfinite(value) for value in results.scalars().values()):
             return False
-        if any(c.cn_alpha < 0.0 for c in results.components) or results.cn_alpha <= 0.0:
-            return False
-        aft_end = max(
-            results.geometry.total_length,
-            *(f.root_le_x + f.sweep_length + f.tip_chord for f in results.geometry.fin_sets),
+        slopes = [c.cn_alpha for c in results.components if c.name != TRANSITION]
+        return min(slopes) >= 0.0 and total_is_physical(
+            results.geometry, results.cn_alpha, results.cp
         )
-        return 0.0 <= results.cp <= aft_end
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
@@ -17,6 +18,7 @@ from tests.YAADO_Core.modules.aircraft_layouts import (
     WING,
     aircraft,
 )
+from YAADO_Core.modules.airframe.exposed_area import exposed_parts
 from YAADO_Core.modules.airframe.generator_methods.openvsp import (
     OpenVSPExporter,
     openvsp_status,
@@ -60,7 +62,7 @@ def test_the_solid_fills_the_same_box_as_the_3d_view(layout: str) -> None:
 
 @needs_gmsh
 @needs_openvsp
-@pytest.mark.parametrize("layout", ["twin_boom", "canard"])
+@pytest.mark.parametrize("layout", ["twin_boom", "canard", "cranked"])
 def test_gmsh_and_openvsp_agree_on_the_wetted_area(layout: str) -> None:
     vehicle = aircraft(layout)
     mesh, model = GmshMeshAnalysis(), OpenVSPExporter()
@@ -78,6 +80,31 @@ def test_incidence_and_twist_turn_the_chords_about_their_leading_edges() -> None
     # 2 deg of incidence puts the trailing edge down; 2 deg of washout cancels it at the tip.
     assert root[1, 2] == pytest.approx(-0.375 * math.sin(math.radians(2.0)) * math.cos(math.radians(3.0)))
     assert tip[1, 2] == pytest.approx(tip[0, 2])
+
+
+def test_the_panels_of_a_cranked_wing_share_their_sections() -> None:
+    wing = [panel for panel in _shape("cranked").panels if panel.surface == "wing"]
+    outline = [[0.0, 0.0], [0.3, 0.06], [0.3, -0.05], [1.0, 0.0]]
+    for half in (wing[:3], wing[3:]):
+        assert len({panel.is_port for panel in half}) == 1
+        assert [panel.is_outermost for panel in half] == [False, False, True]
+        for inner, outer in itertools.pairwise(half):
+            assert inner.outer_fraction == outer.inner_fraction
+            assert outer.root_points(outline) == pytest.approx(inner.tip_points(outline), abs=1e-12)
+    starboard, port = wing[2].tip_points(outline), wing[5].tip_points(outline)
+    assert port == pytest.approx(starboard * [1.0, -1.0, 1.0])
+
+
+def test_a_break_that_changes_nothing_changes_no_surface() -> None:
+    # On the straight line between the root and the tip, at taper 0.6 and twist -2 deg.
+    same = {"span_fraction": 0.3, "chord_ratio": 0.88, "sweep": 0.0, "twist": -0.6}
+    plain, broken = (
+        exposed_parts(_shape(aero_surfaces={"wing": {**WING, "breaks": breaks}}))
+        for breaks in ([], [same])
+    )
+    for before, after in zip(plain, broken, strict=True):
+        assert after.wetted_area == pytest.approx(before.wetted_area, rel=2e-3)
+        assert after.length == pytest.approx(before.length, rel=2e-3)
 
 
 def test_a_central_fin_is_one_panel_that_starts_inside_the_body() -> None:

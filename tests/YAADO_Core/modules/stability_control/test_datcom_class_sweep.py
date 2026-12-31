@@ -111,10 +111,10 @@ def test_build_up_by_hand() -> None:
     assert fin_sets[0].name == "tail"
 
 
-def test_narrow_nose_adds_a_shoulder() -> None:
+def test_narrow_nose_adds_a_transition() -> None:
     """A nose base narrower than the body adds the step term."""
     _, components = datcom_build_up(_rocket(nose_base_diameter=0.08), 2.0)
-    assert [c.name for c in components] == ["nose", "shoulder", "tail"]
+    assert [c.name for c in components] == ["nose", "transition", "tail"]
     assert components[1].cn_alpha == pytest.approx(2.0 * (1.0 - 0.64))
 
 

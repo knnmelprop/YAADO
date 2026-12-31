@@ -122,6 +122,36 @@ def test_fin_thickness_comes_from_the_component_before_the_setting() -> None:
     assert _shape(fins={**FINS, "airfoil": "NACA0010"}).panels[0].root_section.name == "NACA 0010"
 
 
+@pytest.mark.parametrize("nose_diameter", [0.12, 0.3])
+def test_a_transition_is_a_cone_between_the_nose_and_the_body(nose_diameter: float) -> None:
+    shape = _shape({"nose_diameter": nose_diameter, "transition_length": 0.4})
+    body, nose = shape.body, nose_diameter / 2.0
+    assert body.radius_at(0.5) == pytest.approx(nose)
+    assert body.radius_at(0.7) == pytest.approx((nose + 0.1) / 2.0)
+    assert body.radius_at(0.9) == body.radius_at(1.5) == pytest.approx(0.1)
+    assert body.corners == ((0.5, nose), (0.9, 0.1), (2.0, 0.1))
+    assert shape.max_radius == body.max_radius == max(nose, 0.1)
+    assert body.transition_angle == pytest.approx(math.degrees(math.atan(abs(nose - 0.1) / 0.4)))
+    x = np.linspace(0.0, 2.0, 40001)
+    radii = np.array([body.radius_at(float(v)) for v in x])
+    assert body.volume == pytest.approx(float(np.trapezoid(math.pi * radii**2, x)), rel=1e-4)
+    assert not any("flat ring" in note for note in shape.assumptions)
+
+
+def test_a_nose_without_a_diameter_is_as_wide_as_the_body() -> None:
+    body = _shape({"diameter": 0.5}).body
+    assert body.has_even_radius
+    assert body.nose_radius == body.max_radius == 0.25
+    assert (body.transition_area, body.transition_angle) == (0.0, 0.0)
+    assert body.corners == ((0.5, 0.25), (2.0, 0.25))
+
+
+def test_fins_on_the_transition_are_reported() -> None:
+    cone = {"nose_diameter": 0.3, "transition_length": 0.4}
+    notes = " ".join(_shape(cone, canards={**FINS, "root_le_from_nose": 0.6}).assumptions)
+    assert "starts on the transition" in notes
+
+
 def test_shape_choices_are_reported() -> None:
     text = " ".join(
         _shape(
@@ -138,7 +168,8 @@ def test_shape_choices_are_reported() -> None:
     ("body", "surfaces", "message"),
     [
         ({"nose_length": None, "nose_type": "ogive"}, {}, "nose_length"),
-        ({"nose_diameter": 0.3}, {}, "flare"),
+        ({"nose_diameter": 0.3}, {}, "set transition_length"),
+        ({"nose_diameter": 0.3, "transition_length": 1.5}, {}, "leave no room"),
         ({"nose_length": 2.0}, {}, "as long as the body"),
         ({"nose_length": 0.05, "nose_type": "ogive"}, {}, "shorter than its base radius"),
         ({}, {"a": FINS, "b": FINS}, "only one fin set"),

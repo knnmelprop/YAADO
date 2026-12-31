@@ -288,10 +288,16 @@ def expected_max_radius(vehicle: BaseVehicleConfig) -> float | None:
     """Largest radius the vehicle's bodies, fins and wings reach [m], or None without a main body."""
     bodies = vehicle.get_components_by_type(BODY_COMPONENTS).values()
     radii = [
-        (math.hypot(body.y, body.z), max(body.diameter, body.max_diameter or 0.0) / 2.0)
+        (
+            math.hypot(body.y, body.z),
+            max(body.diameter, body.nose_diameter or 0.0, body.max_diameter or 0.0) / 2.0,
+        )
         for body in bodies
     ]
-    main = [radius for body, (_, radius) in zip(bodies, radii, strict=True) if body.is_at_origin]
+    # Fins stand on the body, not on a nose wider than it.
+    main = [
+        max(body.diameter, body.max_diameter or 0.0) / 2.0 for body in bodies if body.is_at_origin
+    ]
     if not main:
         return None
     tips = [
@@ -303,10 +309,9 @@ def expected_max_radius(vehicle: BaseVehicleConfig) -> float | None:
 
 def _tip_radius(wing: AnyWingComponent) -> float:
     """Distance of a wing tip from the axis of the main body [m]."""
-    dihedral = math.radians(wing.dihedral)
-    return math.hypot(
-        wing.root_y + wing.panel_span * math.cos(dihedral),
-        wing.root_z + wing.panel_span * math.sin(dihedral),
+    return max(
+        math.hypot(wing.root_y + station.y_offset, wing.root_z + station.z_offset)
+        for station in wing.stations
     )
 
 
@@ -314,9 +319,9 @@ def _wing_ranges(vehicle: BaseVehicleConfig) -> list[tuple[float, float]]:
     """First and last position of every placed wing along the vehicle [m]."""
     return [
         (
-            wing.root_le_from_nose + min(0.0, wing.tip_le_offset),
+            wing.root_le_from_nose + min(station.le_offset for station in wing.stations),
             wing.root_le_from_nose
-            + max(wing.chord_root, wing.tip_le_offset + wing.taper_ratio * wing.chord_root),
+            + max(station.le_offset + station.chord for station in wing.stations),
         )
         for wing in vehicle.get_components_by_type(WING_COMPONENTS).values()
         if wing.root_le_from_nose is not None
@@ -350,11 +355,12 @@ def check_envelope(
         ("length", model.length, length),
         ("max radius", max(s.max_radius for s in model.stations), expected_max_radius(vehicle)),
     ]
+    front = (body.nose_length or 0.0) + (body.transition_length or 0.0)
     tail = body.length - body.tail_length if body.tail_length else math.inf
     middle = [
         station.equivalent_diameter
         for station in model.stations
-        if (body.nose_length or 0.0) < station.x < tail
+        if front < station.x < tail
         and not any(start <= station.x <= end for start, end in _wing_ranges(vehicle))
     ]
     if middle and len(bodies) == 1:

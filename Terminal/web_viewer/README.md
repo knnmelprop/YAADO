@@ -19,7 +19,7 @@ Three.js 0.160.0 is loaded from the jsDelivr CDN, so the first load needs intern
 
 - `AxisymmetricBody`: a cylinder with a nose of `nose_length` and `nose_type` (ogive, conical, hemispherical).
 - `Fins`: `count` trapezoidal plates around the body from `span`, `chord_root`, `chord_tip`, `sweep` (leading edge).
-- `Wings`: two trapezoidal half-wings from `span`, `aspect_ratio`, `taper_ratio`, `sweep` (quarter chord), `dihedral`. Area is `S = b^2/AR`, root chord is `2S / (b (1 + taper))`.
+- `Wings`: two trapezoidal half-wings from `span`, `aspect_ratio`, `taper_ratio`, `sweep` (quarter chord), `dihedral`. Area is `S = b^2/AR`, root chord is `2S / (b (1 + taper))`. `breaks` are not drawn; the Hangar of the browser GUI draws them.
 - `SolidMotor`: a translucent cylinder when `casing_length` and `casing_diameter` are set. Ramjet and turbojet engines are listed but not drawn.
 - The vehicle CG (`mass_properties.cg_from_nose`) is shown as a red marker.
 

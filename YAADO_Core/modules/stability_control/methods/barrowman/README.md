@@ -13,9 +13,10 @@ All slopes refer to the body cross-section area `A_ref = pi d^2 / 4`. Positions 
 | Component | `CN_alpha` [1/rad] | CP |
 | :--- | :--- | :--- |
 | Nose | $`2 (d_{base}/d)^2`$ | $`k \, L_{nose}`$: cone 2/3, ogive 0.466, hemisphere 1/3 |
-| Shoulder (nose base narrower than the body) | $`2 \left(1 - (d_{base}/d)^2\right)`$ | At the nose base (a step) |
+| Transition (nose base narrower or wider than the body) | $`2 \left(1 - (d_{base}/d)^2\right)`$ | $`L_{nose} + \dfrac{L_t}{3} \, \dfrac{d_{base} + 2d}{d_{base} + d}`$ |
 | Each fin set | $`K_{fb} \dfrac{4N (s/d)^2}{1 + \sqrt{1 + \left(\dfrac{2 l_F}{C_r + C_t}\right)^2}}`$ | $`x_{LE} + \dfrac{X_R (C_r + 2C_t)}{3(C_r + C_t)} + \dfrac{1}{6}\left(C_r + C_t - \dfrac{C_r C_t}{C_r + C_t}\right)`$ |
 
+* $`L_t`$ is the `transition_length`. Without it, the transition is a step at the nose base. A wider nose makes more lift, and the transition behind it takes the extra lift away again farther aft, so the CP moves forward. It can even lie ahead of the nose tip. A steep transition takes away less, because the flow separates there; the run says so.
 * $`K_{fb} = 1 + R/(s + R)`$ is the body interference on the fins.
 * $`l_F`$ is the length of the fin mid-chord line, and $`X_R = s \tan \Lambda_{LE}`$ is the axial distance from the root leading edge to the tip leading edge.
 
@@ -38,7 +39,8 @@ Barrowman is a subsonic method. Above Mach 0.8, the run warns that the result is
 | TOML field | Used for | If you do not set it |
 | :--- | :--- | :--- |
 | `[bodies.*]` `diameter`, `length`, `nose_type`, `nose_length` | Body and nose | Required (`nose_type` defaults to ogive) |
-| `[bodies.*]` `nose_diameter` | Shoulder | Same as the body diameter |
+| `[bodies.*]` `nose_diameter` | Transition | Same as the body diameter |
+| `[bodies.*]` `transition_length` | Length of the transition | A step at the nose base. A nose wider than the body needs a length. |
 | `[aero_surfaces.*]` with `type = "fins"`: `count`, `span`, `sweep`, `chord_root`, `chord_tip` | Each fin set | Required for every fin set |
 | `[aero_surfaces.*]` `root_le_from_nose` | Fin set position | Flush with the aft end of the body. Only one fin set may do this. |
 | `[mass_properties]` `cg_from_nose` | Static margin | The body's own mass CG, else an error |
@@ -58,7 +60,7 @@ A logged run also saves `cp_vs_mach.png` and `cp_vs_mach.csv`, a sweep from Mach
 ## Limits
 
 * Linear theory: small angles of attack, no body lift, no vortex lift and no fin-fin interference.
-* No boat tail and no flare.
+* One transition, right behind the nose. The tail cone is left out.
 * Fin sets are trapezoidal with straight edges.
 
 ## Extended Analysis: Body Lift and Fin Sizing

@@ -75,9 +75,6 @@ length = 3.84
 diameter = 0.343
 nose_type = "ogive"
 nose_length = 0.75
-nose_diameter = 0.343
-total_length = 3.84
-max_diameter = 0.343
 
 [propulsion.sustainer.mass]
 type = "mass"

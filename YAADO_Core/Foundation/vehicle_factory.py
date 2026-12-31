@@ -187,7 +187,7 @@ class VehicleFactory:
         wing = _suave().Components.Wings.Wing()
         wing.tag = tag
         wing.aspect_ratio = component.aspect_ratio
-        wing.sweeps.quarter_chord = math.radians(component.sweep)
+        wing.sweeps.quarter_chord = math.radians(component.mean_sweep)
         wing.taper = component.taper_ratio
         wing.spans.projected = component.span
         wing.dihedral = math.radians(component.dihedral)
@@ -219,9 +219,10 @@ class VehicleFactory:
         fuselage.lengths.total = component.length
         if component.nose_length is not None:
             fuselage.lengths.nose = component.nose_length
-        fuselage.width = component.diameter
-        fuselage.heights.maximum = component.diameter
-        fuselage.effective_diameter = component.diameter
+        widest = max(component.diameter, component.nose_diameter or 0.0)
+        fuselage.width = widest
+        fuselage.heights.maximum = widest
+        fuselage.effective_diameter = widest
         if component.mass is not None:
             if component.mass.total_mass is not None:
                 fuselage.mass_properties.mass = component.mass.total_mass

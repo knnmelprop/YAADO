@@ -89,6 +89,7 @@ _KNOWN: dict[str, Quantity] = {
     "wetted_area": Quantity("Wetted area", "m^2"),
     "drag_area": Quantity("Drag area", "m^2"),
     "base_drag_area": Quantity("Drag area of the base", "m^2"),
+    "transition_drag_area": Quantity("Drag area of the change of diameter", "m^2"),
     "cd0": Quantity("Zero-lift drag coefficient"),
     "cg_from_nose": Quantity("CG from nose", "m"),
     "cg_chord_fraction": Quantity("CG on the mean chord"),
@@ -137,6 +138,8 @@ def describe(name: str, units: Mapping[str, str]) -> Quantity:
                 stem, unit = name.removesuffix(suffix), suffix_unit
                 break
         else:
-            unit = next((u for ending, u in _ENDINGS if name.endswith(ending)), "")
+            # A recorded "-" says that the value has no unit: a margin over the mean chord, for example.
+            if name not in units:
+                unit = next((u for ending, u in _ENDINGS if name.endswith(ending)), "")
     words = " ".join(_WORDS.get(word, word) for word in stem.split("_") if word)
     return Quantity(words[:1].upper() + words[1:] if words[:1] != "α" else words, recorded or unit)

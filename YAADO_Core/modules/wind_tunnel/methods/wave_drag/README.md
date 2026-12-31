@@ -52,7 +52,7 @@ result = nose_wave_drag_from_body(body, mach=2.5)                       # shape 
 result = nose_wave_drag_from_body(body, mach=2.5, shape="von_karman")   # von Kármán nose
 ```
 
-`nose_wave_drag_from_body` maps the body's `nose_type` `conical` to `cone` and `ogive` to `tangent_ogive`. The body schema has no von Kármán nose type yet, so pass `shape="von_karman"`. The fineness ratio uses the nose base diameter (`nose_diameter`, or `diameter` when unset); if the two differ, the coefficient is rescaled so it stays referenced to the body cross-section.
+`nose_wave_drag_from_body` maps the body's `nose_type` `conical` to `cone` and `ogive` to `tangent_ogive`. The body schema has no von Kármán nose type yet, so pass `shape="von_karman"`. The fineness ratio uses the nose base diameter (`nose_diameter`, or `diameter` when unset); if the two differ, the coefficient is rescaled so it stays referenced to the body cross-section. The transition between the two has a wave drag of its own, which is not included.
 
 ## Not yet included
 

@@ -158,18 +158,18 @@ def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
     """Elements of the body per unit density: x, mass, axial and transverse inertia.
 
     Solid: disks of the cross-section. Shell: bands of the surface, the flat base and,
-    where the nose base is narrower than the body, the flat ring at the step. The
-    midpoint rule runs inside the nose, the cylinder and the tail cone separately, so the
-    kinks at the joints are never straddled.
+    where the nose ends in a step, the flat ring there. The midpoint rule runs inside the
+    nose, the cones and the cylinder separately, so the kinks at the joints are never
+    straddled.
     """
     xs: list[float] = []
     masses: list[float] = []
     axials: list[float] = []
     transverses: list[float] = []
-    stations = [0.0, shape.nose_length, shape.tail_start]
-    if shape.tail_length > 0.0:
-        stations.append(shape.length)
+    stations = [0.0, *(x for x, _ in shape.corners)]
     for start, end in itertools.pairwise(stations):
+        if start == end:
+            continue
         edges = np.linspace(start, end, BODY_CELLS + 1)
         mids = 0.5 * (edges[:-1] + edges[1:])
         dx = np.diff(edges)
@@ -200,7 +200,7 @@ def _body_elements(shape: BodyShape, fill: BodyFill) -> tuple[np.ndarray, ...]:
         masses.append(base)
         axials.append(base * shape.base_radius**2 / 2.0)
         transverses.append(base * shape.base_radius**2 / 4.0)
-        if radius > nose_radius:
+        if shape.transition_area > 0.0 and not shape.transition_length:
             ring = math.pi * (radius**2 - nose_radius**2)
             xs.append(shape.nose_length)
             masses.append(ring)

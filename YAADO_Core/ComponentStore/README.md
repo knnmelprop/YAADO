@@ -25,6 +25,7 @@ Instead of rigid vehicle templates, YAADO uses a pure **Composition** architectu
 * `Fins` (radial rocket fins)
 * `Wings` (wings, tailplanes, V-tails and single vertical fins)
 * `ControlSurface` (nested inside fins/wings)
+* `WingBreak` (nested inside `Wings` as `breaks`)
 
 **3. `body.py`**
 * `AxisymmetricBody` (fuselages, rocket casings, pods, booms)
@@ -51,13 +52,36 @@ All positions are from the nose tip of the main body: `x` aft, `y` to starboard,
 | Part | How |
 | :--- | :--- |
 | Main wing | `Wings` with `is_reference = true`: its area, mean chord and span become the reference of the coefficients |
+| Cranked wing, swept tip | `Wings` with a `WingBreak` in `breaks` where the shape changes |
+| Winglet | `WingBreak` near the tip with a `dihedral` such as 80 |
 | Vertical fin | `Wings` with `mirrored = false` and `dihedral = 90` |
 | Two vertical fins | `Wings` with `dihedral = 90` and `root_y`; `span` is twice the height of one fin |
 | V-tail | `Wings` with a `dihedral` such as 35 |
+| Nose narrower or wider than the body | `AxisymmetricBody` with `nose_diameter`, and `transition_length` for the cone behind the nose |
 | Twin booms, nacelle pair | `AxisymmetricBody` with `x_from_nose`, `y` and `mirrored = true` |
 | Fuel | `FuelTank`: its fuel is separate from the mass of the empty tank |
 | Landing gear, antenna | `Equipment` with a `drag_area` |
 | Payload | `Equipment` with `is_payload = true` |
+
+A break holds its place along the wing, its chord over the root chord, and the sweep and dihedral outboard of it. `sweep` and `dihedral` of the wing itself hold up to the first break. The wing area stays `span` squared over `aspect_ratio`, whatever the breaks:
+
+```toml
+[aero_surfaces.wing]
+type = "wing"
+span = 11.0
+aspect_ratio = 7.36
+taper_ratio = 0.69
+sweep = 0.0
+airfoil_root = "NACA2412"
+airfoil_tip = "NACA2412"
+is_reference = true
+root_le_from_nose = 1.95
+
+[[aero_surfaces.wing.breaks]]
+span_fraction = 0.47
+chord_ratio = 1.0
+sweep = 1.0
+```
 
 Without a wing marked as the reference, the frontal area and the diameter of the body are the reference, as for a rocket.
 

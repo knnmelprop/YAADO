@@ -231,6 +231,99 @@ main.drop.over .stage { outline: 2px solid var(--accent); outline-offset: -2px; 
 
 input.wide { width: 100%; margin: 14px 0 4px; border-bottom: 1px solid var(--text); font-size: 17px; }
 
+.choices { margin: 10px 0 4px; border-top: 1px solid var(--line); }
+.choices .row { justify-content: flex-start; align-items: center; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.choices .row > span:last-child:not(:first-child) { flex: 1; color: inherit; }
+.choices input { appearance: none; flex: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--text); transform: rotate(45deg); }
+.choices input:checked { border-color: var(--accent); background: var(--accent); }
+
+/* ---- Drawing of the vehicle ---- */
+
+.stage-bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.stage-bar [role="group"] { display: flex; }
+.stage-bar [role="group"] button { min-height: 32px; padding: 0 14px; border: 0; font-size: 14px; color: var(--muted); }
+.stage-bar [aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--text); color: var(--text); }
+.stage-bar [role="group"] button:hover { background: none; color: var(--text); }
+.stage-bar .link:disabled { text-decoration: none; }
+
+.hangar .scroll:has(> div + div) { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0 var(--gap); }
+@media (min-width: 1700px) { .hangar .scroll:has(> div + div) { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+
+main > .stage.sheet { position: relative; display: flex; flex-direction: column; height: clamp(380px, 56vh, 640px); }
+.drawing { position: relative; flex: 1; min-height: 260px; overflow: hidden; }
+.drawing svg { display: block; user-select: none; touch-action: none; font: 13px var(--sans); }
+.drawing svg:focus-visible { outline-offset: -2px; }
+.drawing path, .drawing circle { vector-effect: non-scaling-stroke; }
+.part { cursor: pointer; }
+.part .rim { fill: none; stroke: var(--muted); stroke-width: 2.6; stroke-linejoin: round; }
+.part .skin { fill: var(--stage); stroke: var(--stage); stroke-width: 0.6; }
+.part .lines { fill: none; stroke: var(--muted); stroke-width: 1; }
+.part:hover .rim { stroke: var(--text); }
+.part.chosen { cursor: grab; }
+.part.chosen .rim { stroke: var(--accent); }
+.part.chosen .skin { fill: var(--hull); stroke: var(--hull); }
+.part.chosen .lines { stroke: var(--text); }
+.dimensions { pointer-events: none; }
+.dimensions path { fill: none; stroke: var(--track); }
+.dimensions text { fill: var(--muted); }
+.mark circle { fill: var(--bg); stroke: var(--text); stroke-width: 1.4; }
+.mark path { fill: var(--text); }
+.mark.np path { fill: var(--bg); stroke: var(--focus); stroke-width: 2; }
+.mark text { fill: var(--text); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; font-weight: 600; }
+.mark.np text { fill: var(--focus); }
+.mark.cg { cursor: pointer; }
+.mark.cg.chosen { cursor: grab; }
+.mark.cg.chosen circle { stroke: var(--accent); stroke-width: 2.4; }
+.handles g { cursor: move; outline: 0; }
+.handles [data-kind="chord"], .handles [data-kind="height"] { cursor: ns-resize; }
+[data-view="side"] .handles [data-kind="chord"] { cursor: ew-resize; }
+.handles .reach { fill: transparent; stroke: none; }
+.handles g > :last-child { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+.handles g:hover > :last-child, .handles g:focus-visible > :last-child { fill: var(--accent); }
+.handles g:focus-visible .reach { stroke: var(--focus); stroke-width: 2; }
+.drag-note { position: absolute; z-index: 2; padding: 3px 9px; background: var(--text); color: var(--bg); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.drag-note.problem { background: var(--problem); color: var(--bg); }
+.drawing .whole { position: absolute; right: 0; bottom: 0; background: var(--bg); }
+
+.title-block { position: absolute; background: var(--bg); }
+.title-block.below { position: static; padding-top: 12px; }
+main > .stage.sheet:has(.below) { height: auto; }
+.sheet:has(.below) .drawing { flex: none; height: 260px; }
+.stability h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 5px 0; border-top: 2px solid var(--text); }
+.stability h3 span { font-size: 13px; font-stretch: 100%; }
+.stability dl { font-size: 13px; line-height: 1.3; }
+.stability dl > div { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--line); cursor: help; }
+.stability dt { color: var(--muted); }
+.stability dd { font-variant-numeric: tabular-nums; }
+.stability.old dd { color: var(--muted); }
+.stability .unstable dt, .stability .unstable dd { color: var(--problem); }
+.stability > button { width: 100%; min-height: 32px; margin-top: 8px; padding: 0 8px; font-size: 14px; }
+.stability > .link { display: inline-block; padding: 8px 0 4px; font-size: 13px; }
+.stability .hint { padding: 4px 0; font-size: 13px; }
+
+/* ---- Sections of a wing ---- */
+
+.sections { padding-bottom: 6px; }
+.sections .head { min-height: 38px; }
+.table-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+.sections table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sections thead th { padding: 2px 6px 4px; font-size: 13px; font-weight: 400; line-height: 1.25; text-align: right; color: var(--muted); }
+.sections thead th:first-child, .sections tbody th { padding-left: 0; text-align: left; font-weight: 400; white-space: nowrap; }
+.sections thead span { font-family: var(--mono); }
+.sections thead th:nth-child(7) { padding-left: 16px; text-align: left; }
+.sections tr > * { border-bottom: 1px solid var(--line); }
+.sections td { padding: 0; text-align: right; }
+.sections td.text { padding-left: 10px; text-align: left; }
+.sections td input, .sections .fixed { width: 100%; min-width: 62px; height: 32px; padding: 0 6px; border: 0; background: transparent; font-family: var(--mono); font-size: 14px; text-align: right; }
+.sections .fixed { display: inline-block; line-height: 32px; color: var(--muted); }
+.sections td input.wide-cell { min-width: 96px; text-align: left; }
+.sections td input:focus-visible { outline-offset: -2px; }
+.sections td input:hover:not(:disabled) { background: var(--stage); }
+.sections td input:disabled { opacity: 1; color: var(--text); }
+.sections td input[aria-invalid] { color: var(--problem); box-shadow: inset 0 -2px 0 var(--problem); }
+.sections td:last-child { padding-left: 10px; }
+.sections td .link { min-height: 30px; }
+
 /* ---- 3D view ---- */
 
 .stage { height: clamp(200px, 32vh, 360px); }
@@ -440,6 +533,7 @@ dialog::backdrop { background: rgb(0 0 0 / 60%); }
   .dock .pipeline { max-height: 104px; overflow-y: auto; }
 
   .hangar main > .stage { flex: 1 3 340px; height: auto; min-height: 200px; }
+  .hangar main > .stage.sheet { flex: 1 2 460px; min-height: 56vh; }
   .hangar .scroll { flex: 0 1 auto; min-height: 120px; }
 }
 

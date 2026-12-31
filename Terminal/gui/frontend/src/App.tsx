@@ -91,7 +91,7 @@ export function App() {
       {!connected && <p className="problem offline" role="alert">YAADO stopped answering. Check the terminal it runs in.</p>}
       <CrashGuard resetOn={route}>
         {route.tab === "main" && <MainView deck={deck} />}
-        {route.tab === "hangar" && <HangarView />}
+        {route.tab === "hangar" && <HangarView deck={deck} />}
         {route.tab === "flight-deck" && <FlightDeck deck={deck} run={run} />}
       </CrashGuard>
       {notice && (

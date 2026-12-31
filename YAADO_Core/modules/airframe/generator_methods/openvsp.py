@@ -52,6 +52,7 @@ from YAADO_Core.modules.airframe.mesher_methods.gmsh_euler import (
 from YAADO_Core.modules.airframe.outer_shape import (
     BodyShape,
     OuterShape,
+    Panel,
     outer_shape_from_vehicle,
 )
 
@@ -84,6 +85,27 @@ class OpenVSPError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class VspSpan:
+    """The part of a wing geom between two of its sections.
+
+    Attributes:
+        length: Length along the panel.
+        tip_chord: Chord of the outer section.
+        sweep: Leading-edge sweep [deg].
+        dihedral: Dihedral over that of the first part [deg].
+        tip_section: Outer section.
+        tip_twist: Angle of the outer chord to x, positive with the leading edge up [deg].
+    """
+
+    length: float
+    tip_chord: float
+    sweep: float
+    dihedral: float
+    tip_section: Section
+    tip_twist: float = 0.0
+
+
+@dataclass(frozen=True)
 class VspPanel:
     """One OpenVSP wing geom: a fin, or a wing mirrored about y = 0.
 
@@ -92,30 +114,22 @@ class VspPanel:
         component: Component in ``vehicle.aero_surfaces``.
         root_le: Leading-edge point of the root section, the geom's origin.
         rotation: Rotation about x that turns the geom's span from +y to the panel [deg].
-        span: Length from root to tip along the panel.
         root_chord: Chord of the root section.
-        tip_chord: Chord of the tip section.
-        sweep: Leading-edge sweep [deg].
         root_section: Section at the root.
-        tip_section: Section at the tip.
+        spans: Parts from the root outward; a wing has one more than it has breaks.
         mirrored: Whether OpenVSP mirrors it about y = 0.
         root_twist: Angle of the root chord to x, positive with the leading edge up [deg].
-        tip_twist: Angle of the tip chord to x [deg].
     """
 
     name: str
     component: str
     root_le: tuple[float, float, float]
     rotation: float
-    span: float
     root_chord: float
-    tip_chord: float
-    sweep: float
     root_section: Section
-    tip_section: Section
+    spans: tuple[VspSpan, ...]
     mirrored: bool
     root_twist: float = 0.0
-    tip_twist: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -186,13 +200,10 @@ def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
         body.nose_length * 0.5 * (1.0 - math.cos(math.pi * k / (NOSE_STATIONS - 1)))
         for k in range(NOSE_STATIONS)
     ]
-    stations = [(x, body.radius_at(x)) for x in nose]
-    stations[-1] = (body.nose_length, body.nose_radius)
-    if body.radius > body.nose_radius:
-        stations.append((body.nose_length + _STEP * body.length, body.radius))
-    if body.tail_length:
-        stations.append((body.tail_start, body.radius))
-    stations.append((body.length, body.base_radius))
+    stations = [(x, body.radius_at(x)) for x in nose[:-1]]
+    for x, radius in body.corners:
+        # Two sections in one place would leave out the flat ring between them.
+        stations.append((max(x, stations[-1][0] + _STEP * body.length), radius))
     return tuple(stations)
 
 
@@ -220,6 +231,18 @@ def _wrap(angle: float) -> float:
     return 180.0 if math.isclose(wrapped, -180.0) else wrapped + 0.0
 
 
+def _vsp_span(panel: Panel, root_le: float, length: float, dihedral: float) -> VspSpan:
+    """The part of a wing geom that a panel makes."""
+    return VspSpan(
+        length=length,
+        tip_chord=panel.tip_chord,
+        sweep=math.degrees(math.atan2(panel.tip_le - root_le, length)),
+        dihedral=dihedral,
+        tip_section=panel.tip_section,
+        tip_twist=panel.tip_incidence,
+    )
+
+
 def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
     """OpenVSP wing geoms of the fins and of the starboard halves of the wings.
 
@@ -230,8 +253,16 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
     panels: list[VspPanel] = []
     numbers: dict[str, int] = {}
     for panel in shape.panels:
-        if panel.is_port:
+        if panel.is_port or not panel.is_innermost:
             continue
+        outer = [
+            other
+            for other in shape.panels
+            if panel.is_wing
+            and other.surface == panel.surface
+            and not other.is_port
+            and not other.is_innermost
+        ]
         root = root_section(panel, shape.body)
         root_le, root_chord, root_offset = root.le, root.chord, root.offset
         root_twist = panel.root_incidence
@@ -246,7 +277,7 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
         else:
             numbers[panel.surface] = numbers.get(panel.surface, 0) + 1
             name = f"{panel.surface}_{numbers[panel.surface]}"
-        span = panel.tip_offset - root_offset
+        first = _vsp_span(panel, root_le, panel.tip_offset - root_offset, 0.0)
         panels.append(
             VspPanel(
                 name=file_stem(name),
@@ -257,15 +288,17 @@ def vsp_panels(shape: OuterShape) -> tuple[VspPanel, ...]:
                     panel.origin_z + root_offset * cos_angle,
                 ),
                 rotation=_wrap(90.0 - panel.angle),
-                span=span,
                 root_chord=root_chord,
-                tip_chord=panel.tip_chord,
-                sweep=math.degrees(math.atan2(panel.tip_le - root_le, span)),
                 root_section=panel.root_section,
-                tip_section=panel.tip_section,
+                spans=(
+                    first,
+                    *(
+                        _vsp_span(other, other.root_le, other.tip_offset, panel.angle - other.angle)
+                        for other in outer
+                    ),
+                ),
                 mirrored=any(p.is_port and p.surface == panel.surface for p in shape.panels),
                 root_twist=root_twist,
-                tip_twist=panel.tip_incidence,
             )
         )
     return tuple(panels)
@@ -309,11 +342,14 @@ def panel_volume(panel: VspPanel) -> float:
     The section area is linear along the span and the chord too, so the integrand is a
     cubic and Simpson's rule is exact.
     """
-    root_area, tip_area = section_area(panel.root_section), section_area(panel.tip_section)
-    mid_chord = (panel.root_chord + panel.tip_chord) / 2.0
-    ends = panel.root_chord**2 * root_area + panel.tip_chord**2 * tip_area
-    middle = mid_chord**2 * (root_area + tip_area) / 2.0
-    volume = panel.span * (ends + 4.0 * middle) / 6.0
+    volume = 0.0
+    chord, area = panel.root_chord, section_area(panel.root_section)
+    for span in panel.spans:
+        tip_area = section_area(span.tip_section)
+        ends = chord**2 * area + span.tip_chord**2 * tip_area
+        middle = ((chord + span.tip_chord) / 2.0) ** 2 * (area + tip_area) / 2.0
+        volume += span.length * (ends + 4.0 * middle) / 6.0
+        chord, area = span.tip_chord, tip_area
     return volume * (2.0 if panel.mirrored else 1.0)
 
 
@@ -328,26 +364,16 @@ def _points(points: list[Point]) -> str:
 
 
 _ADD_PANEL = """\
-// One wing geom: a fin, or a wing mirrored about y = 0.
+// One wing geom with its root section: a fin, or a wing mirrored about y = 0.
 string AddPanel( const string &in name, double x, double y, double z, double rotation,
-                 double span, double root_chord, double tip_chord, double sweep,
-                 double root_twist, double tip_twist, bool mirrored,
-                 array<vec3d> &in root_upper, array<vec3d> &in root_lower,
-                 array<vec3d> &in tip_upper, array<vec3d> &in tip_lower )
+                 double root_twist, bool mirrored,
+                 array<vec3d> &in root_upper, array<vec3d> &in root_lower )
 {
     string wing = AddGeom( "WING", "" );
     SetGeomName( wing, name );
     if ( !mirrored ) { SetParmVal( wing, "Sym_Planar_Flag", "Sym", 0 ); }
-    SetDriverGroup( wing, 1, SPAN_WSECT_DRIVER, ROOTC_WSECT_DRIVER, TIPC_WSECT_DRIVER );
-    SetParmVal( wing, "Span", "XSec_1", span );
-    SetParmVal( wing, "Root_Chord", "XSec_1", root_chord );
-    SetParmVal( wing, "Tip_Chord", "XSec_1", tip_chord );
-    SetParmVal( wing, "Sweep", "XSec_1", sweep );
-    SetParmVal( wing, "Sweep_Location", "XSec_1", 0.0 );
     SetParmVal( wing, "Twist_Location", "XSec_0", 0.0 );
     SetParmVal( wing, "Twist", "XSec_0", root_twist );
-    SetParmVal( wing, "Twist_Location", "XSec_1", 0.0 );
-    SetParmVal( wing, "Twist", "XSec_1", tip_twist );
     SetParmVal( wing, "X_Rel_Location", "XForm", x );
     SetParmVal( wing, "Y_Rel_Location", "XForm", y );
     SetParmVal( wing, "Z_Rel_Location", "XForm", z );
@@ -355,9 +381,29 @@ string AddPanel( const string &in name, double x, double y, double z, double rot
     string surf = GetXSecSurf( wing, 0 );
     ChangeXSecShape( surf, 0, XS_FILE_AIRFOIL );
     SetAirfoilPnts( GetXSec( surf, 0 ), root_upper, root_lower );
-    ChangeXSecShape( surf, 1, XS_FILE_AIRFOIL );
-    SetAirfoilPnts( GetXSec( surf, 1 ), tip_upper, tip_lower );
     return wing;
+}
+
+// The part of a wing geom out to section number index; a new wing already has the first.
+void AddSpan( const string &in wing, int index, double length, double root_chord,
+              double tip_chord, double sweep, double dihedral, double tip_twist,
+              array<vec3d> &in tip_upper, array<vec3d> &in tip_lower )
+{
+    if ( index > 1 ) { InsertXSec( wing, index - 1, XS_FILE_AIRFOIL ); Update(); }
+    string group = "XSec_" + index;
+    SetDriverGroup( wing, index, SPAN_WSECT_DRIVER, ROOTC_WSECT_DRIVER, TIPC_WSECT_DRIVER );
+    SetParmVal( wing, "Span", group, length );
+    SetParmVal( wing, "Root_Chord", group, root_chord );
+    SetParmVal( wing, "Tip_Chord", group, tip_chord );
+    SetParmVal( wing, "Sweep", group, sweep );
+    SetParmVal( wing, "Sweep_Location", group, 0.0 );
+    SetParmVal( wing, "Dihedral", group, dihedral );
+    SetParmVal( wing, "Twist_Location", group, 0.0 );
+    SetParmVal( wing, "Twist", group, tip_twist );
+    string surf = GetXSecSurf( wing, 0 );
+    ChangeXSecShape( surf, index, XS_FILE_AIRFOIL );
+    SetAirfoilPnts( GetXSec( surf, index ), tip_upper, tip_lower );
+    Update();
 }
 """
 
@@ -414,7 +460,9 @@ def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
         The script text.
     """
     stem = file_stem(shape.vehicle)
-    sections = {s.name: s for p in panels for s in (p.root_section, p.tip_section)}
+    sections = {
+        s.name: s for p in panels for s in (p.root_section, *(span.tip_section for span in p.spans))
+    }
     lines = [
         f"// {shape.vehicle}: OpenVSP model written by YAADO.",
         "// Meters, in body axes from the nose tip: x aft, y starboard, z up.",
@@ -453,16 +501,23 @@ def build_vspscript(shape: OuterShape, panels: tuple[VspPanel, ...]) -> str:
         ]
     if panels:
         lines += ["", "    //==== Fins and wings ====//"]
-    for panel in panels:
+    for index, panel in enumerate(panels):
         x, y, z = panel.root_le
-        root, tip = variables[panel.root_section.name], variables[panel.tip_section.name]
+        root = variables[panel.root_section.name]
         lines.append(
-            f'    AddPanel( "{panel.name}", {x:.8g}, {y:.8g}, {z:.8g}, {panel.rotation:.8g}, '
-            f"{panel.span:.8g}, {panel.root_chord:.8g}, {panel.tip_chord:.8g}, {panel.sweep:.8g}, "
-            f"{panel.root_twist:.8g}, {panel.tip_twist:.8g}, "
-            f"{'true' if panel.mirrored else 'false'}, {root}_upper, {root}_lower, {tip}_upper, "
-            f"{tip}_lower );"
+            f'    string wing_{index} = AddPanel( "{panel.name}", {x:.8g}, {y:.8g}, {z:.8g}, '
+            f"{panel.rotation:.8g}, {panel.root_twist:.8g}, "
+            f"{'true' if panel.mirrored else 'false'}, {root}_upper, {root}_lower );"
         )
+        chord = panel.root_chord
+        for number, span in enumerate(panel.spans, start=1):
+            tip = variables[span.tip_section.name]
+            lines.append(
+                f"    AddSpan( wing_{index}, {number}, {span.length:.8g}, {chord:.8g}, "
+                f"{span.tip_chord:.8g}, {span.sweep:.8g}, {span.dihedral:.8g}, "
+                f"{span.tip_twist:.8g}, {tip}_upper, {tip}_lower );"
+            )
+            chord = span.tip_chord
     lines += [
         "",
         "    Update();",

@@ -26,3 +26,5 @@ def test_names_become_labels_with_units(name: str, label: str, unit: str) -> Non
 def test_recorded_units_win_over_the_name() -> None:
     assert describe("static_margin", {"static_margin": "m"}).unit == "m"
     assert describe("mach", {"mach": "-"}).unit == ""
+    # Over the mean chord of a wing, the margin has no unit.
+    assert describe("static_margin", {"static_margin": "-"}).unit == ""

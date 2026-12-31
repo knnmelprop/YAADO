@@ -12,6 +12,7 @@
 | [`catalog.py`](catalog.py) | Solvers, their readiness and the component schemas as form fields. |
 | [`vehicles.py`](vehicles.py) | Reading and writing the TOML files in `Hangar/`. |
 | [`shapes.py`](shapes.py) | Triangles of a vehicle for the 3D view, from the core's `outer_shape_from_vehicle`. |
+| [`stability.py`](stability.py) | The quick AVL run of the Hangar, where a newer request for the same vehicle stops the older one, and the export of the AVL files. |
 | [`runs.py`](runs.py) | Runs one pipeline at a time in a thread, with cancelling and the live log. |
 | [`flightlogs.py`](flightlogs.py) | Turns a run folder into metrics, sweeps, tables and notes. |
 | [`surfaces.py`](surfaces.py) | Reads `.su2` and `.stl` surfaces, and SU2's surface values. |
@@ -55,6 +56,15 @@ A running server keeps the page it started with, so that the page and the API al
 Commit `schema.d.ts` and `static/` together with the change: CI builds both again and fails if they differ.
 
 The colors of both modes are in `src/theme.ts`. The drawings of solvers and components are in `src/components/icons.tsx`, by solver id and component type; a new solver without one gets the drawing of its discipline. The texts of the hover cards come from the server: a solver's `description`, and the first paragraphs of a component's docstring.
+
+The Hangar's drawing is in `src/scene/`:
+
+| File | Does |
+|---|---|
+| `planform.ts` | Sections of a wing in meters, to and from the fields of `Wings`. It must agree with `Wings.stations` in Python; its test holds numbers from there. |
+| `handles.ts` | The points that can be dragged, and what a move changes. |
+| `sheet.ts` | Outlines of the parts and the layout of the three views. |
+| `Drawing.tsx` | Draws the sheet and handles the pointer and the keys. |
 
 Do not write types for API data by hand; import them from `src/api/client.ts`.
 

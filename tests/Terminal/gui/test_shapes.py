@@ -33,6 +33,26 @@ def test_the_body_matches_the_core_geometry(vehicle_id: str) -> None:
     assert reach == pytest.approx(shape.radius, rel=0.01)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"nose_diameter": 0.3},
+        {"nose_diameter": 0.3, "transition_length": 0.5},
+        {"nose_diameter": 0.8, "transition_length": 0.5},
+    ],
+    ids=["step", "narrower nose", "wider nose"],
+)
+def test_the_drawing_follows_the_transition(change: dict[str, float]) -> None:
+    body = {"type": "axisymmetric_body", "length": 3.0, "diameter": 0.5, "nose_type": "ogive",
+            "nose_length": 0.8, **change}
+    vehicle = BaseVehicleConfig.model_validate({"name": "Test", "bodies": {"tube": body}})
+    core = outer_shape_from_vehicle(vehicle).body
+    part = vehicle_shape(vehicle).parts[0]
+    assert _volume(part) == pytest.approx(core.volume, rel=0.01)
+    widest = np.hypot(*np.array(part.vertices).reshape(-1, 3)[:, 1:].T).max()
+    assert widest == pytest.approx(core.max_radius, abs=1e-5)
+
+
 def test_every_fin_triangle_belongs_to_a_fin() -> None:
     vehicle = BaseVehicleConfig.from_toml(REPO / "Hangar" / ALVRJ)
     fins = vehicle_shape(vehicle).parts[1]

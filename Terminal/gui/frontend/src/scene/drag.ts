@@ -29,9 +29,13 @@ export function dragStep(length: number): number {
   return length > 0 ? 10 ** (Math.floor(Math.log10(length)) - 2) : 0.01;
 }
 
+/** The nearest multiple of a step, without the noise of the arithmetic. */
+export function snap(value: number, step: number): number {
+  const digits = Math.max(0, Math.ceil(-Math.log10(step)));
+  return Number((Math.round(value / step) * step).toFixed(digits)) + 0;
+}
+
 /** Position after dragging by `shift`, on a round step and inside the allowed range. */
 export function dragTo({ position, low, high }: Travel, shift: number, step: number): number {
-  const digits = Math.max(0, Math.round(-Math.log10(step)));
-  const round = Number((Math.round((position + shift) / step) * step).toFixed(digits));
-  return Math.min(high, Math.max(low, round));
+  return Math.min(high, Math.max(low, snap(position + shift, step)));
 }

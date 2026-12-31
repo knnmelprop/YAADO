@@ -10,7 +10,7 @@ This module calculates the center of pressure (CP) and the static margin of a sl
 
 All slopes refer to $`A_{ref} = \pi d^2 / 4`$. Positions are from the nose tip.
 
-* **Nose and shoulder**: the slender-body terms of the [Barrowman build-up](../barrowman/README.md). They do not depend on Mach number. The viscous cross-flow term grows with $`\alpha^2`$, so it adds nothing to the slope at $`\alpha = 0`$.
+* **Nose and transition**: the slender-body terms of the [Barrowman build-up](../barrowman/README.md). They do not depend on Mach number. The viscous cross-flow term grows with $`\alpha^2`$, so it adds nothing to the slope at $`\alpha = 0`$.
 * **Each fin set**: the two exposed panels joined at the root form the exposed wing, with aspect ratio $`AR = 2s/\bar c`$:
 
 ```math
