@@ -61,17 +61,19 @@ class FinSetGeometry:
 class RocketGeometry:
     """Slender body-of-revolution with one or more fin sets.
 
-    Axial positions are measured from the nose tip. A nose base narrower than
-    the body is joined to it by a step (shoulder) at ``x = nose_length``.
+    Axial positions are measured from the nose tip. A nose base of another diameter
+    than the body is joined to it by a conical transition at ``x = nose_length``, or
+    by a step where that has no length.
 
     Attributes:
         d_ref: Body (reference) diameter.
         nose_type: Nose shape.
         nose_length: Axial length of the nose.
-        nose_base_diameter: Diameter at the nose base (<= ``d_ref``).
+        nose_base_diameter: Diameter at the nose base.
         total_length: Overall body length.
         cg_from_nose: Center of gravity used for the static margin.
         fin_sets: Fin sets, ordered from front to back.
+        transition_length: Length of the transition behind the nose.
     """
 
     d_ref: Meters
@@ -81,6 +83,7 @@ class RocketGeometry:
     total_length: Meters
     cg_from_nose: Meters
     fin_sets: tuple[FinSetGeometry, ...]
+    transition_length: Meters = 0.0
 
     @property
     def body_radius(self) -> Meters:
@@ -112,7 +115,7 @@ class ComponentContribution:
     """Normal-force slope and center of pressure of one vehicle component.
 
     Attributes:
-        name: Component name, e.g. ``"nose"``, ``"shoulder"`` or a fin-set name.
+        name: Component name, e.g. ``"nose"``, ``"transition"`` or a fin-set name.
         cn_alpha: Normal-force-curve slope, referred to the body cross-section area.
         x_cp: Center of pressure from the nose tip.
     """
@@ -216,7 +219,7 @@ class AckeretSweepPoint:
 class AckeretFinResults(BaseAnalysisResults):
     """Supersonic static stability with 2-D Ackeret fins, checked against Barrowman.
 
-    The nose and shoulder use the slender-body terms of the Barrowman build-up;
+    The nose and transition use the slender-body terms of the Barrowman build-up;
     every fin set uses two-dimensional Ackeret theory without tip loss.
 
     Attributes:

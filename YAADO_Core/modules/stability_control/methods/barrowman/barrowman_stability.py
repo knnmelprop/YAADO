@@ -4,11 +4,12 @@ Component build-up of the normal-force-curve slope ``CN_alpha`` and the center o
 pressure (CP), after Barrowman and Barrowman, *The Theoretical Prediction of the
 Center of Pressure*, NARAM-8, 1966:
 
-    nose      CN_alpha = 2 * (d_base / d_ref)^2,   CP = k_nose * L_nose
-    shoulder  CN_alpha = 2 * (1 - (d_base / d_ref)^2), at the nose base (a step)
-    fins      CN_alpha = K_fb * 4 N (s/d)^2 / (1 + sqrt(1 + (2 beta l_F / (C_r + C_t))^2))
-              K_fb = 1 + R / (s + R), l_F = length of the fin mid-chord line,
-              beta = sqrt(1 - M^2) (Diederich, as in OpenRocket; 1 at Mach 0)
+    nose        CN_alpha = 2 * (d_base / d_ref)^2,   CP = k_nose * L_nose
+    transition  CN_alpha = 2 * (1 - (d_base / d_ref)^2),
+                CP = L_nose + L_t (d_base + 2 d_ref) / (3 (d_base + d_ref))
+    fins        CN_alpha = K_fb * 4 N (s/d)^2 / (1 + sqrt(1 + (2 beta l_F / (C_r + C_t))^2))
+                K_fb = 1 + R / (s + R), l_F = length of the fin mid-chord line,
+                beta = sqrt(1 - M^2) (Diederich, as in OpenRocket; 1 at Mach 0)
 
 Every fin set of the vehicle contributes, so canards and mid-body wings shift the
 CP forward. Only the fin slope depends on Mach. Above Mach 1.5 it is the linear
@@ -41,6 +42,9 @@ from YAADO_Core.modules.stability_control.containers import (
     StabilityResult,
 )
 
+#: Name of the body part between the nose and the cylinder in a build-up.
+TRANSITION = "transition"
+
 
 def geometry_from_vehicle(
     vehicle: BaseVehicleConfig,
@@ -63,19 +67,13 @@ def geometry_from_vehicle(
         The rocket geometry.
 
     Raises:
-        ValueError: If a component or field the method needs is missing, if the
-            nose base is wider than the body, or if the body is too stubby for
-            slender-body theory.
+        ValueError: If a component or field the method needs is missing, or if the body
+            is too stubby for slender-body theory.
     """
     _, body = vehicle.main_body(body_name)
     if body.nose_length is None:
         raise ValueError(f"Vehicle '{vehicle.name}': set nose_length on the body.")
     nose_base_diameter = body.diameter if body.nose_diameter is None else body.nose_diameter
-    if nose_base_diameter > body.diameter:
-        raise ValueError(
-            f"Vehicle '{vehicle.name}': nose_diameter {nose_base_diameter} m is wider than "
-            f"the body ({body.diameter} m); a flare is not modeled."
-        )
     if body.length / body.diameter < BarrowmanStabilityAnalysis.MIN_FINENESS_RATIO:
         raise ValueError(
             f"Vehicle '{vehicle.name}': length/diameter {body.length / body.diameter:.1f} is "
@@ -135,6 +133,7 @@ def geometry_from_vehicle(
         total_length=body.length,
         cg_from_nose=cg_from_nose,
         fin_sets=tuple(sorted(fin_sets, key=lambda f: f.root_le_x)),
+        transition_length=body.transition_length or 0.0,
     )
 
 
@@ -157,8 +156,14 @@ def geometry_assumptions(vehicle: BaseVehicleConfig, geometry: RocketGeometry) -
         assumptions.append(f"Bodies beside the main one are ignored: {', '.join(attached)}.")
     if any(body.is_at_origin and body.tail_length for body in vehicle.bodies.values()):
         assumptions.append("The tail cone is ignored: the body keeps its diameter to the base.")
-    if geometry.nose_base_diameter < geometry.d_ref:
-        assumptions.append("Nose base narrower than the body: shoulder modeled as a step.")
+    if geometry.nose_base_diameter < geometry.d_ref and not geometry.transition_length:
+        assumptions.append("Nose base narrower than the body: modeled as a step.")
+    if geometry.nose_base_diameter > geometry.d_ref:
+        assumptions.append(
+            "The body narrows behind the nose, which gives the transition a negative lift. At a "
+            "steep transition the flow separates and less of it is left, so the center of "
+            "pressure is farther forward than given here."
+        )
     return assumptions
 
 
@@ -170,13 +175,39 @@ def nose_cn_alpha_and_cp(geometry: RocketGeometry) -> tuple[float, float]:
 
 
 def transition_cn_alpha_and_cp(geometry: RocketGeometry) -> tuple[float, float]:
-    """Shoulder ``CN_alpha`` [1/rad] and CP [m] for a nose base narrower than the body.
+    """``CN_alpha`` [1/rad] and CP [m] of the cone between the nose and the body.
 
-    The shoulder is a step at the nose base, the zero-length limit of Barrowman's
-    conical transition. A nose as wide as the body gives zero.
+    Without a length it is a step at the nose base. A nose as wide as the body gives
+    zero, and a wider one a negative slope.
     """
-    cn_alpha = 2.0 * (1.0 - (geometry.nose_base_diameter / geometry.d_ref) ** 2)
-    return cn_alpha, geometry.nose_length
+    front, aft = geometry.nose_base_diameter, geometry.d_ref
+    cn_alpha = 2.0 * (1.0 - (front / aft) ** 2)
+    centroid = geometry.transition_length * (front + 2.0 * aft) / (3.0 * (front + aft))
+    return cn_alpha, geometry.nose_length + centroid
+
+
+def total_is_physical(geometry: RocketGeometry, cn_alpha: float, cp: float) -> bool:
+    """Whether the vehicle lifts upward and its center of pressure is on the vehicle.
+
+    Behind a nose wider than the body, the transition lifts downward. The two make a
+    nose-up moment without a force, which can put the center of pressure ahead of the nose.
+    """
+    aft_end = max(
+        geometry.total_length,
+        *(f.root_le_x + f.sweep_length + f.tip_chord for f in geometry.fin_sets),
+    )
+    is_ahead = cp < 0.0 and geometry.nose_base_diameter <= geometry.d_ref
+    return cn_alpha > 0.0 and cp <= aft_end and not is_ahead
+
+
+def body_components(geometry: RocketGeometry) -> list[ComponentContribution]:
+    """Slender-body terms of the nose and, if there is one, the transition behind it."""
+    components = [ComponentContribution("nose", *nose_cn_alpha_and_cp(geometry))]
+    if geometry.nose_base_diameter != geometry.d_ref:
+        components.append(
+            ComponentContribution(TRANSITION, *transition_cn_alpha_and_cp(geometry))
+        )
+    return components
 
 
 def subsonic_fin_cn_alpha(
@@ -293,13 +324,7 @@ def compute_stability_at_mach(geometry: RocketGeometry, mach: float) -> Stabilit
     Returns:
         The component build-up and its totals.
     """
-    cn_nose, x_nose = nose_cn_alpha_and_cp(geometry)
-    components = [ComponentContribution("nose", cn_nose, x_nose)]
-
-    cn_shoulder, x_shoulder = transition_cn_alpha_and_cp(geometry)
-    if cn_shoulder > 0.0:
-        components.append(ComponentContribution("shoulder", cn_shoulder, x_shoulder))
-
+    components = body_components(geometry)
     for fins in geometry.fin_sets:
         cn_fin, x_fin = fin_set_cn_alpha_and_cp(fins, geometry.body_radius, geometry.d_ref, mach)
         components.append(ComponentContribution(fins.name, cn_fin, x_fin))
@@ -533,10 +558,7 @@ class BarrowmanStabilityAnalysis(BaseAnalysis[BarrowmanStabilityResults]):
         """
         if not all(math.isfinite(value) for value in results.scalars().values()):
             return False
-        if results.cn_alpha <= 0.0 or any(c.cn_alpha < 0.0 for c in results.components):
-            return False
-        aft_end = max(
-            results.geometry.total_length,
-            *(f.root_le_x + f.sweep_length + f.tip_chord for f in results.geometry.fin_sets),
+        slopes = [c.cn_alpha for c in results.components if c.name != TRANSITION]
+        return min(slopes) >= 0.0 and total_is_physical(
+            results.geometry, results.cn_alpha, results.cp
         )
-        return 0.0 <= results.cp <= aft_end

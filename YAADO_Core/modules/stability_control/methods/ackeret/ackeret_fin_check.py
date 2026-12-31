@@ -38,11 +38,12 @@ from YAADO_Core.modules.stability_control.containers import (
     RocketGeometry,
 )
 from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
+    TRANSITION,
+    body_components,
     compute_stability_at_mach,
     geometry_assumptions,
     geometry_from_vehicle,
-    nose_cn_alpha_and_cp,
-    transition_cn_alpha_and_cp,
+    total_is_physical,
 )
 
 
@@ -89,11 +90,7 @@ def ackeret_build_up(
         ackeret_fin_set(f, mach, geometry.body_radius, geometry.reference_area)
         for f in geometry.fin_sets
     )
-    cn_nose, x_nose = nose_cn_alpha_and_cp(geometry)
-    components = [ComponentContribution("nose", cn_nose, x_nose)]
-    cn_shoulder, x_shoulder = transition_cn_alpha_and_cp(geometry)
-    if cn_shoulder > 0.0:
-        components.append(ComponentContribution("shoulder", cn_shoulder, x_shoulder))
+    components = body_components(geometry)
     components.extend(ComponentContribution(f.name, f.cn_alpha, f.x_cp) for f in fin_sets)
     return fin_sets, tuple(components)
 
@@ -322,10 +319,7 @@ class AckeretFinAnalysis(BaseAnalysis[AckeretFinResults]):
         """
         if not all(math.isfinite(value) for value in results.scalars().values()):
             return False
-        if any(c.cn_alpha < 0.0 for c in results.components) or results.cn_alpha <= 0.0:
-            return False
-        aft_end = max(
-            results.geometry.total_length,
-            *(f.root_le_x + f.sweep_length + f.tip_chord for f in results.geometry.fin_sets),
+        slopes = [c.cn_alpha for c in results.components if c.name != TRANSITION]
+        return min(slopes) >= 0.0 and total_is_physical(
+            results.geometry, results.cn_alpha, results.cp
         )
-        return 0.0 <= results.cp <= aft_end

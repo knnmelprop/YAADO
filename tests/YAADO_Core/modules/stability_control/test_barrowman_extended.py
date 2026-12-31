@@ -64,6 +64,14 @@ def test_conical_planform_is_a_triangle_and_a_rectangle() -> None:
     assert centroid == pytest.approx(expected_centroid, rel=1e-6)
 
 
+def test_a_transition_adds_a_trapezoid() -> None:
+    """Cone 0.15 m wide, trapezoid from 0.15 to 0.1 m over 0.2 m, then 1 m of cylinder."""
+    area, centroid = body_planform(_rocket(nose_base_diameter=0.15, transition_length=0.2))
+    parts = [(0.0225, 0.2), (0.025, 0.3 + 0.2 * 0.35 / 0.75), (0.1, 1.0)]
+    assert area == pytest.approx(sum(a for a, _ in parts), rel=1e-6)
+    assert centroid == pytest.approx(sum(a * x for a, x in parts) / area, rel=1e-6)
+
+
 def test_ogive_and_hemisphere_planforms() -> None:
     """Tangent ogive lies between a cone and a cylinder; a hemisphere nose is pi R^2 / 2."""
     ogive_area, _ = body_planform(_rocket(nose_type="ogive"))

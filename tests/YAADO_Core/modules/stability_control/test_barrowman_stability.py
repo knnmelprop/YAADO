@@ -7,19 +7,27 @@ arithmetic, independently of the module, for a small rocket built by hand.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from YAADO_Core.ComponentStore import Fins
-from YAADO_Core.Foundation.analysis_base import FidelityLevel
+from YAADO_Core.Foundation.analysis_base import BaseAnalysis, FidelityLevel
 from YAADO_Core.Foundation.vehicle_base import BaseVehicleConfig
 from YAADO_Core.modules.stability_control.containers import (
     BarrowmanStabilityResults,
     FinSetGeometry,
     RocketGeometry,
+)
+from YAADO_Core.modules.stability_control.methods.ackeret.ackeret_fin_check import (
+    AckeretFinAnalysis,
+)
+from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_extended import (
+    BarrowmanExtendedAnalysis,
 )
 from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability import (
     BarrowmanStabilityAnalysis,
@@ -31,6 +39,9 @@ from YAADO_Core.modules.stability_control.methods.barrowman.barrowman_stability 
     plot_cp_vs_mach,
     run_mach_sweep,
     transition_cn_alpha_and_cp,
+)
+from YAADO_Core.modules.stability_control.methods.datcom.datcom_class_sweep import (
+    DatcomStabilityAnalysis,
 )
 
 ALVRJ_PATH = Path("Hangar/examples/ALVRJ/ALVRJ.toml")
@@ -69,7 +80,7 @@ def test_nose_slope_and_cp_by_shape(nose_type: str, cp_factor: float) -> None:
     assert x_cp == pytest.approx(cp_factor * 0.3)
 
 
-def test_narrow_nose_and_shoulder_share_the_body_slope() -> None:
+def test_narrow_nose_and_step_share_the_body_slope() -> None:
     """Nose base 0.08 m on a 0.1 m body: nose 2*0.64, step 2*(1 - 0.64), sum 2."""
     geometry = _rocket(nose_base_diameter=0.08)
     cn_nose, _ = nose_cn_alpha_and_cp(geometry)
@@ -78,6 +89,50 @@ def test_narrow_nose_and_shoulder_share_the_body_slope() -> None:
     assert cn_step == pytest.approx(0.72)  # 2 * (1 - 0.64)
     assert x_step == pytest.approx(0.3)  # step sits at the nose base
     assert transition_cn_alpha_and_cp(_rocket())[0] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("nose_diameter", [0.08, 0.15])
+def test_a_conical_transition_agrees_with_slender_body_theory(nose_diameter: float) -> None:
+    """The normal force follows the growth of the cross-section: dCN/dx = 2 S'(x) / S_ref."""
+    geometry = _rocket(nose_base_diameter=nose_diameter, transition_length=0.2)
+    cn_alpha, x_cp = transition_cn_alpha_and_cp(geometry)
+    x = np.linspace(0.3, 0.5, 20001)
+    area = np.interp(x, [0.3, 0.5], [nose_diameter, 0.1]) ** 2 / 0.1**2
+    middle = (x[1:] + x[:-1]) / 2.0
+    assert cn_alpha == pytest.approx(2.0 * float(np.diff(area).sum()))
+    assert x_cp == pytest.approx(float(middle @ np.diff(area) / np.diff(area).sum()), rel=1e-6)
+
+
+def test_a_wider_nose_moves_the_center_of_pressure_forward() -> None:
+    """The narrowing behind the nose lifts downward and adds no slope in total."""
+    even = compute_stability_at_mach(_rocket(), 0.0)
+    wide = compute_stability_at_mach(_rocket(nose_base_diameter=0.15, transition_length=0.2), 0.0)
+    names = [component.name for component in wide.components]
+    assert names[:2] == ["nose", "transition"]
+    assert wide.components[1].cn_alpha == pytest.approx(2.0 * (1.0 - 1.5**2))
+    assert wide.cn_alpha_total == pytest.approx(even.cn_alpha_total)
+    assert wide.x_cp < even.x_cp
+
+
+@pytest.mark.parametrize(
+    "analysis",
+    [BarrowmanStabilityAnalysis, BarrowmanExtendedAnalysis, DatcomStabilityAnalysis, AckeretFinAnalysis],
+)
+@pytest.mark.parametrize("nose_diameter", [0.5, 2.4])
+def test_every_method_accepts_a_nose_wider_than_the_body(
+    analysis: Callable[[], BaseAnalysis[Any]], nose_diameter: float
+) -> None:
+    """A fairing of 1.3 and 6 times the body: the second puts the CP ahead of the nose tip."""
+    vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
+    body = vehicle.bodies["fuselage"]
+    vehicle.bodies["fuselage"] = type(body).model_validate(
+        {**body.model_dump(), "nose_diameter": nose_diameter, "transition_length": 0.5}
+    )
+    run = analysis()
+    run.setup(vehicle, enable_logging=False, mach=2.0)
+    results = run.execute()
+    assert results.cp < 4.57
+    assert (results.cp < 0.0) is (nose_diameter == 2.4)
 
 
 def test_rectangular_fin_set_by_hand() -> None:
@@ -247,10 +302,10 @@ def test_geometry_rejects_two_unpositioned_fin_sets() -> None:
 
 @pytest.mark.parametrize(
     ("field", "value", "message"),
-    [("nose_diameter", 0.5, "wider than the body"), ("length", 1.5, "slender-body")],
+    [("nose_length", None, "nose_length"), ("length", 1.5, "slender-body")],
 )
 def test_geometry_rejects_unsupported_bodies(field: str, value: float, message: str) -> None:
-    """A flared nose or a stubby body is outside the method."""
+    """A nose without a length or a stubby body is outside the method."""
     vehicle = BaseVehicleConfig.from_toml(ALVRJ_PATH)
     setattr(vehicle.bodies["fuselage"], field, value)
     with pytest.raises(ValueError, match=message):
