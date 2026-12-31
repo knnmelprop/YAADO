@@ -472,11 +472,17 @@ def avl_model_from_shape(
         )
         # Slender-body theory has the force d(S w)/dx for a cross-section S and a cross-flow w.
         # AVL has only w dS/dx, so it leaves out the force where the centerline bends.
-        assumptions += [
-            f"AVL leaves out the downward force where the tail of '{name}' bends up, so the "
-            "vehicle is too nose-down and trims at too small an angle."
-            for name in dict.fromkeys(body.name for body in shape.bodies if body.tail_rise)
-        ]
+        for name, rise in {body.name: body.tail_rise for body in shape.bodies}.items():
+            if rise:
+                force, bend, pitch, angle = (
+                    ("downward", "up", "nose-down", "small")
+                    if rise > 0.0
+                    else ("upward", "down", "nose-up", "large")
+                )
+                assumptions.append(
+                    f"AVL leaves out the {force} force where the tail of '{name}' bends {bend}, so "
+                    f"the vehicle is too {pitch} and trims at too {angle} an angle."
+                )
     if not surfaces:
         raise ValueError(
             "AVL needs at least one fin set or placed wing: it cannot solve a body alone."
