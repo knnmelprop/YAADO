@@ -42,7 +42,7 @@ YAADO is a civilian design tool for science clubs. Keep code, docstrings, commen
 2. **Type hints** are required on all public functions.
 3. **Google-style docstrings** (in English) for every public class and method.
 4. **Inheritance for Solvers, Composition for Data:** Extend solvers by inheriting from `BaseAnalysis`. However, vehicles and Pydantic schemas must be built using Composition (Lego bricks), not deep inheritance trees.
-5. After every change, run tests: `uv run pytest --tb=short`.
+5. After every change, run the tests of the code you changed, for example `uv run pytest --tb=short tests/YAADO_Core/modules/airframe`. CI runs the full suite on every PR.
 6. **Math in Markdown must render on GitHub.** GitHub processes Markdown before math, so bare `$$…$$` and `$…$` lose `_`, `*` and backslash escapes such as `\,`.
    * Write display equations as a ```` ```math ```` fenced block with blank lines around it. Do not put one inside a list item that also contains inline math; place it after the list.
    * Write inline math as `` $`…`$ ``, and write `<` and `>` in math as `\lt` and `\gt`.
@@ -80,7 +80,7 @@ Code should be readable with clear spacing and comments, but AVOID overly long d
 
 * **Verification on real TOML configurations**:
   * Make sure the method can actually run by testing it on an actual TOML file from `Hangar/examples/` (or via vehicle factory), not just synthetic unit mocks.
-  * Ensure the full test suite passes: `uv run pytest --tb=short`.
+  * Ensure the tests of the changed code pass locally, and the full test suite in the CI of the PR.
   * The `pytest` test suite MUST NOT involve generation of any files in `FlightLogs/`.
 
 ## Pull Requests (Mandatory)
@@ -89,8 +89,12 @@ Follow the [pull request rules in CONTRIBUTING.md](CONTRIBUTING.md#pull-requests
 
 ## Running Tests
 
+Run the tests of what you changed. `tests/` mirrors the code, so they are easy to find:
+
 ```bash
-uv run pytest --tb=short
+uv run pytest --tb=short tests/YAADO_Core/modules/airframe
 ```
+
+CI runs the full suite on every PR, so you do not have to run it yourself. It helps for a change that many modules use, such as one in `Foundation/`: `uv run pytest --tb=short`.
 
 Dev dependencies are managed via `uv`. Tests that need an installed program (SU2, XFOIL, OpenVSP) or SUAVE skip themselves when it is missing; CI installs the programs, so those tests run there.
