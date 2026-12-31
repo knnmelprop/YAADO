@@ -57,6 +57,8 @@ class BodyShape:
         nose_radius: Radius at the base of the nose.
         tail_length: Length of the tail cone, 0 without one.
         tail_radius: Radius of the base behind the tail cone.
+        transition_length: Length of the cone from the base of the nose to the body radius.
+            At 0, a nose narrower than the body ends in a flat ring.
         nose_tip: Position of the nose tip on the vehicle; the origin for the main body.
     """
 
@@ -68,6 +70,7 @@ class BodyShape:
     nose_radius: Meters
     tail_length: Meters = 0.0
     tail_radius: Meters = 0.0
+    transition_length: Meters = 0.0
     nose_tip: tuple[Meters, Meters, Meters] = (0.0, 0.0, 0.0)
 
     @property
@@ -79,6 +82,43 @@ class BodyShape:
     def tail_start(self) -> float:
         """Station where the tail cone starts, or the base without one [m]."""
         return self.length - self.tail_length
+
+    @property
+    def cylinder_start(self) -> float:
+        """Station from which the body has its full radius [m]."""
+        return self.nose_length + self.transition_length
+
+    @property
+    def max_radius(self) -> float:
+        """Largest radius: of the body, or of a nose wider than it [m]."""
+        return max(self.radius, self.nose_radius)
+
+    @property
+    def has_even_radius(self) -> bool:
+        """Whether the base of the nose is as wide as the body."""
+        return math.isclose(self.nose_radius, self.radius, rel_tol=_LENGTH_TOLERANCE)
+
+    @property
+    def transition_area(self) -> float:
+        """Growth of the cross-section behind the nose, negative where the body narrows [m^2]."""
+        return 0.0 if self.has_even_radius else math.pi * (self.radius**2 - self.nose_radius**2)
+
+    @property
+    def transition_angle(self) -> float:
+        """Angle of the transition to the axis: 90 for a flat ring, 0 without a transition [deg]."""
+        if self.has_even_radius:
+            return 0.0
+        return math.degrees(math.atan2(abs(self.radius - self.nose_radius), self.transition_length))
+
+    @property
+    def corners(self) -> tuple[tuple[float, float], ...]:
+        """(x, radius) from the base of the nose to the flat base, joined by straight lines."""
+        points = [(self.nose_length, self.nose_radius)]
+        if not self.has_even_radius:
+            points.append((self.cylinder_start, self.radius))
+        if self.tail_length:
+            points.append((self.tail_start, self.radius))
+        return (*points, (self.length, self.base_radius))
 
     def distance_from_axis(self, point: npt.NDArray[np.float64]) -> float:
         """Distance of a point of the vehicle from the axis of the body [m]."""
@@ -97,8 +137,11 @@ class BodyShape:
         if x > self.tail_start:
             fraction = (x - self.tail_start) / self.tail_length
             return self.radius + fraction * (self.tail_radius - self.radius)
-        if x >= self.nose_length:
+        if x >= self.cylinder_start:
             return self.radius
+        if x >= self.nose_length:
+            fraction = (x - self.nose_length) / self.transition_length
+            return self.nose_radius + fraction * (self.radius - self.nose_radius)
         if self.nose_type == "conical":
             return self.nose_radius * x / self.nose_length
         if self.nose_type == "ogive":
@@ -111,7 +154,8 @@ class BodyShape:
     def volume(self) -> float:
         """Enclosed volume [m^3]."""
         n, r, length = self.nose_radius, self.radius, self.nose_length
-        cylinder = math.pi * r**2 * (self.tail_start - length)
+        cylinder = math.pi * r**2 * (self.tail_start - self.cylinder_start)
+        cylinder += math.pi * self.transition_length * (n**2 + n * r + r**2) / 3.0
         cylinder += math.pi * self.tail_length * (r**2 + r * self.tail_radius + self.tail_radius**2) / 3.0
         if self.nose_type == "conical":
             return cylinder + math.pi * n**2 * length / 3.0
@@ -350,7 +394,7 @@ class OuterShape:
             for panel in self.panels
             for offset in (panel.root_offset, panel.tip_offset)
         ]
-        return max([math.hypot(*body.nose_tip[1:]) + body.radius for body in self.bodies] + ends)
+        return max([math.hypot(*body.nose_tip[1:]) + body.max_radius for body in self.bodies] + ends)
 
 
 def default_fin_roll(count: int) -> float:
@@ -383,24 +427,20 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
         if body.nose_type != "hemispherical":
             raise ValueError(f"Set nose_length on body '{name}': an {body.nose_type} nose needs it.")
         nose_length = nose_radius
-    if nose_radius > radius * (1.0 + 1e-9):
-        raise ValueError(
-            f"Body '{name}': nose_diameter {2.0 * nose_radius:g} m is wider than the body "
-            f"({body.diameter:g} m); a flare is not modeled."
-        )
-    tail_length = body.tail_length or 0.0
-    if nose_length + tail_length >= body.length and tail_length > 0.0:
-        raise ValueError(f"Body '{name}': the nose and the tail cone leave no room between them.")
+    tail_length, transition_length = body.tail_length or 0.0, body.transition_length or 0.0
     if nose_length >= body.length:
         raise ValueError(f"Body '{name}': the nose ({nose_length:g} m) is as long as the body.")
+    if nose_length + transition_length + tail_length >= body.length:
+        raise ValueError(f"Body '{name}': the nose and the cones leave no room for the body.")
     if body.nose_type == "ogive" and nose_length < nose_radius:
         raise ValueError(
             f"Body '{name}': an ogive nose cannot be shorter than its base radius; use hemispherical."
         )
-    if nose_radius < radius * (1.0 - 1e-9):
+    if nose_radius < radius * (1.0 - _LENGTH_TOLERANCE) and not transition_length:
         assumptions.append(
-            f"The nose base is {2.0 * nose_radius:g} m wide and the body {body.diameter:g} m: "
-            "the step between them is a flat ring."
+            f"The nose of '{name}' is {2.0 * nose_radius:g} m wide at its base and the body "
+            f"{body.diameter:g} m: the step between them is a flat ring. Set transition_length for "
+            "a cone, or leave nose_diameter empty for a smooth body."
         )
     if body.nose_type == "hemispherical" and not math.isclose(nose_length, nose_radius, rel_tol=0.01):
         assumptions.append(f"The hemispherical nose is a half ellipsoid {nose_length:g} m long.")
@@ -422,6 +462,7 @@ def body_shape(name: str, body: AnyBodyComponent) -> tuple[BodyShape, list[str]]
         nose_radius,
         tail_length=tail_length,
         tail_radius=(body.tail_diameter or 0.0) / 2.0,
+        transition_length=transition_length,
         nose_tip=(body.x_from_nose, body.y, body.z),
     )
     return shape, assumptions
@@ -483,6 +524,11 @@ def _fin_panels(
     if root_le < body.nose_length:
         assumptions.append(
             f"Fin set '{name}' starts on the nose: its root is extended straight to the nose surface."
+        )
+    elif root_le < body.cylinder_start and not body.has_even_radius:
+        assumptions.append(
+            f"Fin set '{name}' starts on the transition behind the nose: its span is measured from "
+            "the full body radius, and its root is extended straight to the surface."
         )
     if root_le + fins.chord_root > body.tail_start + 1e-6 and body.tail_length:
         assumptions.append(

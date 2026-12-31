@@ -312,6 +312,8 @@ def test_a_list_of_parts_replaces_the_default_one() -> None:
         BodyShape("ogive", 2.5, 0.2, "ogive", 0.8, 0.2),
         BodyShape("hemisphere", 1.5, 0.2, "hemispherical", 0.2, 0.2),
         BodyShape("step", 2.5, 0.2, "ogive", 0.8, 0.15),
+        BodyShape("transition", 2.5, 0.2, "ogive", 0.8, 0.15, transition_length=0.3),
+        BodyShape("wider nose", 2.5, 0.2, "ogive", 0.8, 0.3, 0.9, 0.05, transition_length=0.3),
         BodyShape("tail cone", 2.5, 0.2, "ogive", 0.8, 0.2, tail_length=0.9, tail_radius=0.05),
     ],
     ids=lambda body: body.name,

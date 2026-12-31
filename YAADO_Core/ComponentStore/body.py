@@ -14,6 +14,9 @@ from .mass import MassProperties
 class AxisymmetricBody(BaseModel):
     """Body of revolution with a nose, a cylinder, an optional tail cone and a flat base.
 
+    The nose is as wide as the body unless ``nose_diameter`` says otherwise. A cone of
+    ``transition_length`` then joins the two, as behind a payload bay or a wide fairing.
+
     Start a vehicle with the main body: its nose tip is the origin of every position. Its
     frontal area and diameter are the reference of most solvers. Pods, booms and nacelles
     are further bodies with a position of their own.
@@ -26,7 +29,11 @@ class AxisymmetricBody(BaseModel):
         diameter: Body diameter in meters. (> 0)
         nose_type: Nose shape ("ogive", "conical" or "hemispherical"). Defaults to ogive.
         nose_length: Length of the nose section in meters. Defaults to None if unmeasured. (> 0)
-        nose_diameter: Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
+        nose_diameter: Diameter at the base of the nose in meters. Defaults to None: the
+            body diameter. (> 0)
+        transition_length: Length of the cone between the base of the nose and the body in
+            meters, part of ``length``. Defaults to None: a sudden step, which only a nose
+            narrower than the body can have. (> 0)
         total_length: Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
         tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
@@ -47,6 +54,7 @@ class AxisymmetricBody(BaseModel):
         "diameter": "m",
         "nose_length": "m",
         "nose_diameter": "m",
+        "transition_length": "m",
         "total_length": "m",
         "max_diameter": "m",
         "tail_length": "m",
@@ -87,21 +95,28 @@ class AxisymmetricBody(BaseModel):
     nose_diameter: float | None = Field(
         default=None, 
         gt=0.0,
-        examples=[0.343],
-        description='''Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)'''
+        examples=[None],
+        description='''Diameter at the base of the nose in meters. Defaults to None: the body diameter. (> 0)'''
+    )
+
+    transition_length: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[None],
+        description='''Length of the cone between the base of the nose and the body in meters, part of the length. Defaults to None: a sudden step, which only a nose narrower than the body can have. (> 0)'''
     )
     
     total_length: float | None = Field(
         default=None, 
         gt=0.0,
-        examples=[3.84],
+        examples=[None],
         description='''Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)'''
     )
     
     max_diameter: float | None = Field(
         default=None, 
         gt=0.0,
-        examples=[0.343],
+        examples=[None],
         description='''Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)'''
     )
 
@@ -172,6 +187,23 @@ class AxisymmetricBody(BaseModel):
                 raise ValueError("tail_diameter must be smaller than diameter")
             if self.tail_length + (self.nose_length or 0.0) > self.length:
                 raise ValueError("the nose and the tail cone are longer than the body")
+        return self
+
+    @model_validator(mode="after")
+    def _transition_fits(self) -> AxisymmetricBody:
+        """Require a cone behind a nose wider than the body, and room for it."""
+        if self.transition_length is None:
+            if self.nose_diameter is not None and self.nose_diameter > self.diameter:
+                raise ValueError(
+                    "nose_diameter is wider than the body: set transition_length for the cone "
+                    "between them, or leave nose_diameter empty"
+                )
+            return self
+        if self.nose_diameter is None:
+            raise ValueError("transition_length needs nose_diameter, the diameter in front of the cone")
+        parts = (self.nose_length or 0.0) + self.transition_length + (self.tail_length or 0.0)
+        if parts > self.length:
+            raise ValueError("the nose, the transition and the tail cone are longer than the body")
         return self
 
     @model_validator(mode="after")

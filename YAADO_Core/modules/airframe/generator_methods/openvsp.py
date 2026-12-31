@@ -200,13 +200,10 @@ def body_stations(body: BodyShape) -> tuple[tuple[float, float], ...]:
         body.nose_length * 0.5 * (1.0 - math.cos(math.pi * k / (NOSE_STATIONS - 1)))
         for k in range(NOSE_STATIONS)
     ]
-    stations = [(x, body.radius_at(x)) for x in nose]
-    stations[-1] = (body.nose_length, body.nose_radius)
-    if body.radius > body.nose_radius:
-        stations.append((body.nose_length + _STEP * body.length, body.radius))
-    if body.tail_length:
-        stations.append((body.tail_start, body.radius))
-    stations.append((body.length, body.base_radius))
+    stations = [(x, body.radius_at(x)) for x in nose[:-1]]
+    for x, radius in body.corners:
+        # Two sections in one place would leave out the flat ring between them.
+        stations.append((max(x, stations[-1][0] + _STEP * body.length), radius))
     return tuple(stations)
 
 

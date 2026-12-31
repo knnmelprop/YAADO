@@ -46,6 +46,17 @@ def test_a_lone_cone_cylinder_matches_its_closed_form() -> None:
     assert part.base_area == pytest.approx(math.pi * 0.04**2)
 
 
+@pytest.mark.parametrize("nose_radius", [0.06, 0.15])
+def test_a_transition_matches_its_closed_form(nose_radius: float) -> None:
+    body = BodyShape("body", 3.0, 0.1, "conical", 0.5, nose_radius, transition_length=0.4)
+    (part,) = exposed_parts(OuterShape("lone", body, (), (), ()))
+    nose = math.pi * nose_radius * math.hypot(0.5, nose_radius)
+    cone = math.pi * (nose_radius + 0.1) * math.hypot(0.4, nose_radius - 0.1)
+    assert part.wetted_area == pytest.approx(nose + cone + 2.0 * math.pi * 0.1 * 2.1, rel=1e-3)
+    assert part.frontal_area == pytest.approx(math.pi * max(nose_radius, 0.1) ** 2)
+    assert part.transition_area == pytest.approx(math.pi * (0.1**2 - nose_radius**2))
+
+
 @pytest.mark.skipif(gmsh_problem() is not None, reason="Gmsh is not available")
 @pytest.mark.parametrize("vehicle", [*LAYOUTS, "AGM-84_HARPOON", "ALVRJ"])
 def test_the_exposed_surface_agrees_with_the_solid_model(vehicle: str) -> None:

@@ -138,6 +138,20 @@ def test_body_alone_matches_the_cone_cylinder() -> None:
 
 
 @needs_gmsh
+@pytest.mark.parametrize("nose_radius", [0.06, 0.15])
+def test_a_transition_matches_its_closed_form(nose_radius: float) -> None:
+    cone = {"nose_diameter": 2.0 * nose_radius, "transition_length": 0.2}
+    results = _run(_vehicle(cone, fins=FINS), surfaces="none")
+    volume = math.pi * nose_radius**2 * 0.4 / 3.0 + math.pi * 0.1**2 * 0.4
+    volume += math.pi * 0.2 * (nose_radius**2 + nose_radius * 0.1 + 0.1**2) / 3.0
+    area = math.pi * nose_radius * math.hypot(0.4, nose_radius) + 2.0 * math.pi * 0.1 * 0.4
+    area += math.pi * (nose_radius + 0.1) * math.hypot(0.2, nose_radius - 0.1)
+    assert results.volume == pytest.approx(volume, rel=1e-6)
+    assert results.wetted_area == pytest.approx(area, rel=1e-6)
+    assert results.min_quality > GmshMeshAnalysis.POOR_QUALITY
+
+
+@needs_gmsh
 def test_fins_add_their_volume_in_half_and_full_domains() -> None:
     vehicle = _vehicle(fins=FINS)
     half = _run(vehicle)
@@ -169,6 +183,12 @@ def test_more_cells_per_diameter_refine_the_whole_mesh() -> None:
         ({"nose_type": "ogive"}, {"fins": {**FINS, "airfoil": "NACA0010"}}, {"fin_roll_deg": 0.0}),
         ({"nose_type": "ogive"}, {"fins": FINS}, {"fin_roll_deg": 20.0}),
         ({}, {"fins": {**FINS, "chord_root": 0.15, "chord_tip": 0.12}}, {}),
+        ({"nose_diameter": 0.3, "transition_length": 0.2}, {"fins": FINS}, {}),
+        (
+            {"nose_diameter": 0.14, "transition_length": 0.2},
+            {"fins": FINS, "canards": {**FINS, "root_le_from_nose": 0.45, "chord_root": 0.1, "chord_tip": 0.06}},
+            {},
+        ),
         (
             {},
             {"wing": {"type": "wing", "aspect_ratio": 6.0, "sweep": 20.0, "taper_ratio": 0.5, "span": 1.2,
@@ -176,7 +196,7 @@ def test_more_cells_per_diameter_refine_the_whole_mesh() -> None:
             {},
         ),
     ],
-    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wing"],
+    ids=["hemisphere-3-fins", "ogive-naca-plus", "rolled-full", "flush-aft-swept", "wider-nose", "fins-on-transition", "wing"],
 )
 def test_a_range_of_vehicles_meshes(body: dict, surfaces: dict, settings: dict) -> None:
     results = _run(_vehicle(body, **surfaces), **settings)

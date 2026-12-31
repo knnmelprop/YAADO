@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
-from YAADO_Core.Foundation.units import Dimensionless, Meters, SquareMeters
+from YAADO_Core.Foundation.units import Degrees, Dimensionless, Meters, SquareMeters
 from YAADO_Core.modules.airframe.airfoil_sections import Section
 from YAADO_Core.modules.airframe.outer_shape import BodyShape, OuterShape, Panel
 
@@ -36,6 +36,9 @@ class ExposedPart:
         thickness_ratio: Diameter over length of a body, or mean thickness over chord.
         frontal_area: Largest cross-section of the bodies, 0 for panels.
         base_area: Flat base of the bodies, 0 for panels.
+        transition_area: Growth of the cross-section behind the nose of the bodies, negative
+            where they narrow.
+        transition_angle: Angle of that transition to the axis, 90 for a flat ring.
     """
 
     name: str
@@ -45,6 +48,8 @@ class ExposedPart:
     thickness_ratio: Dimensionless
     frontal_area: SquareMeters = 0.0
     base_area: SquareMeters = 0.0
+    transition_area: SquareMeters = 0.0
+    transition_angle: Degrees = 0.0
 
 
 @dataclass(frozen=True)
@@ -169,9 +174,11 @@ def _body_part(name: str, shapes: list[BodyShape], shape: OuterShape) -> Exposed
         is_body=True,
         wetted_area=wetted,
         length=first.length,
-        thickness_ratio=2.0 * first.radius / first.length,
-        frontal_area=len(shapes) * math.pi * first.radius**2,
+        thickness_ratio=2.0 * first.max_radius / first.length,
+        frontal_area=len(shapes) * math.pi * first.max_radius**2,
         base_area=len(shapes) * math.pi * first.base_radius**2,
+        transition_area=len(shapes) * first.transition_area,
+        transition_angle=first.transition_angle,
     )
 
 

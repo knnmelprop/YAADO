@@ -313,6 +313,9 @@ export interface components {
          * AxisymmetricBody
          * @description Body of revolution with a nose, a cylinder, an optional tail cone and a flat base.
          *
+         *     The nose is as wide as the body unless ``nose_diameter`` says otherwise. A cone of
+         *     ``transition_length`` then joins the two, as behind a payload bay or a wide fairing.
+         *
          *     Start a vehicle with the main body: its nose tip is the origin of every position. Its
          *     frontal area and diameter are the reference of most solvers. Pods, booms and nacelles
          *     are further bodies with a position of their own.
@@ -325,7 +328,11 @@ export interface components {
          *         diameter: Body diameter in meters. (> 0)
          *         nose_type: Nose shape ("ogive", "conical" or "hemispherical"). Defaults to ogive.
          *         nose_length: Length of the nose section in meters. Defaults to None if unmeasured. (> 0)
-         *         nose_diameter: Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
+         *         nose_diameter: Diameter at the base of the nose in meters. Defaults to None: the
+         *             body diameter. (> 0)
+         *         transition_length: Length of the cone between the base of the nose and the body in
+         *             meters, part of ``length``. Defaults to None: a sudden step, which only a nose
+         *             narrower than the body can have. (> 0)
          *         total_length: Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
          *         max_diameter: Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
          *         tail_length: Length of the tail cone in meters, part of ``length``. Defaults to None: no tail cone. (> 0)
@@ -364,7 +371,7 @@ export interface components {
             /**
              * Max Diameter
              * @description Maximum diameter including any transitions in meters. Defaults to None if unmeasured. (> 0)
-             * @example 0.343
+             * @example null
              */
             max_diameter?: number | null;
             /**
@@ -376,8 +383,8 @@ export interface components {
             mirrored: boolean;
             /**
              * Nose Diameter
-             * @description Diameter at the base of the nose in meters. Defaults to None if unmeasured. (> 0)
-             * @example 0.343
+             * @description Diameter at the base of the nose in meters. Defaults to None: the body diameter. (> 0)
+             * @example null
              */
             nose_diameter?: number | null;
             /**
@@ -409,9 +416,15 @@ export interface components {
             /**
              * Total Length
              * @description Total length of the vehicle including protrusions in meters. Defaults to None if unmeasured. (> 0)
-             * @example 3.84
+             * @example null
              */
             total_length?: number | null;
+            /**
+             * Transition Length
+             * @description Length of the cone between the base of the nose and the body in meters, part of the length. Defaults to None: a sudden step, which only a nose narrower than the body can have. (> 0)
+             * @example null
+             */
+            transition_length?: number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

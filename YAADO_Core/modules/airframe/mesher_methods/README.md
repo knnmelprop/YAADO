@@ -56,7 +56,7 @@ Every wall node moves along one straight line into the flow, and every wall tria
 * The layers need a wall that every node can leave in one straight line. A fin without thickness is refused.
 * No wake refinement: the base flow behind the vehicle is resolved only roughly.
 * Closed bodies only: inlets, nozzles and control-surface deflections are not modeled.
-* Bodies of revolution only. All parts must touch each other: the run refuses a tail without the boom that carries it. Transitions (`max_diameter`) and protrusions (`total_length`) have no position in the schema and are left out, and the run says so.
+* Bodies of revolution only. All parts must touch each other: the run refuses a tail without the boom that carries it. The nose, the transition behind it (`transition_length`) and the tail cone are the only changes of diameter: `max_diameter` and `total_length` have no position in the schema and are left out, and the run says so.
 
 **Gmsh:** see [Installing Gmsh](../slicer_methods/README.md#installing-gmsh).
 

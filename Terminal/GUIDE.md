@@ -29,6 +29,7 @@ In the Hangar:
 - To select a component, click it in the drawing, in the 3D view or in the list. `Ctrl`+click selects several, to remove them together.
 - To move selected fins, wings or the center of gravity, drag them along the body.
 - Values are saved as you type. A wrong value is marked and not saved.
+- The nose of a body is as wide as the body. For a narrower or wider nose, set **Nose diameter** and **Transition length**, the length of the cone between the two.
 - **Undo** and **Redo** step through every change of the vehicle since you opened it.
 
 ### Building an Airplane

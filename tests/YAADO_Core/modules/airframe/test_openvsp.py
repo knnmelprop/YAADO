@@ -67,6 +67,16 @@ def test_the_body_sections_follow_the_profile_with_a_ring_at_a_narrower_nose() -
     assert all(b[0] > a[0] for a, b in itertools.pairwise(stations))
 
 
+def test_the_body_sections_follow_a_transition_to_a_wider_nose() -> None:
+    cone = {**BODY, "nose_length": 0.3, "nose_diameter": 0.3, "transition_length": 0.4}
+    vehicle = BaseVehicleConfig.model_validate({"name": "Wide", "bodies": {"tube": cone}})
+    stations = body_stations(outer_shape_from_vehicle(vehicle).body)
+    assert stations[NOSE_STATIONS - 1 :] == (
+        pytest.approx((0.3, 0.15)), pytest.approx((0.7, 0.1)), pytest.approx((2.0, 0.1))
+    )
+    assert all(b[0] > a[0] for a, b in itertools.pairwise(stations))
+
+
 def test_every_fin_is_a_geom_turned_to_its_angle_with_its_root_inside_the_body() -> None:
     shape = outer_shape_from_vehicle(_vehicle(tail=FINS))
     panels = vsp_panels(shape)

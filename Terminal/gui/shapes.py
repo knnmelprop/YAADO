@@ -63,14 +63,9 @@ def _body_part(name: str, bodies: list[BodyShape]) -> ShapePart:
     for number, body in enumerate(bodies):
         # Cosine spacing resolves the blunt tip of an ogive or hemisphere.
         along = body.nose_length * (1.0 - np.cos(np.linspace(0.0, math.pi / 2.0, _NOSE_STATIONS)))
-        stations = [*along.tolist(), body.nose_length, body.tail_start, body.length, body.length]
-        radii = [body.radius_at(x) for x in along.tolist()]
-        radii += [body.radius, body.radius, body.base_radius, 0.0]
-        rings = [
-            (x, r * math.sin(a), r * math.cos(a))
-            for x, r in zip(stations, radii, strict=True)
-            for a in angles
-        ]
+        nose = [(x, body.radius_at(x)) for x in along[:-1].tolist()]
+        stations = [*nose, *body.corners, (body.length, 0.0)]
+        rings = [(x, r * math.sin(a), r * math.cos(a)) for x, r in stations for a in angles]
         vertices.append(np.array(rings) + np.array(body.nose_tip))
         triangles.append(_strip_triangles(len(stations), _SECTORS) + number * len(rings))
     position = bodies[0].nose_tip[0] if any(bodies[0].nose_tip) else None

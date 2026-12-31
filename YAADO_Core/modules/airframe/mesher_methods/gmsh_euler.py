@@ -178,19 +178,12 @@ def _body_halves(gmsh: ModuleType, body: BodyShape) -> list[tuple[int, int]]:
             major = tip if body.nose_length > body.nose_radius else nose_base
             profile = [occ.addEllipseArc(tip, center, major, nose_base)]
     previous = nose_base
-    if body.radius > body.nose_radius * (1.0 + 1e-9):
-        previous = point(body.nose_length, body.radius)
-        profile.append(occ.addLine(nose_base, previous))
-    if body.tail_length:
-        shoulder = point(body.tail_start, body.radius)
-        profile.append(occ.addLine(previous, shoulder))
-        previous = shoulder
-    rim, base_center = point(body.length, body.base_radius), point(body.length, 0.0)
-    profile += [
-        occ.addLine(previous, rim),
-        occ.addLine(rim, base_center),
-        occ.addLine(base_center, tip),
-    ]
+    for x, radius in body.corners[1:]:
+        corner = point(x, radius)
+        profile.append(occ.addLine(previous, corner))
+        previous = corner
+    base_center = point(body.length, 0.0)
+    profile += [occ.addLine(previous, base_center), occ.addLine(base_center, tip)]
     face = occ.addPlaneSurface([occ.addCurveLoop(profile)])
     halves = []
     for source, angle in (([(2, face)], math.pi), (occ.copy([(2, face)]), -math.pi)):
@@ -480,7 +473,7 @@ def _on_body(gmsh: ModuleType, body: BodyShape, surface: int) -> bool:
     return bool(
         x0 > x - tolerance
         and x1 < x + body.length + tolerance
-        and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < body.radius + tolerance
+        and max(abs(y0 - y), abs(y1 - y), abs(z0 - z), abs(z1 - z)) < body.max_radius + tolerance
     )
 
 
@@ -565,17 +558,19 @@ def _refine_body(
 ) -> None:
     """Refine the sharp corners and the nose tip of a body with cells of a given size."""
     corners = [body.length]
-    if body.nose_type == "conical" or body.nose_radius < body.radius:
+    if body.nose_type == "conical" or not body.has_even_radius:
         corners.append(body.nose_length)
+    if not body.has_even_radius:
+        corners.append(body.cylinder_start)
     nose_x = body.nose_tip[0]
     rims = [
         tag
         for tag, points in curve_points.items()
         if any(np.all(np.abs(points[:, 0] - nose_x - x) < tolerance) for x in corners)
-        and all(body.distance_from_axis(p) < body.radius + tolerance for p in points)
+        and all(body.distance_from_axis(p) < body.max_radius + tolerance for p in points)
     ]
     corner_size = _CORNER_SIZE * size
-    sampling = int(np.clip(4.0 * math.pi * body.radius / corner_size, 40, 2000))
+    sampling = int(np.clip(4.0 * math.pi * body.max_radius / corner_size, 40, 2000))
     if rims:
         reach = corner_size + (size - corner_size) / _EDGE_GROWTH
         fields.near("CurvesList", rims, corner_size, size, reach, sampling)
