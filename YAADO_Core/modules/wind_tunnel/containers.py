@@ -553,12 +553,14 @@ class DragPart:
 
     Attributes:
         name: Component name, or what the drag comes from.
-        drag_area: Drag over dynamic pressure: friction, form and base drag together.
+        drag_area: Drag over dynamic pressure: friction, form, transition and base drag together.
         wetted_area: Surface in the airflow, 0 where the drag area is given.
         reynolds: Reynolds number over the length of the part.
         friction_coefficient: Mean friction coefficient of its surface.
         form_factor: Drag over that of a flat plate with its surface.
         base_drag_area: Part of the drag area that the flat base makes.
+        transition_drag_area: Part of the drag area that the change of diameter behind the
+            nose makes.
     """
 
     name: str
@@ -568,6 +570,7 @@ class DragPart:
     friction_coefficient: Dimensionless = 0.0
     form_factor: Dimensionless = 0.0
     base_drag_area: SquareMeters = 0.0
+    transition_drag_area: SquareMeters = 0.0
 
 
 @dataclass(frozen=True)

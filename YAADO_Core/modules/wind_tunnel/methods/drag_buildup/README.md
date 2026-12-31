@@ -34,10 +34,22 @@ C_f = x_t \frac{1.328}{\sqrt{Re_t}} + \frac{C_{f,t}(Re) - x_t C_{f,t}(Re_t)}{(1 
 F_{surface} = 1 + 2 \frac{t}{c} + 60 \left( \frac{t}{c} \right)^4 \qquad F_{body} = 1 + 1.5 \left( \frac{d}{l} \right)^{1.5} + 7 \left( \frac{d}{l} \right)^3
 ```
 
-**Flat base** of a body with the diameter $`d_b`$, from the friction drag of the body on its frontal area $`C_{Df}`$:
+**Flat base** of a body with the diameter $`d_b`$, from the friction drag of the body on its frontal area $`C_{Df}`$. Here $`d`$ is the largest diameter of the body, the nose included:
 
 ```math
 C_{D,base} = \frac{0.029 \, (d_b/d)^3}{\sqrt{C_{Df}}}
+```
+
+**Change of diameter behind the nose:** the cross-section changes by $`\Delta S`$ over the `transition_length` $`L_t`$, from the diameter $`d_n`$ to $`d`$, at the angle $`\varphi`$ to the axis. The drag area follows OpenRocket. Where the body widens, or ends in a flat ring ($`\varphi = 90^\circ`$):
+
+```math
+\Delta S_D = 0.8 \sin^2 \varphi \, \Delta S
+```
+
+Where it narrows, the flow separates if the transition is steep:
+
+```math
+\Delta S_D = (0.12 + 0.13 M^2) \, |\Delta S| \, \min\left(1, \max\left(0, \frac{3 - \gamma}{2}\right)\right) \qquad \gamma = \frac{L_t}{d_n - d}
 ```
 
 **Interference, gaps and leaks:** `excrescence_fraction` of the drag of all bodies and surfaces.
@@ -66,7 +78,7 @@ A given `oswald_efficiency` replaces $`e`$. The published formula for the effect
 
 * `drag_breakdown.png`: zero-lift drag of every part, in counts.
 * `drag_polar.png`: the polar and the lift-to-drag ratio, with the points of level flight and of the best glide.
-* `drag_parts.csv`: surface, Reynolds number, friction, form factor and drag of every part.
+* `drag_parts.csv`: surface, Reynolds number, friction, form factor, and the drag areas of the base, the transition and the whole of every part.
 
 ## How Close It Is
 

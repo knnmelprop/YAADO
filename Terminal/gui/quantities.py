@@ -89,6 +89,7 @@ _KNOWN: dict[str, Quantity] = {
     "wetted_area": Quantity("Wetted area", "m^2"),
     "drag_area": Quantity("Drag area", "m^2"),
     "base_drag_area": Quantity("Drag area of the base", "m^2"),
+    "transition_drag_area": Quantity("Drag area of the change of diameter", "m^2"),
     "cd0": Quantity("Zero-lift drag coefficient"),
     "cg_from_nose": Quantity("CG from nose", "m"),
     "cg_chord_fraction": Quantity("CG on the mean chord"),

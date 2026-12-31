@@ -161,7 +161,8 @@ def nose_wave_drag_from_body(
     "tangent_ogive") unless ``shape`` is given. A von Kármán nose has no nose type on the
     body yet, so pass ``shape="von_karman"``. The fineness ratio uses the nose base
     diameter (``body.nose_diameter``, or ``body.diameter`` when unset); the coefficient is
-    always referenced to the body cross-section ``pi * body.diameter^2 / 4``.
+    always referenced to the body cross-section ``pi * body.diameter^2 / 4``. The wave drag
+    of a transition behind the nose is not included.
 
     Args:
         body: Body with ``nose_length`` set.
