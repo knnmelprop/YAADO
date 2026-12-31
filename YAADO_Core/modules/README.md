@@ -73,4 +73,4 @@ This directory contains the swappable physics solvers for the YAADO framework. S
 
 * **Verification on real TOML configurations**:
   * Make sure the method can actually run by testing it on an actual TOML file from `Hangar/examples/` (or via vehicle factory), not just synthetic unit mocks.
-  * Ensure the full test suite passes: `uv run pytest --tb=short`.
+  * Ensure the tests of the module pass locally (`uv run pytest --tb=short tests/<path>`), and the full test suite in the CI of the PR.

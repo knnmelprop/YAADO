@@ -35,7 +35,8 @@ These rules hold for every PR. Reviews kept asking for the same things; this lis
 2. **Issue keywords:** write `Closes #N` when the PR fully addresses the issue, and `Refs #N` only for partial work.
 3. **Drafts:** open a PR as ready for review when it is ready. Use a draft only for real work in progress.
 4. **One topic per PR, independent PRs in a batch.** Dependent changes go one after another, or into one PR, and the description states the order.
-5. **Checklist honesty:** tick "I ran the full test suite" only if all of `uv run pytest` ran with `uv`. Otherwise leave it unticked and say what ran.
+5. **Tests:** run the tests of the code you changed with `uv run pytest <path>`. CI runs the full suite on every PR, so you do not have to. A PR is ready to merge only when its CI is green.
+   * **Checklist honesty:** tick "I ran the tests of the code I changed" only if they passed on your last commit. Otherwise leave it unticked and say what ran.
 6. **Include pictures** in the PR if relevant.
 7. **Re-request the review after changes:** when a reviewer requested changes and you have made them, re-request their review. Click the circular arrows next to their name under **Reviewers**, or run `gh pr edit <number> --add-reviewer <login>`. Pushing new commits does not tell the reviewer that the PR is ready to be looked at again.
 

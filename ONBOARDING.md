@@ -48,7 +48,7 @@ Create a new branch for the issue you want to work on:
 ```bash
 git switch -c feature/my-awesome-feature
 ```
-Make your code changes, write tests, and ensure the test suite still passes!
+Make your code changes, write tests, and run the tests of the code you changed. CI runs the full test suite when you open a PR.
 
 Ensure your code follows the guidelines outlined in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
